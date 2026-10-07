@@ -1,0 +1,27 @@
+# Build output
+bin/
+dist/
+build/
+coverage/
+node_modules/
+*.tsbuildinfo
+.wrangler/
+.DS_Store
+
+# Xcode / Android
+apps/ios/**/xcuserdata/
+apps/ios/**/DerivedData/
+apps/android/.gradle/
+apps/android/**/build/
+apps/android/local.properties
+*.keystore
+*.jks
+
+# Env and secrets: never committed
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p8
+*.p12

@@ -1,0 +1,493 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pagerless</title>
+<meta name="description" content="Spec for a no-bloat alerting product: connect sources, inherit their alarms or define events, get alerted anywhere.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hedvig+Letters+Serif:opsz@12..24&family=Inter:wght@400;500;600&display=swap">
+<style>
+:root{
+  --paper:#FBFAF7; --panel:#FFFFFF; --ink:#17140C; --ink-2:#4A4538; --ink-3:#7A7466;
+  --rule:#E6E1D6; --rule-2:#D6CFBF; --hl:#FBF681; --hl-ink:#17140C;
+  --good:#1D7446; --warn:#9A5F07; --bad:#B0372B; --info:#3D5A80;
+  --good-bg:#E7F3EA; --warn-bg:#FBF0DA; --bad-bg:#F8E4E1; --new-bg:#FDFBD9;
+  --code:#F2EFE7;
+  --serif:"Hedvig Letters Serif",Georgia,"Times New Roman",serif;
+  --sans:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    color-scheme:dark;
+    --paper:#14120D; --panel:#1C1A14; --ink:#F1EDE2; --ink-2:#C9C3B4; --ink-3:#958E7E;
+    --rule:#2F2B22; --rule-2:#3D382C; --hl:#6E6A1C; --hl-ink:#FFFBD0;
+    --good:#6CC592; --warn:#E3AE55; --bad:#EE8A7E; --info:#9DB7DA;
+    --good-bg:#17301F; --warn-bg:#35280F; --bad-bg:#3A1C18; --new-bg:#2C2A12; --code:#25221B;
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --paper:#14120D; --panel:#1C1A14; --ink:#F1EDE2; --ink-2:#C9C3B4; --ink-3:#958E7E;
+  --rule:#2F2B22; --rule-2:#3D382C; --hl:#6E6A1C; --hl-ink:#FFFBD0;
+  --good:#6CC592; --warn:#E3AE55; --bad:#EE8A7E; --info:#9DB7DA;
+  --good-bg:#17301F; --warn-bg:#35280F; --bad-bg:#3A1C18; --new-bg:#2C2A12; --code:#25221B;
+}
+*{box-sizing:border-box}
+body{background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:15.5px;line-height:1.6;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1080px;margin:0 auto;padding-inline:clamp(16px,4vw,40px);padding-block:48px 96px}
+.prose{max-width:720px}
+h1,h2,h3{font-family:var(--serif);font-weight:400;text-wrap:balance;letter-spacing:-0.005em;color:var(--ink)}
+h1{font-size:clamp(34px,5.4vw,52px);line-height:1.08;margin:0 0 18px}
+h2{font-size:clamp(25px,3.2vw,32px);line-height:1.18;margin:0 0 14px}
+h3{font-size:20px;line-height:1.3;margin:28px 0 8px}
+p{margin:0 0 14px}
+a{color:inherit;text-decoration-color:var(--rule-2);text-underline-offset:3px}
+a:hover{text-decoration-color:var(--ink)}
+a:focus-visible,summary:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:2px}
+mark{background:linear-gradient(transparent 12%,var(--hl) 12%,var(--hl) 88%,transparent 88%);color:var(--hl-ink);padding:0 .12em}
+code,.path{font-family:var(--mono);font-size:.84em;background:var(--code);padding:.08em .35em;border-radius:3px;word-break:break-word}
+.meta{color:var(--ink-3);font-size:13.5px;display:flex;flex-wrap:wrap;gap:6px 18px;margin-bottom:28px}
+.lede{font-size:18px;line-height:1.55;color:var(--ink-2);max-width:720px}
+section{padding-block:44px 8px;border-top:1px solid var(--rule);margin-top:40px}
+.kicker{font-size:13px;color:var(--ink-3);margin-bottom:6px;letter-spacing:.01em}
+.toc{columns:2;column-gap:40px;padding:0;margin:26px 0 0;list-style:none;font-size:14.5px;max-width:760px}
+.toc li{break-inside:avoid;padding:5px 0;border-bottom:1px solid var(--rule)}
+.toc a{text-decoration:none}
+.toc span{color:var(--ink-3);font-variant-numeric:tabular-nums;display:inline-block;width:1.8em}
+@media (max-width:640px){.toc{columns:1}}
+.verdict{display:grid;gap:0;margin:22px 0 8px;max-width:820px;padding:0;list-style:none}
+.verdict li{display:grid;grid-template-columns:28px 1fr;gap:10px;padding:13px 0;border-bottom:1px solid var(--rule)}
+.verdict li:first-child{border-top:1px solid var(--rule)}
+.verdict b{font-weight:600}
+.n{font-family:var(--serif);font-size:19px;color:var(--ink-3);line-height:1.35}
+.tbl{overflow-x:auto;margin:16px 0 22px;-webkit-overflow-scrolling:touch}
+table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.5}
+th{font-weight:600;text-align:left;color:var(--ink-2);font-size:13px;padding:9px 12px 9px 0;border-bottom:1px solid var(--rule-2);vertical-align:bottom}
+td{padding:10px 12px 10px 0;border-bottom:1px solid var(--rule);vertical-align:top}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tr:last-child td{border-bottom:none}
+tr.new td{background:var(--new-bg)}
+tr.new td:first-child{padding-left:6px}
+.w-id{white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--ink-3);font-size:13px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px}
+.d-bad{background:var(--bad)} .d-warn{background:var(--warn)} .d-good{background:var(--good)} .d-info{background:var(--info)} .d-mute{background:var(--rule-2)}
+.sev{white-space:nowrap;font-size:13px}
+.pill{display:inline-block;font-size:12.5px;padding:1px 9px;border-radius:999px;white-space:nowrap}
+.p-good{background:var(--good-bg);color:var(--good)} .p-warn{background:var(--warn-bg);color:var(--warn)} .p-bad{background:var(--bad-bg);color:var(--bad)}
+.tag{font-size:12px;color:var(--ink-3);white-space:nowrap}
+.small{font-size:13px;color:var(--ink-3)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:28px 40px}
+@media (max-width:820px){.two{grid-template-columns:1fr}}
+.ruled{list-style:none;padding:0;margin:10px 0 18px}
+.ruled li{padding:9px 0;border-bottom:1px solid var(--rule)}
+.ruled li:first-child{border-top:1px solid var(--rule)}
+.phase{margin:30px 0 10px}
+.phase-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;border-bottom:1px solid var(--rule-2);padding-bottom:8px;margin-bottom:6px}
+.phase-head h3{margin:0}
+.phase-head .small{margin-left:auto}
+details{border-top:1px solid var(--rule);padding:12px 0}
+details:last-of-type{border-bottom:1px solid var(--rule)}
+summary{cursor:pointer;font-weight:500}
+.shots{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:14px}
+@media (max-width:760px){.shots{grid-template-columns:1fr}}
+.shots figure{margin:0}
+.shots img{display:block;width:100%;height:auto;border:1px solid var(--rule);border-radius:6px}
+.shots figcaption{font-size:13px;color:var(--ink-3);margin-top:6px}
+.matrix td,.matrix th{text-align:center;padding-right:8px}
+.matrix td:first-child,.matrix th:first-child{text-align:left}
+.cell-y{color:var(--good);font-weight:600}
+.cell-n{color:var(--bad)}
+.cell-c{font-size:11px;vertical-align:super;color:var(--info);margin-left:1px}
+.chart{max-width:760px;margin:10px 0 6px}
+.chart svg{width:100%;height:auto;display:block}
+.chart text{fill:var(--ink-2);font-family:var(--sans);font-size:12px}
+.foot{margin-top:60px;padding-top:18px;border-top:1px solid var(--rule);color:var(--ink-3);font-size:13px}
+.src{font-size:12.5px;color:var(--ink-3);display:block;margin-top:2px}
+.strike{text-decoration:line-through;color:var(--ink-3)}
+.dia{overflow-x:auto;background:#FFFFFF;border:1px solid var(--rule);border-radius:8px;padding:18px;margin-top:14px;-webkit-overflow-scrolling:touch}
+.dia pre.mermaid{margin:0;background:transparent;color:#17140C;font-family:var(--sans);font-size:13px;min-width:640px}
+figure{margin:14px 0 0}
+.dia-wide pre.mermaid{min-width:0;width:max-content}
+.dia-wide{width:calc(100vw - 48px);max-width:none;margin-left:calc(50% - 50vw + 24px);margin-right:0}
+.dia-wide.is-fit pre.mermaid{width:100%}
+.dia-bar{display:flex;justify-content:flex-end;margin:14px 0 -6px}
+.dia-bar button{font:inherit;font-size:12.5px;padding:3px 11px;border-radius:999px;border:1px solid var(--rule-2);background:var(--paper);color:var(--ink-2);cursor:pointer}
+.dia-bar button:hover{border-color:var(--ink);color:var(--ink)}
+.dia-bar button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+@media (max-width:640px){.dia-wide{width:calc(100vw - 32px);margin-left:calc(50% - 50vw + 16px)}}
+.key{display:flex;flex-wrap:wrap;gap:8px 20px;list-style:none;padding:0;margin:14px 0 0;font-size:13.5px;color:var(--ink-2);align-items:center}
+.key li{display:flex;align-items:center;gap:8px}
+.sw{display:inline-block;width:22px;height:14px;border-radius:3px;border:1.5px solid}
+.sw-bad{background:#F8E4E1;border-color:#B0372B}.sw-same{background:#F3F0E8;border-color:#8A8373}.sw-fwd{background:#D8F0DF;border-color:#1D7446}
+.ask{list-style:none;padding:0;margin:14px 0 0;max-width:860px}
+.ask li{display:grid;grid-template-columns:64px 1fr;gap:12px;padding:10px 0;border-bottom:1px solid var(--rule)}
+.ask li:first-child{border-top:1px solid var(--rule)}
+.ask .step{color:var(--ink-3);font-size:13px;font-variant-numeric:tabular-nums;padding-top:2px}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+</head><body>
+<style>
+.three{display:grid;grid-template-columns:repeat(3,1fr);gap:28px;max-width:1020px;margin-top:10px}
+.three h3{margin:0 0 6px}
+.three p{color:var(--ink-2);margin:0}
+@media (max-width:820px){.three{grid-template-columns:1fr}}
+.toc2{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:14.5px;margin-top:20px}
+.toc2 a{text-decoration:none;border-bottom:1px solid var(--rule-2);padding-bottom:1px}
+.toc2 a:hover{border-color:var(--ink)}
+.reasons{max-width:720px;padding-left:1.3em;margin:4px 0 18px}
+.reasons li{margin:8px 0;padding-left:4px}
+.callout{max-width:760px;border-left:3px solid var(--warn);background:var(--warn-bg);padding:12px 16px;margin:18px 0;border-radius:0 6px 6px 0}
+.callout.good{border-color:var(--good);background:var(--good-bg)}
+.callout.bad{border-color:var(--bad);background:var(--bad-bg)}
+.callout p:last-child{margin:0}
+.verdict li>div{min-width:0}.verdict .tag{white-space:normal}
+pre.code{font-family:var(--mono);font-size:12.8px;line-height:1.55;background:var(--code);padding:14px 16px;border-radius:6px;overflow-x:auto;max-width:860px}
+</style>
+
+
+<style>
+:root{--pf-bg:#ffffff;--pf-bg-2:#fafafa;--pf-bg-3:#f5f5f5;--pf-text:#18181a;--pf-text-2:#787878;--pf-text-3:#969696;--pf-border:#ececec;--pf-ring:#e4e4e4;--pf-fill:#18181a;--pf-fill-fg:#ffffff;--pf-green:#00a442;--pf-amber:#fe9a00;--pf-red:#fb2c36;--pf-blue:#2b7fff;--pf-hl:#FBF681}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--pf-bg:#141416;--pf-bg-2:#1a1a1c;--pf-bg-3:#242426;--pf-text:#fafafa;--pf-text-2:#a8a8ad;--pf-text-3:#86868b;--pf-border:#202022;--pf-ring:#2b2b2f;--pf-fill:#ffffff;--pf-fill-fg:#141416;--pf-green:#05df72;--pf-amber:#ffb900;--pf-red:#ff6467;--pf-blue:#50a2ff;--pf-hl:#6E6A1C}}
+:root[data-theme="dark"]{--pf-bg:#141416;--pf-bg-2:#1a1a1c;--pf-bg-3:#242426;--pf-text:#fafafa;--pf-text-2:#a8a8ad;--pf-text-3:#86868b;--pf-border:#202022;--pf-ring:#2b2b2f;--pf-fill:#ffffff;--pf-fill-fg:#141416;--pf-green:#05df72;--pf-amber:#ffb900;--pf-red:#ff6467;--pf-blue:#50a2ff;--pf-hl:#6E6A1C}
+.mock{margin:12px 0 30px}
+.mock-cap{font-size:13px;color:var(--ink-3);margin:0 0 8px}
+.mock-cap b{color:var(--ink);font-weight:600}
+.app{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Inter,sans-serif;font-size:12.5px;line-height:1.45;color:var(--pf-text);background:var(--pf-bg);border-radius:10px;box-shadow:0 0 0 1px var(--pf-ring),0 1px 2px rgba(16,16,20,.05);overflow:hidden}
+.app-scroll{overflow-x:auto}
+.app-inner{min-width:640px;padding:16px 18px}
+.app-top{display:flex;gap:14px;align-items:center;border-bottom:1px solid var(--pf-border);padding:9px 18px;font-size:12px;color:var(--pf-text-2);min-width:640px}
+.app-top b{color:var(--pf-text);font-weight:600}
+.app-tabs{display:flex;gap:16px;font-size:12px;color:var(--pf-text-2);border-bottom:1px solid var(--pf-border);margin:0 0 12px;padding-bottom:7px}
+.app-tabs .on{color:var(--pf-text);font-weight:600;box-shadow:0 8px 0 -6px var(--pf-text)}
+.app h4{font-size:15px;font-weight:600;margin:0 0 2px;font-family:inherit}
+.app .sub{color:var(--pf-text-2);font-size:12px;margin:0 0 12px}
+.app .card{border-radius:8px;box-shadow:0 0 0 1px var(--pf-ring);background:var(--pf-bg)}
+.app .row{display:grid;gap:12px;align-items:start;padding:10px 12px;border-top:1px solid var(--pf-border)}
+.app .row:first-child{border-top:none}
+.app .muted{color:var(--pf-text-2)} .app .faint{color:var(--pf-text-3);font-size:11.5px}
+.app .chip{display:inline-block;font-size:11px;padding:1px 8px;border-radius:999px;background:var(--pf-bg-3);color:var(--pf-text-2);white-space:nowrap}
+.app .chip.on{background:var(--pf-fill);color:var(--pf-fill-fg)}
+.app .btn{display:inline-block;font-size:11.5px;padding:3px 10px;border-radius:6px;box-shadow:0 0 0 1px var(--pf-ring);background:var(--pf-bg);white-space:nowrap}
+.app .btn.pri{background:var(--pf-fill);color:var(--pf-fill-fg);box-shadow:none}
+.app .steps{display:flex;gap:6px;flex-wrap:wrap;font-size:11px;color:var(--pf-text-3);white-space:nowrap}
+.app .steps .d{color:var(--pf-green);font-weight:600}
+.app .steps .cur{color:var(--pf-text);font-weight:600}
+.app .dot{display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:5px;vertical-align:1px}
+.app .g{background:var(--pf-green)} .app .a{background:var(--pf-amber)} .app .r{background:var(--pf-red)} .app .gr{background:var(--pf-text-4,#b4b4b4)}
+.app .up{color:var(--pf-red);font-weight:600} .app .ok{color:var(--pf-green);font-weight:600}
+.app .thumb{width:84px;height:56px;border-radius:5px;box-shadow:0 0 0 1px var(--pf-ring);background:var(--pf-bg-2);display:block}
+.app .thumb svg{width:100%;height:100%;display:block}
+.app .hl{background:linear-gradient(transparent 15%,var(--pf-hl) 15%,var(--pf-hl) 85%,transparent 85%)}
+.app .quote{color:var(--pf-text-2);font-size:12px}
+.app .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.app .new{box-shadow:0 0 0 2px var(--pf-blue);border-radius:8px}
+.app .newtag{font-size:10.5px;color:var(--pf-blue);font-weight:600;margin-left:6px}
+.app .gbox{background:var(--pf-bg-2);border-radius:8px;padding:10px 12px}
+.app .prog{height:4px;border-radius:2px;background:var(--pf-bg-3);overflow:hidden;width:120px;display:inline-block;vertical-align:middle}
+.app .prog span{display:block;height:100%;width:62%;background:var(--pf-text-2)}
+</style>
+
+<style>
+section{padding-block:30px 4px;margin-top:26px}
+.mock{margin:12px 0 26px}
+.mock-cap{font-size:13px;color:var(--ink-3);margin:0 0 8px}
+.mock-cap b{color:var(--ink);font-weight:600}
+.grid2{display:grid;grid-template-columns:300px 1fr;gap:28px;align-items:start}
+@media (max-width:820px){.grid2{grid-template-columns:1fr}}
+/* phone */
+.phone{width:280px;height:540px;border-radius:40px;background:linear-gradient(160deg,#1d2a44,#3b2a4a 60%,#20152a);padding:16px 12px;box-shadow:0 0 0 8px #111,0 10px 30px rgba(0,0,0,.25);margin:8px auto 0;font-family:-apple-system,system-ui,sans-serif;color:#fff;position:relative}
+.phone .time{text-align:center;font-size:56px;font-weight:300;margin-top:34px;letter-spacing:-1px}
+.phone .date{text-align:center;font-size:14px;opacity:.85}
+.phone .moon{position:absolute;top:18px;right:22px;font-size:11px;opacity:.8}
+.notif{background:rgba(255,255,255,.92);color:#111;border-radius:16px;padding:10px 12px;margin-top:22px;font-size:12.5px}
+.notif .h{display:flex;justify-content:space-between;font-size:11px;color:#666;margin-bottom:3px}
+.notif .crit{color:#d70015;font-weight:700}
+.notif b{display:block;font-size:13px}
+.nbtns{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}
+.nbtns span{background:#fff;border-radius:10px;text-align:center;padding:7px;font-weight:600;font-size:12px;box-shadow:0 0 0 1px #ddd}
+.nbtns span.a{background:#111;color:#fff;box-shadow:none}
+/* tiles */
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.tile{border-radius:8px;box-shadow:0 0 0 1px var(--pf-ring);padding:12px;text-align:center;font-size:12px}
+.tile .ic{font-size:20px;font-weight:700;margin-bottom:4px}
+.tile.on{box-shadow:0 0 0 2px var(--pf-green)}
+.seg{display:inline-flex;border-radius:6px;box-shadow:0 0 0 1px var(--pf-ring);overflow:hidden;font-size:11px}
+.seg span{padding:3px 9px;color:var(--pf-text-2)}
+.seg span.w{background:var(--pf-red);color:#fff}
+.seg span.t{background:var(--pf-amber);color:#111}
+.seg span.l{background:var(--pf-bg-3);color:var(--pf-text)}
+.tog{display:inline-block;width:28px;height:16px;border-radius:8px;background:var(--pf-bg-3);position:relative;vertical-align:middle}
+.tog::after{content:"";position:absolute;width:12px;height:12px;border-radius:50%;background:#fff;top:2px;left:2px;box-shadow:0 1px 2px rgba(0,0,0,.3)}
+.tog.on{background:var(--pf-green)} .tog.on::after{left:14px}
+.legend{display:flex;gap:18px;flex-wrap:wrap;font-size:13px;color:var(--ink-2);margin:10px 0 0}
+.legend i{display:inline-block;width:14px;height:10px;border-radius:2px;margin-right:6px;vertical-align:0}
+.road{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;margin-top:12px}
+@media (max-width:820px){.road{grid-template-columns:repeat(2,1fr)}}
+.road div{border-radius:8px;padding:10px;font-size:13px;border:1px solid var(--rule-2);background:var(--panel)}
+.road div b{display:block;font-family:var(--serif);font-weight:400;font-size:20px}
+.road div span{display:block;color:var(--ink-3);font-size:12px;margin-top:4px}
+.road div.now{border-color:var(--good);background:var(--good-bg)}
+</style>
+
+
+<style>
+.steps3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:14px}
+@media (max-width:820px){.steps3{grid-template-columns:1fr}}
+.term{background:#17140C;color:#F1EDE2;font-family:var(--mono);font-size:12.5px;line-height:1.7;border-radius:8px;padding:12px 14px;white-space:pre;overflow-x:auto}
+.term .c{color:#958E7E} .term .k{color:#FBF681} .term .g{color:#6CC592}
+.catch{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:12px}
+@media (max-width:820px){.catch{grid-template-columns:repeat(2,1fr)}}
+.catch div{border:1px solid var(--rule-2);border-radius:8px;padding:12px;background:var(--panel);font-size:13.5px}
+.catch div b{display:block;font-size:22px;margin-bottom:4px}
+.vs{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:12px}
+@media (max-width:820px){.vs{grid-template-columns:1fr}}
+.vs div{border-radius:8px;padding:14px;font-size:14px}
+.vs .floor{background:var(--bad-bg);border:1px solid var(--bad)}
+.vs .ai{background:var(--good-bg);border:1px solid var(--good)}
+.vs ul{margin:6px 0 0;padding-left:18px}
+.ai-note{background:#F3F0FF;color:#3b2f80;border-radius:10px;padding:8px 10px;margin-top:8px;font-size:11.5px;line-height:1.4}
+</style>
+
+<div class="wrap">
+
+<header>
+  <div class="kicker">Pagerless (codename) · v5 · 7 October 2026</div>
+  <h1>One package. One key. <mark>Done.</mark></h1>
+  <nav class="toc2">
+    <a href="#start">Setup</a><a href="#catch">Catches</a><a href="#brain">Decides</a><a href="#alert">Alerts</a><a href="#byo">Your channels</a><a href="#trust">Trust</a><a href="#decided">Decided</a><a href="#arch">Architecture</a><a href="#road">Roadmap</a>
+  </nav>
+</header>
+
+<section id="start" class="first">
+  <h2>Setup</h2>
+  <div class="steps3">
+    <div class="mock"><p class="mock-cap"><b>1 · Sign up</b></p>
+      <div class="app"><div class="app-inner" style="min-width:0">
+        <h4>Your key</h4>
+        <div class="gbox"><code>pl_live_8f2c…a91</code> <span class="btn">Copy</span></div>
+        <p class="faint" style="margin:10px 0 0">Get alerts on <span class="chip on">📱 App</span> <span class="chip">Slack</span> <span class="chip">Telegram</span></p>
+      </div></div></div>
+    <div class="mock"><p class="mock-cap"><b>2 · Add one line</b></p>
+<div class="term"><span class="c"># JS / TS</span>
+<span class="k">npm</span> i pagerless
+import 'pagerless/auto'
+<span class="c"># Go</span>
+pagerless.Init(<span class="g">"pl_live_…"</span>)
+<span class="c"># Any language, no install</span>
+OTEL_EXPORTER_OTLP_ENDPOINT=<span class="g">in.pagerless.dev</span></div></div>
+    <div class="mock"><p class="mock-cap"><b>3 · Deploy</b></p>
+      <div class="app"><div class="app-inner" style="min-width:0">
+        <h4><span class="dot g"></span>checkout-api connected</h4>
+        <p class="sub">v142 · 3 instances · 41 routes found</p>
+        <div class="card">
+          <div class="row" style="grid-template-columns:1fr auto"><span>Watching</span><span class="ok">automatic</span></div>
+          <div class="row" style="grid-template-columns:1fr auto"><span>Test alert</span><span class="btn pri">Send</span></div>
+        </div>
+      </div></div></div>
+  </div>
+</section>
+
+<section id="catch">
+  <h2>Catches, with zero config</h2>
+  <div class="catch">
+    <div><b>💥</b>Crashes · unhandled errors</div>
+    <div><b>🔥</b>5xx spike · slow routes</div>
+    <div><b>🔌</b>DB · Stripe · OpenAI calls failing</div>
+    <div><b>🤫</b>App went silent</div>
+    <div><b>🚀</b>Deploy made it worse</div>
+    <div><b>⏰</b>Cron didn't run</div>
+  </div>
+  <p class="small" style="margin-top:10px">Optional: connect AWS / GCP / Railway / any webhook to inherit alarms you already have.</p>
+</section>
+
+<section id="brain">
+  <h2>Decides: cheap for most, smart for rare</h2>
+  <figure class="chart"><svg viewBox="0 0 760 300" role="img" aria-label="Decision funnel: SDK aggregates events, hard floor rules always wake, known patterns go to digest, Jev classifies new patterns with confidence, Claude handles low-confidence or high-impact cases">
+    <polygon points="20,10 740,10 680,62 80,62" fill="#E7F3EA" stroke="#1D7446"/>
+    <text x="380" y="34" text-anchor="middle" style="font-weight:600">SDK: fingerprint + count in-process</text>
+    <text x="380" y="52" text-anchor="middle">only new patterns and rate changes leave the app</text>
+    <polygon points="80,70 680,70 620,122 140,122" fill="#F3F0E8" stroke="#8A8373"/>
+    <text x="380" y="94" text-anchor="middle" style="font-weight:600">Rules + baselines · free</text>
+    <text x="380" y="112" text-anchor="middle">known and normal → digest</text>
+    <polygon points="140,130 620,130 560,182 200,182" fill="#FBF0DA" stroke="#9A5F07"/>
+    <text x="380" y="154" text-anchor="middle" style="font-weight:600">Jev · typed decision + confidence · ~70–500 ms</text>
+    <text x="380" y="172" text-anchor="middle">confident → wake / tell / log · unsure → Claude ↓</text>
+    <polygon points="200,190 560,190 500,242 260,242" fill="#ECE8F7" stroke="#4B3F8F"/>
+    <text x="380" y="214" text-anchor="middle" style="font-weight:600">Claude Opus 5.5 · rare</text>
+    <text x="380" y="232" text-anchor="middle">Jev unsure or high impact → why + fix</text>
+    <rect x="300" y="254" width="160" height="34" rx="17" fill="#17140C"/>
+    <text x="380" y="276" text-anchor="middle" style="fill:#FBF681;font-weight:600">Wake · Tell · Log</text>
+  </svg></figure>
+  
+  <h3>Jev in the loop</h3>
+  <div class="grid2" style="grid-template-columns:1fr 1fr">
+    <div class="mock"><p class="mock-cap"><b>Typed decision</b></p>
+<div class="term"><span class="c">// in: fingerprint, rate change, route, deploy, sample</span>
+{
+  severity:   <span class="g">"wake"</span> | <span class="g">"tell"</span> | <span class="g">"log"</span>,
+  group_with: <span class="g">"inc_8f2"</span> | null,
+  confidence: <span class="k">0.94</span>
+}
+<span class="c">// ≥ 0.85 → act   ·   &lt; 0.85 → Claude</span></div></div>
+    <div class="mock"><p class="mock-cap"><b>Live calibration: is "0.9 sure" right 90% of the time?</b></p>
+      <figure class="chart" style="margin:0"><svg viewBox="0 0 360 230" role="img" aria-label="Calibration chart: Jev confidence versus how often it was right; diagonal is perfect calibration">
+        <line x1="40" y1="200" x2="340" y2="200" style="stroke:var(--rule-2)"/><line x1="40" y1="200" x2="40" y2="20" style="stroke:var(--rule-2)"/>
+        <line x1="40" y1="200" x2="340" y2="20" style="stroke:var(--ink-3)" stroke-dasharray="4 4"/>
+        <polyline points="70,185 130,150 190,118 250,80 310,44" fill="none" stroke="#4B3F8F" stroke-width="2.5"/>
+        <g fill="#4B3F8F"><circle cx="70" cy="185" r="4"/><circle cx="130" cy="150" r="4"/><circle cx="190" cy="118" r="4"/><circle cx="250" cy="80" r="4"/><circle cx="310" cy="44" r="4"/></g>
+        <text x="190" y="222" text-anchor="middle">Jev confidence →</text>
+        <text x="14" y="110" text-anchor="middle" transform="rotate(-90 14 110)">Actually right →</text>
+        <text x="300" y="70" class="sm" style="fill:var(--ink-3)">perfect</text>
+      </svg></figure>
+      <p class="small" style="margin:4px 0 0">Illustrative. Tracked live from day one; if the curve drifts, Jev drops to Tell-only automatically.</p>
+    </div>
+  </div>
+  <figure class="dia"><pre class="mermaid">
+flowchart LR
+  A["New pattern"] --> F{"Hard floor?"}
+  F -->|yes| W["Wake · AI can't touch"]
+  F -->|no| J["Jev"]
+  J -->|confident| D["Wake · Tell · Log"]
+  J -->|unsure| C["Claude Opus 5.5"] --> D
+  J -.->|slow / down| H["Haiku 4.5"] -.->|down| T["Default: Tell<br/>never Log"]
+  style W fill:#F8E4E1,stroke:#B0372B
+  style J fill:#FBF0DA,stroke:#9A5F07
+  style C fill:#ECE8F7,stroke:#4B3F8F
+  style T fill:#F3F0E8,stroke:#8A8373
+  </pre></figure>
+  <div class="vs">
+    <div class="floor"><b>Hard floor: AI can never silence</b><ul><li>App silent</li><li>Crash loop</li><li>5xx above threshold</li><li>Payments failing</li></ul></div>
+    <div class="ai"><b>AI may only</b><ul><li>Demote noise to digest</li><li>Group related alerts into one</li><li>Write the "why" and the fix</li><li>Learn from 🔇 Noise taps</li></ul></div>
+  </div>
+</section>
+
+<section id="alert">
+  <h2>Alerts</h2>
+  <div class="grid2">
+    <div class="mock"><p class="mock-cap"><b>Wake me</b></p>
+      <div class="phone">
+        <div class="moon">☾ Sleep</div>
+        <div class="time">3:12</div><div class="date">Thursday 8 October</div>
+        <div class="notif">
+          <div class="h"><span>PAGERLESS</span><span class="crit">CRITICAL</span></div>
+          <b>checkout-api · payments failing</b>
+          38% of Stripe calls → 402 since deploy v142
+          <div class="nbtns"><span class="a">Ack</span><span>Roll back?</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="mock"><p class="mock-cap"><b>Open it</b></p>
+    <div class="app"><div class="app-inner" style="min-width:0">
+      <h4><span class="dot r"></span>Payments failing</h4><p class="sub">checkout-api · open 4 min · acked by you</p>
+      <div class="ai-note">✦ Started 40s after deploy v142. Only <code>/pay</code> is affected. v142 changed the Stripe API version header. Rolling back to v141 should fix it.</div>
+      <div class="card" style="margin-top:10px">
+        <div class="row" style="grid-template-columns:70px 1fr"><span class="faint">03:10</span><span>Deploy v142</span></div>
+        <div class="row" style="grid-template-columns:70px 1fr"><span class="faint">03:10</span><span class="up">402 rate 0% → 38%</span></div>
+        <div class="row" style="grid-template-columns:70px 1fr"><span class="faint">03:12</span><span>📱 Pushed · ✅ acked 03:13</span></div>
+      </div>
+      <p style="margin:10px 0 0"><span class="btn">✅ Right call</span> <span class="btn">🔇 Noise</span></p>
+    </div></div></div>
+  </div>
+  <figure class="chart" style="margin-top:20px"><svg viewBox="0 0 760 120" role="img" aria-label="Escalation: push at 0, call at 5 minutes, backup at 10, ack stops">
+    <line x1="40" y1="50" x2="720" y2="50" style="stroke:var(--rule-2)" stroke-width="2"/>
+    <circle cx="60" cy="50" r="9" fill="#B0372B"/><text x="60" y="25" text-anchor="middle">0 min</text><text x="60" y="82" text-anchor="middle">📱 Push</text>
+    <circle cx="300" cy="50" r="9" fill="#9A5F07"/><text x="300" y="25" text-anchor="middle">5 min</text><text x="300" y="82" text-anchor="middle">📞 Call</text>
+    <circle cx="540" cy="50" r="9" fill="#3D5A80"/><text x="540" y="25" text-anchor="middle">10 min</text><text x="540" y="82" text-anchor="middle">Backup person</text>
+    <rect x="630" y="36" width="90" height="28" rx="14" fill="#1D7446"/><text x="675" y="55" text-anchor="middle" style="fill:#fff">Ack = stop</text>
+  </svg></figure>
+</section>
+
+<section id="byo">
+  <h2>Your channels, your accounts</h2>
+  <div class="mock"><div class="app app-scroll"><div class="app-inner">
+    <h4>Channels</h4><p class="sub">Free ones work out of the box. Paid ones use your own account.</p>
+    <div class="card">
+      <div class="row" style="grid-template-columns:1.4fr 1fr 1fr auto"><span class="faint">Channel</span><span class="faint">Account</span><span class="faint">Last test</span><span></span></div>
+      <div class="row" style="grid-template-columns:1.4fr 1fr 1fr auto"><b>📱 Pagerless app</b><span class="muted">built in</span><span class="ok">✓ 2h ago</span><span class="tog on"></span></div>
+      <div class="row" style="grid-template-columns:1.4fr 1fr 1fr auto"><b>Telegram</b><span class="muted">built in</span><span class="ok">✓ 2h ago</span><span class="tog on"></span></div>
+      <div class="row" style="grid-template-columns:1.4fr 1fr 1fr auto"><b>📞 Calls + SMS</b><span>Your Twilio <span class="faint">AC…f31</span></span><span class="ok">✓ Mon</span><span class="tog on"></span></div>
+      <div class="row" style="grid-template-columns:1.4fr 1fr 1fr auto"><b>Slack</b><span>acme.slack.com</span><span class="up">✗ token revoked</span><span class="btn pri">Fix</span></div>
+      <div class="row" style="grid-template-columns:1.4fr 1fr 1fr auto"><span class="faint">+ Vonage · Plivo · Exotel · Webhook</span><span></span><span></span><span class="btn">Add</span></div>
+    </div>
+  </div></div></div>
+  <figure class="dia"><pre class="mermaid">
+flowchart LR
+  PL(("Pagerless")) -->|primary| T1["Your Twilio"]
+  T1 -.->|fails / no answer| T2["Backup provider<br/>yours or ours"]
+  PL -->|always| APP["📱 App push"]
+  PL -->|daily| TEST["Test every channel"]
+  TEST -.->|broken| WARN["Tell you on a working channel"]
+  style PL fill:#FBF681,stroke:#17140C
+  style WARN fill:#F8E4E1,stroke:#B0372B
+  </pre></figure>
+</section>
+
+<section id="trust">
+  <h2>Trust</h2>
+  <div class="catch">
+    <div><b>99.99%</b>event in → first delivery attempt · public status page</div>
+    <div><b>≠</b>Never runs on the cloud it watches</div>
+    <div><b>🤫</b>Silence is a signal: no heartbeat = alert</div>
+    <div><b>🧪</b>Every channel tested daily</div>
+    <div><b>🔒</b>Scrubbed in the SDK · 30-day retention · no AI training</div>
+    <div><b>⏱️</b>p99 &lt; 30s from event to first delivery attempt</div>
+  </div>
+</section>
+
+<section id="decided">
+  <h2>Decided</h2>
+  <div class="catch">
+    <div><b>👤</b><b style="font-size:15px">Solo devs · AI-built apps</b>JS/TS on Vercel · Railway · Cloudflare<br><span class="small">Bar: first real alert &lt; 5 min</span></div>
+    <div><b>🔌</b><b style="font-size:15px">OTel + thin wrapper</b>any language, zero install · <code>pagerless/auto</code> adds grouping, heartbeat, scrubbing, edge support</div>
+    <div><b>☁️</b><b style="font-size:15px">Cloudflare, multi-region</b>independent of AWS/GCP · near-zero idle cost</div>
+    <div><b>💸</b><b style="font-size:15px">Free solo · pay per alert</b>no seats · calls on your own Twilio</div>
+    <div><b>📱</b><b style="font-size:15px">Native app + Slack at launch</b>apply for Apple Critical Alerts day 1 · until granted: Time-Sensitive push + call fallback</div>
+    <div><b>✦</b><b style="font-size:15px">Jev live from day one</b>inside the hard floor · unsure or slow → Tell, never Log · every demotion auditable</div>
+    <div><b>📞</b><b style="font-size:15px">Calls only on your Twilio</b>free = app · Slack · Telegram · webhook</div>
+    <div><b>🗓️</b><b style="font-size:15px">Dogfood first</b>Rivane · driffle · 2500 → public after Neo is live</div>
+    <div><b>🏷️</b><b style="font-size:15px">"Pagerless" is a codename</b>final name before launch · .com free + clean trademark</div>
+    <div><b>🔒</b><b style="font-size:15px">Scrub in app · 30 days</b>fingerprints + ≤5 scrubbed samples · Jev/Claude: no training, zero retention where offered</div>
+    <div><b>⏱️</b><b style="font-size:15px">99.99% · p99 &lt; 30s</b>event in → first delivery attempt · per-channel delivery on status page</div>
+    <div><b>🧑‍💻</b><b style="font-size:15px">Swift + Kotlin</b>fully native · Critical Alerts (iOS) · DND-override channel (Android)</div>
+  </div>
+</section>
+
+<section id="arch">
+  <h2>Architecture</h2>
+  <figure class="dia"><pre class="mermaid">
+flowchart TB
+  SDK["SDK / OTel<br/>in your app"] -->|batched · fingerprinted| EDGE
+  HOOKS["Cloud alarms · webhooks"] --> EDGE
+  EDGE["Ingest · 2+ regions"] --> Q[["Durable queue"]]
+  Q --> DEC["Decide<br/>floor → baseline → classifier → Claude"]
+  DEC --> ST[("Alert state<br/>replicated")]
+  ST --> ESC["Escalation workflow<br/>durable timers"]
+  ESC --> CH["Channel adapters<br/>app · Telegram · Slack · your Twilio · webhook"]
+  CH -.->|ack · noise| ST
+  HB["Heartbeat watcher"] -.->|silence| DEC
+  style DEC fill:#ECE8F7,stroke:#4B3F8F
+  style ST fill:#FBF681,stroke:#17140C
+  </pre></figure>
+</section>
+
+<section id="road">
+  <h2>Roadmap</h2>
+  <div class="road">
+    <div class="now"><b>1</b>Ingest + heartbeat<span>OTel endpoint · key · Cloudflare</span></div>
+    <div><b>2</b><code>pagerless/auto</code><span>JS/TS · edge-ready</span></div>
+    <div><b>3</b>Floor rules + Jev<span>live · Claude for unsure</span></div>
+    <div><b>4</b>iOS/Android app + Slack<span>Critical Alerts request day 1</span></div>
+    <div><b>5</b>Escalation + your Twilio<span>daily channel tests</span></div>
+    <div><b>6</b>Dogfood<span>Rivane · driffle · 2500</span></div>
+    <div><b>7</b>Public launch<span>after Neo is live</span></div>
+  </div>
+</section>
+
+</div>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.16.1/dist/mermaid.min.js"></script>
+<script>
+(function(){ if(!window.mermaid) return;
+  window.mermaid.initialize({ startOnLoad:false, theme:'default', securityLevel:'strict', fontFamily:'Inter, -apple-system, Segoe UI, Roboto, sans-serif' });
+  window.mermaid.run({ nodes: document.querySelectorAll('pre.mermaid'), suppressErrors:true }).catch(function(e){ console.error('mermaid', e); });
+})();
+</script>
+</body></html>

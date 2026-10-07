@@ -1,0 +1,8 @@
+# gitleaks configuration. Default rules; add an allowlist entry only with a
+# description saying why the value is not a secret. A real secret is
+# rotated, never allowlisted.
+
+title = "Pagerless gitleaks config"
+
+[extend]
+useDefault = true
