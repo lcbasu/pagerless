@@ -200,7 +200,11 @@ export type DeliveryResult = { ok: boolean; providerId?: string; error?: string;
 /** cloud/deliver: one adapter per channel kind. */
 export interface DeliverApi {
   send(req: DeliveryRequest): Promise<DeliveryResult>;
-  test(channel: Channel, person: Person): Promise<DeliveryResult>;
+  /**
+   * Sends a clearly labelled test message. `accountId` lets deliver resolve the account's secret
+   * references (Twilio, Slack, Telegram, webhook); without it only platform secrets resolve.
+   */
+  test(channel: Channel, person: Person, accountId?: string): Promise<DeliveryResult>;
 }
 
 export type DecideInput = {
