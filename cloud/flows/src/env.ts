@@ -2,6 +2,7 @@ import { getConnector } from "@pagerless/connectors";
 import {
   type AccountAlertsApi,
   type AccountApi,
+  type AccountEscalationApi,
   type AccountProblemsApi,
   type AccountTrafficApi,
   type Connector,
@@ -34,6 +35,7 @@ export interface FlowsEnv {
 
 /** What the flows call on AccountDO: AccountApi plus traffic (verify), the delivery report and alert settings. */
 export type FlowAccount = AccountApi &
+  AccountEscalationApi &
   AccountTrafficApi &
   Pick<AccountProblemsApi, "recordDelivery" | "listActions"> &
   Pick<AccountAlertsApi, "getAlertSettings">;

@@ -5,6 +5,7 @@ import {
   type AccountApi,
   type AccountConnectionsApi,
   AccountError,
+  type AccountEscalationApi,
   type AccountPasskeysApi,
   type AccountProblemsApi,
   type AccountSecretsApi,
@@ -31,6 +32,7 @@ import {
   type DeliveryRecord,
   type DiagnoseInput,
   Diagnosis,
+  type EscalationClaim,
   evaluatePolicy,
   type FloorKind,
   type HeartbeatStatus,
@@ -190,6 +192,7 @@ export class AccountDO
     AccountConnectionsApi,
     AccountProblemsApi,
     AccountAlertsApi,
+    AccountEscalationApi,
     AccountSettingsApi,
     AccountStatusApi,
     AccountTrafficApi
@@ -1507,6 +1510,38 @@ export class AccountDO
    * Escalate reports every send. The first ok delivery sets pagedAt (the start of "human time" in the
    * weekly report). Idempotent per `key`, so a retried workflow step records once.
    */
+  /**
+   * One escalation at a time per problem (B1: a failed fix used to start a second run next to the
+   * first, and everyone was paged twice). See AccountEscalationApi for the rules.
+   */
+  async claimEscalation(
+    problemId: string,
+    runId: string,
+    level: "wake" | "tell",
+    leaseMs: number,
+  ): Promise<EscalationClaim> {
+    const key = escalationKey(problemId);
+    return this.tx(() => {
+      const now = this.now();
+      const held = parseClaim(this.meta(key));
+      const lease = Math.max(1_000, Math.min(Math.floor(leaseMs), 7 * 24 * 3600_000));
+      const takes = !held || held.runId === runId || held.until <= now || (level === "wake" && held.level === "tell");
+      if (!takes) return { go: false, holder: held.runId };
+      this.setMeta(key, JSON.stringify({ runId, level, until: now + lease }));
+      if (held && held.runId !== runId) {
+        this.audit_("flow", "escalation.taken_over", { problemId, from: held.runId, to: runId, level });
+      }
+      return { go: true, holder: runId };
+    });
+  }
+
+  async releaseEscalation(problemId: string, runId: string): Promise<void> {
+    const key = escalationKey(problemId);
+    this.tx(() => {
+      if (parseClaim(this.meta(key))?.runId === runId) this.sql.exec("DELETE FROM meta WHERE k = ?", key);
+    });
+  }
+
   async recordDelivery(problemId: string, d: DeliveryRecord): Promise<void> {
     const kind = ChannelKind.safeParse(d?.channelKind);
     if (
@@ -2254,6 +2289,23 @@ export class AccountDO
 
   async verifyAudit(): Promise<{ ok: boolean; brokenAt: number | null }> {
     return verifyChain(this.sql);
+  }
+}
+
+type ClaimRow = { runId: string; level: "wake" | "tell"; until: number };
+
+const escalationKey = (problemId: string) => `escalation:${problemId}`;
+
+function parseClaim(raw: string | null): ClaimRow | null {
+  if (!raw) return null;
+  try {
+    const c = JSON.parse(raw) as Partial<ClaimRow>;
+    return typeof c.runId === "string" && typeof c.until === "number" && (c.level === "wake" || c.level === "tell")
+      ? { runId: c.runId, level: c.level, until: c.until }
+      : null;
+  } catch {
+    // An unreadable claim holds nothing: the next run pages.
+    return null;
   }
 }
 
