@@ -215,7 +215,7 @@ describe("pager lines per screen", () => {
 
   it("setup connect: waiting, then online", () => {
     expect(fits(connectPager({ online: false, name: null })).lines).toEqual(["WAITING FOR", "YOUR APP"]);
-    expect(fits(connectPager({ online: true, name: "Maya's Shop" })).lines).toEqual(["MAYA'S-SHOP", "IS ONLINE"]);
-    expect(fits(connectPager({ online: true, name: LONG })).lines).toEqual(["YOUR APP", "IS ONLINE"]);
+    expect(fits(connectPager({ online: true, name: "Maya's Shop" })).lines).toEqual(["MAYA'S SHOP", "IS CONNECTED"]);
+    expect(fits(connectPager({ online: true, name: LONG })).lines).toEqual(["YOUR APP", "IS CONNECTED"]);
   });
 });

@@ -37,6 +37,16 @@ export function Home() {
   const home = useResource((a) => a.home());
   const all = useResource((a) => a.problems());
   const { refreshBadge } = useShell();
+  // Who fixed what today comes from each fix log: a hand close counts for nobody (C1).
+  const startOfDay = new Date(now()).setHours(0, 0, 0, 0);
+  const closedToday =
+    all.status === "ok"
+      ? all.data.filter((p) => p.state === "resolved" && (p.resolvedAt ?? 0) >= startOfDay).map((p) => p.id)
+      : [];
+  const todayViews = useResource(
+    (a) => Promise.all(closedToday.map((id) => a.problem(id))),
+    `${all.status}:${closedToday.join(",")}`,
+  );
 
   if (home.status === "loading") return <Loading what="Loading your week" />;
   if (home.status === "error") return <ErrorNote error={home.error} retry={home.reload} />;
@@ -60,8 +70,7 @@ export function Home() {
         pager={homePager({
           needsYou: needsYou.length,
           inProgress,
-          helperToday: h.fixedToday,
-          youToday: h.today ? h.today.resolved - h.today.fixedByHelper : 0,
+          ...(todayViews.status === "ok" ? whoFixedToday(todayViews.data) : { helperToday: h.fixedToday, youToday: 0 }),
         })}
         title={`${greeting(now())}${name ? `, ${name}` : ""}`}
         sub={h.upDays ? `No outage in ${h.upDays} day${h.upDays === 1 ? "" : "s"}` : undefined}
@@ -271,9 +280,17 @@ function NeedsYouCard({ problem, more, onDone }: { problem: Problem; more: numbe
       {pending ? (
         <AskBox action={pending} problemId={problem.id} onDone={onDone} />
       ) : (
-        <p>
-          <Link to={`/problems/${problem.id}`}>See what's happening</Link>
-        </p>
+        // No yes/no to give: say why it needs you (same words as Problems) and the one way forward (C2).
+        <div className="head-act">
+          {view.status === "ok" && (
+            <p style={{ margin: "0 0 var(--s3)" }}>
+              <b>{openLine(view.data)}</b>
+            </p>
+          )}
+          <Link to={`/problems/${problem.id}`} className="btn hot sm">
+            Open
+          </Link>
+        </div>
       )}
     </section>
   );
@@ -314,11 +331,26 @@ export function Problems() {
   );
 }
 
+/** Today's closed problems, split by who fixed them: your yes, or the helper alone. Hand closes count for neither. */
+export function whoFixedToday(views: ProblemView[]): { youToday: number; helperToday: number } {
+  let youToday = 0;
+  let helperToday = 0;
+  for (const v of views) {
+    const how = endedHow(v);
+    if (how.line === WITH_YOUR_YES) youToday += 1;
+    else if (how.line === HELPER_ALONE) helperToday += 1;
+  }
+  return { youToday, helperToday };
+}
+
+const WITH_YOUR_YES = "Fixed with your yes";
+const HELPER_ALONE = "Your helper fixed it alone";
+
 /** How a problem ended, from its fix log. Only a fix that ran counts as fixed; a hand close is "Closed" (bug 1). */
 export function endedHow(view: ProblemView): { badge: string; cls: string; line: string } {
   if (view.actions.some((a) => a.state === "done" && a.approval !== null))
-    return { badge: "Fixed", cls: "st ok", line: "Fixed with your yes" };
-  if (helperFixed(view)) return { badge: "Fixed", cls: "st ok", line: "Your helper fixed it alone" };
+    return { badge: "Fixed", cls: "st ok", line: WITH_YOUR_YES };
+  if (helperFixed(view)) return { badge: "Fixed", cls: "st ok", line: HELPER_ALONE };
   return { badge: "Closed", cls: "st", line: view.problem.summary ?? "Closed by hand" };
 }
 
@@ -327,6 +359,7 @@ export function openLine(view: ProblemView): string {
   const ask = view.actions.find((a) => a.state === "awaiting_approval");
   if (ask) return `${ask.title}?`;
   if (view.actions.some((a) => a.state === "failed")) return "The fix failed. Needs you.";
+  if (view.needsYou) return "We paged you. Needs you.";
   if (view.actions.some((a) => ACTIVE_STATES.includes(a.state))) return "Fixing now";
   return view.pagedAt !== null ? "We paged you" : "Your helper is looking into it";
 }

@@ -12,7 +12,10 @@ describe("setup step 1: connect", () => {
     expect(screen.getByText("WAITING FOR YOUR APP", { selector: ".sr-only" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
 
-    expect(await screen.findByText("MAYAS-SHOP IS ONLINE", { selector: ".sr-only" })).toBeInTheDocument();
+    // C3: the display name, in the heading and on the pager; never the service slug.
+    expect(await screen.findByText("MAYA'S SHOP IS CONNECTED", { selector: ".sr-only" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Maya's Shop is connected" })).toBeInTheDocument();
+    expect(screen.queryByText(/MAYAS-SHOP/)).not.toBeInTheDocument();
     expect(screen.getByText(/Found: checkout, product pages, payments \(Stripe\), emails/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next" })).toBeEnabled();
     // 10: found means done: the three ways to connect go away.

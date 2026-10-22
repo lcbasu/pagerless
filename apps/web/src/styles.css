@@ -596,6 +596,14 @@ a:hover {
   gap: var(--s5);
   align-items: start;
 }
+/* One column of cards with the same gap between each. */
+.stack {
+  display: grid;
+  gap: var(--s4);
+}
+.stack > .ask {
+  margin-top: 0;
+}
 /* Peers compared side by side (plans) share a height. */
 .two.peers {
   align-items: stretch;
