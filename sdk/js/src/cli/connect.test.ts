@@ -271,7 +271,9 @@ describe("npx pagerless connect --yes", () => {
       },
     ]);
     expect(t.text()).toContain("Connected 7 services · 4 alarms · 7 jobs.");
-    expect(t.text()).toContain("Next: terraform apply in infra/");
+    expect(t.text()).toContain("After merging: terraform apply in infra/");
+    // The edits were built before any commit (a PR that does not build never opens).
+    expect(r.calls.some((c) => c.cmd === "go" && c.args[0] === "build")).toBe(true);
   });
 
   it("a second run changes nothing and mints no key", async () => {
@@ -444,5 +446,30 @@ describe("an earlier run's uncommitted edits", () => {
     for (const e of earlier) if (e.path !== mixed.path) expect(owned).toContain(e.path);
     expect(owned).not.toContain(mixed.path);
     expect(owned).not.toContain("notes.md");
+  });
+});
+
+describe("a change that doesn't build", () => {
+  it("never reaches a commit or a PR", async () => {
+    const t = fakeTerm();
+    const w = workspace(diskRepo(FIXTURE));
+    const r = fakeRunner();
+    const calls: string[] = [];
+    const run: Runner = {
+      run: async (cmd, args, o) => {
+        calls.push(`${cmd} ${args[0]}`);
+        if (cmd === "go" && args[0] === "build")
+          return { code: 1, stdout: "", stderr: "main.go:3: undefined: pagerless" };
+        if (cmd === "git" && args[1] === "--is-inside-work-tree") return { code: 0, stdout: "true\n", stderr: "" };
+        if (cmd === "git" && args[1] === "--verify") return { code: 1, stdout: "", stderr: "" };
+        return r.runner.run(cmd, args, o);
+      },
+      has: async (c) => c === "gh",
+    };
+    await connect(ARGS, deps({ repo: w.repo(), files: w.fs, term: t.term, run, fetch: fakeServer().fetch }));
+    expect(t.text()).toContain("✗ build");
+    expect(t.text()).toMatch(/No pull request: build.* failed, so nothing was committed/);
+    expect(calls).not.toContain("git commit");
+    expect(calls).not.toContain("gh pr");
   });
 });
