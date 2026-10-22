@@ -250,7 +250,12 @@ export class NotSupported extends Error {
 
 /** Workflow params. */
 export type EscalateParams = { accountId: string; problemId: string };
-export type FixParams = { accountId: string; problemId: string; actionId: string };
+/**
+ * `mode` "verify" (additive, default "act"): the fix was already done elsewhere (e.g. the customer's
+ * agent reported it via action_report, action state "verifying"); Fix only watches the error rate,
+ * then marks done + resolves, or fails + escalates. Instance ID: WorkflowIds.verify(actionId).
+ */
+export type FixParams = { accountId: string; problemId: string; actionId: string; mode?: "act" | "verify" };
 /** `weekEndMs` defaults to the time the workflow starts; the week is the 7 days before it. */
 export type DigestParams = { accountId: string; weekEndMs?: number };
 
@@ -262,6 +267,7 @@ export const WorkflowIds = {
   escalate: (problemId: string) => `esc_${problemId}`,
   escalateAfterFix: (problemId: string, actionId: string) => `esc_${problemId}_${actionId}`,
   fix: (actionId: string) => `fix_${actionId}`,
+  verify: (actionId: string) => `vfy_${actionId}`,
   digest: (accountId: string, weekEndMs: number) => `dig_${accountId}_${weekEndMs}`,
 } as const;
 
