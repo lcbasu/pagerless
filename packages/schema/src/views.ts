@@ -96,7 +96,8 @@ export type AlertSettingsView = z.infer<typeof AlertSettingsView>;
 
 export const PlanView = z.object({
   plan: z.enum(["free", "team"]),
-  people: z.number().int().nonnegative(),
+  /** People on the account and the plan's cap (Free: you + one backup = 2, D-12); null = no cap. */
+  people: z.object({ used: z.number().int().nonnegative(), limit: z.number().int().nullable() }),
   apps: z.number().int().nonnegative(),
   limits: z.object({ people: z.number().int().nullable(), apps: z.number().int().nullable() }),
 });
