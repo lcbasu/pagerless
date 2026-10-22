@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { createServer, request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { getClient, init, resetForTests } from "./global.js";
+import { alreadyReported, getClient, init, resetForTests } from "./global.js";
 import { installNode, installProcessHooks, rejectionMode } from "./node.js";
 import { fakeIngest } from "./test-helpers.js";
 
@@ -65,6 +65,33 @@ describe("process hooks", () => {
     expect(p.exit).toHaveBeenCalledWith(1);
     const err = ingest.events().find((e) => e.type === "error");
     expect(err?.tags).toMatchObject({ handled: "no", origin: "uncaughtException", exit: "1" });
+  });
+
+  it("crash: log (Electron's main process) reports and prints, but keeps running", async () => {
+    const printed = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const ingest = startClient();
+    const p = fakeProcess();
+    installProcessHooks(p as unknown as NodeJS.Process, { crash: "log" });
+    p.emit("uncaughtException", new Error("window state corrupt"), "uncaughtException");
+    await getClient()?.flush();
+    expect(p.exit).not.toHaveBeenCalled();
+    expect(printed).toHaveBeenCalled();
+    const err = ingest.events().find((e) => e.type === "error");
+    expect(err?.tags?.handled).toBe("no");
+    expect(err?.tags?.exit).toBeUndefined();
+  });
+
+  it("an error a framework hook already reported is not sent again by the process hook", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const ingest = startClient();
+    const p = fakeProcess(["--unhandled-rejections=warn"]);
+    installProcessHooks(p as unknown as NodeJS.Process);
+    const err = new Error("seen by Next first");
+    getClient()?.capture(err);
+    alreadyReported(err);
+    p.emit("unhandledRejection", err);
+    await getClient()?.flush();
+    expect(ingest.events().filter((e) => e.type === "error")).toHaveLength(1);
   });
 
   it("an uncaught exception the app handles itself is not marked as a process exit", async () => {

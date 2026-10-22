@@ -1,0 +1,8 @@
+{
+  "tasks": {
+    "start": "deno run -A --env-file main.ts"
+  },
+  "imports": {
+    "@std/http": "jsr:@std/http@^1"
+  }
+}

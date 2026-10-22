@@ -362,9 +362,18 @@ async function report(api: CliApi, plan: Plan, project: { id: string } | null): 
   const d = plan.detection;
   const r: CliReport = {
     projectId: project?.id ?? "local",
-    units: d.units
-      .slice(0, 100)
-      .map((u) => ({ name: u.name.slice(0, 100), runtime: u.runtime, framework: u.framework?.slice(0, 100) ?? null })),
+    units: d.units.slice(0, 100).map((u) => {
+      // The report's runtimes predate Bun and Deno (and servers still check them): they go as node,
+      // with the runtime in the framework label.
+      const rt = u.runtime;
+      const js = rt === "bun" || rt === "deno";
+      const framework = js ? `${rt}${u.framework && u.framework !== rt ? ` (${u.framework})` : ""}` : u.framework;
+      return {
+        name: u.name.slice(0, 100),
+        runtime: rt === "bun" || rt === "deno" ? "node" : rt,
+        framework: framework?.slice(0, 100) ?? null,
+      };
+    }),
     services: d.units.length,
     alarms: plan.alarms.length > 0 ? alarmCount(d).n : 0,
     jobs: d.jobs.length,

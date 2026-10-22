@@ -1,0 +1,274 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`connect on a astro app > writes the expected code 1`] = `
+"--- /dev/null
++++ b/src/middleware.ts
+@@ -0,0 +1,1 @@
++export { onRequest } from "pagerless/astro";
+"
+`;
+
+exports[`connect on a bun app > writes the expected code 1`] = `
+"--- a/src/index.ts
++++ b/src/index.ts
+@@ -1,3 +1,4 @@
++import "pagerless/auto";
+ const server = Bun.serve({
+   port: 3000,
+   fetch(req) {
+"
+`;
+
+exports[`connect on a deno app > writes the expected code 1`] = `
+"--- a/main.ts
++++ b/main.ts
+@@ -1,3 +1,4 @@
++import "npm:pagerless@^0.2.0/auto";
+ import { STATUS_CODE } from "@std/http";
+ 
+ Deno.serve({ port: 8000 }, (req) => {
+"
+`;
+
+exports[`connect on a electron app > writes the expected code 1`] = `
+"--- a/src/main.js
++++ b/src/main.js
+@@ -1,5 +1,8 @@
+ const { app, BrowserWindow } = require("electron");
+ const path = require("node:path");
++const { init: initPagerless } = require("pagerless/electron");
++
++initPagerless({ app });
+ 
+ function createWindow() {
+   const win = new BrowserWindow({ width: 1200, height: 800 });
+"
+`;
+
+exports[`connect on a expo app > writes the expected code 1`] = `
+"--- a/app/_layout.tsx
++++ b/app/_layout.tsx
+@@ -1,4 +1,8 @@
+ import { Stack } from "expo-router";
++import { AppState } from "react-native";
++import { init as initPagerless } from "pagerless/react-native";
++
++initPagerless({ key: process.env.EXPO_PUBLIC_PAGERLESS_KEY, AppState });
+ 
+ export default function RootLayout() {
+   return <Stack />;
+"
+`;
+
+exports[`connect on a express app > writes the expected code 1`] = `
+"--- a/src/server.ts
++++ b/src/server.ts
+@@ -1,11 +1,14 @@
++import "pagerless/auto";
+ import express, { type NextFunction, type Request, type Response } from "express";
+ import { orders } from "./orders";
++import { pagerlessErrorHandler } from "pagerless/express";
+ 
+ const app = express();
+ 
+ app.use(express.json());
+ app.use("/orders", orders);
+ 
++app.use(pagerlessErrorHandler());
+ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+   res.status(500).json({ error: "Something went wrong" });
+ });
+"
+`;
+
+exports[`connect on a fastify app > writes the expected code 1`] = `
+"--- a/src/index.ts
++++ b/src/index.ts
+@@ -1,9 +1,12 @@
++import "pagerless/auto";
+ import Fastify from "fastify";
+ import { routes } from "./routes";
++import { pagerlessFastify } from "pagerless/fastify";
+ 
+ const app = Fastify({
+   logger: true,
+ });
++pagerlessFastify(app);
+ 
+ app.register(routes);
+ 
+"
+`;
+
+exports[`connect on a hono-node app > writes the expected code 1`] = `
+"--- a/src/index.ts
++++ b/src/index.ts
+@@ -1,7 +1,10 @@
++import "pagerless/auto";
+ import { serve } from "@hono/node-server";
+ import { Hono } from "hono";
++import { pagerlessMiddleware } from "pagerless/hono";
+ 
+ const app = new Hono();
++app.use(pagerlessMiddleware());
+ 
+ app.get("/users/:id", (c) => c.json({ id: c.req.param("id") }));
+ 
+"
+`;
+
+exports[`connect on a hono-workers app > writes the expected code 1`] = `
+"--- a/src/index.ts
++++ b/src/index.ts
+@@ -1,9 +1,12 @@
+ import { Hono } from "hono";
++import { withPagerless } from "pagerless";
++import { pagerlessMiddleware } from "pagerless/hono";
+ 
+ type Bindings = { DB: D1Database };
+ 
+ const app = new Hono<{ Bindings: Bindings }>();
++app.use(pagerlessMiddleware());
+ 
+ app.get("/", (c) => c.text("ok"));
+ 
+-export default app;
++export default withPagerless(app);
+"
+`;
+
+exports[`connect on a koa app > writes the expected code 1`] = `
+"--- a/index.js
++++ b/index.js
+@@ -1,7 +1,10 @@
++require("pagerless/auto");
+ const Koa = require("koa");
+ const Router = require("@koa/router");
++const { pagerlessKoa } = require("pagerless/koa");
+ 
+ const app = new Koa();
++app.use(pagerlessKoa());
+ const router = new Router();
+ 
+ router.get("/health", (ctx) => {
+"
+`;
+
+exports[`connect on a nestjs app > writes the expected code 1`] = `
+"--- a/src/main.ts
++++ b/src/main.ts
+@@ -1,11 +1,14 @@
++import "pagerless/auto";
+ import { ValidationPipe } from "@nestjs/common";
+ import { NestFactory } from "@nestjs/core";
+ import { AppModule } from "./app.module";
++import { usePagerless } from "pagerless/nestjs";
+ 
+ async function bootstrap() {
+   const app = await NestFactory.create(AppModule, {
+     bufferLogs: true,
+   });
++  usePagerless(app);
+   app.useGlobalPipes(new ValidationPipe());
+   await app.listen(process.env.PORT ?? 3000);
+ }
+"
+`;
+
+exports[`connect on a next app > writes the expected code 1`] = `
+"--- a/src/instrumentation.ts
++++ b/src/instrumentation.ts
+@@ -1,9 +1,12 @@
+ import { registerOTel } from "@vercel/otel";
++import { register as registerPagerless, onRequestError as pagerlessOnRequestError } from "pagerless/next";
+ 
+ export async function register() {
++  await registerPagerless();
+   registerOTel({ serviceName: "storefront" });
+ }
+ 
+ export async function onRequestError(err: unknown, request: { path: string }, context: { routePath: string }) {
++  await pagerlessOnRequestError(err, request, context);
+   console.error("request failed", request.path, context.routePath, err);
+ }
+--- a/src/app/api/trpc/[trpc]/route.ts
++++ b/src/app/api/trpc/[trpc]/route.ts
+@@ -1,9 +1,11 @@
+ import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
+ import { appRouter } from "@/server/router";
+ import { createContext } from "@/server/context";
++import { pagerlessTrpcOnError } from "pagerless/trpc";
+ 
+ const handler = (req: Request) =>
+   fetchRequestHandler({
++    onError: pagerlessTrpcOnError,
+     endpoint: "/api/trpc",
+     req,
+     router: appRouter,
+"
+`;
+
+exports[`connect on a next-pages app > writes the expected code 1`] = `
+"--- /dev/null
++++ b/instrumentation.js
+@@ -0,0 +1,1 @@
++export { register, onRequestError } from "pagerless/next";
+"
+`;
+
+exports[`connect on a nuxt app > writes the expected code 1`] = `
+"--- /dev/null
++++ b/server/plugins/pagerless.ts
+@@ -0,0 +1,2 @@
++// Reports server errors to Pagerless (added by \`npx pagerless connect\`).
++export { default } from "pagerless/nuxt";
+"
+`;
+
+exports[`connect on a react-native app > writes the expected code 1`] = `
+"--- a/index.js
++++ b/index.js
+@@ -1,5 +1,9 @@
+ import { AppRegistry } from "react-native";
+ import App from "./App";
+ import { name as appName } from "./app.json";
++import { AppState } from "react-native";
++import { init as initPagerless } from "pagerless/react-native";
++
++initPagerless({ key: process.env.PAGERLESS_KEY, AppState });
+ 
+ AppRegistry.registerComponent(appName, () => App);
+"
+`;
+
+exports[`connect on a react-router app > writes the expected code 1`] = `""`;
+
+exports[`connect on a remix app > writes the expected code 1`] = `
+"--- a/app/entry.server.tsx
++++ b/app/entry.server.tsx
+@@ -1,8 +1,11 @@
++import "pagerless/auto";
+ import type { ActionFunctionArgs, EntryContext, LoaderFunctionArgs } from "@remix-run/node";
+ import { RemixServer } from "@remix-run/react";
+ import { renderToString } from "react-dom/server";
++import { handleError as pagerlessHandleError } from "pagerless/remix";
+ 
+ export function handleError(error: unknown, { request }: LoaderFunctionArgs | ActionFunctionArgs) {
++  pagerlessHandleError(error, { request });
+   if (!request.signal.aborted) {
+     console.error(error);
+   }
+"
+`;
+
+exports[`connect on a sveltekit app > writes the expected code 1`] = `
+"--- a/src/hooks.server.ts
++++ b/src/hooks.server.ts
+@@ -4,3 +4,5 @@
+   event.locals.user = await getUser(event.cookies.get("session"));
+   return resolve(event);
+ };
++
++export { handleError } from "pagerless/sveltekit";
+"
+`;

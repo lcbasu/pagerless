@@ -1,0 +1,12 @@
+{
+  "name": "remix-shop",
+  "private": true,
+  "scripts": {
+    "start": "remix-serve ./build/server/index.js"
+  },
+  "dependencies": {
+    "@remix-run/node": "^2.16.0",
+    "@remix-run/react": "^2.16.0",
+    "react": "^18.3.0"
+  }
+}

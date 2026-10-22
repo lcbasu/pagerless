@@ -1,0 +1,13 @@
+{
+  "name": "edge-api",
+  "private": true,
+  "scripts": {
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "hono": "^4.7.0"
+  },
+  "devDependencies": {
+    "wrangler": "^4.20.0"
+  }
+}

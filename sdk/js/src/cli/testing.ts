@@ -5,3 +5,6 @@ export const FIXTURE: string = fileURLToPath(new URL("../../fixtures/proofsource
 
 /** Shaped like the real proofsource monorepo: deployed services, one-off Go tools, Pages, Lambdas, Terraform. */
 export const MONO: string = fileURLToPath(new URL("../../fixtures/proofsource-mono", import.meta.url));
+
+/** One small app per framework connect wires (Next.js, Nuxt, SvelteKit, Astro, Nest, Hono, Bun, Deno, Expo…). */
+export const FRAMEWORKS: string = fileURLToPath(new URL("../../fixtures/frameworks", import.meta.url));
