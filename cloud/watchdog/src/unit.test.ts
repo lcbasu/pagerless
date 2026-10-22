@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CANARY_ID, canaryEvent, findCanaryId, newCanaryId } from "./canary.js";
+import { CANARY_ID, canaryEvent, findCanaryId, newCanaryId, sendCanary } from "./canary.js";
 import { ConfigError, loadConfig } from "./config.js";
 import { callTwiml, outageMessage, recoveryMessage } from "./pager.js";
 import { twilioSignature, verifyTwilio } from "./signature.js";
@@ -86,5 +86,30 @@ describe("config", () => {
       expect(msg).not.toContain("555-SECRET");
       expect(msg).not.toContain("super-secret-token");
     }
+  });
+});
+
+describe("sendCanary", () => {
+  it("gives up on an ingest that accepts the connection and never answers (core hung, not refused)", async () => {
+    // Before: no timeout, so a hung core held the watchdog's Durable Object and the missed-ack check
+    // (and the page) waited until core came back. Found by make drill (core frozen with SIGSTOP).
+    const cfg = loadConfig({
+      INGEST_URL: "https://ingest.test/v1/events",
+      CANARY_INGEST_KEY: "k",
+      CANARY_ACK_SECRET: "0123456789abcdef",
+      ONCALL_PHONE: "+15555550100",
+      PUBLIC_URL: "https://w.test/",
+      TWILIO_ACCOUNT_SID: "AC1",
+      TWILIO_AUTH_TOKEN: "super-secret-token",
+      TWILIO_FROM: "+15005550006",
+    });
+    const hung = ((_url: unknown, init?: RequestInit) =>
+      new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      })) as typeof fetch;
+    const started = Date.now();
+    const r = await sendCanary(hung, cfg, "cnr_test", T0, 50);
+    expect(r.ok).toBe(false);
+    expect(Date.now() - started).toBeLessThan(2000);
   });
 });

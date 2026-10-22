@@ -41,13 +41,26 @@ export function canaryEvent(id: string, nowMs: number): IngestEvent {
 
 export type SendResult = { ok: boolean; detail: string };
 
-export async function sendCanary(fetchFn: Fetch, cfg: Config, id: string, nowMs: number): Promise<SendResult> {
+/**
+ * A canary send never waits longer than this. A hung core (connection accepted, no answer) would
+ * otherwise hold the watchdog's Durable Object, and the missed-ack page would wait for core to return.
+ */
+export const CANARY_SEND_TIMEOUT_MS = 10_000;
+
+export async function sendCanary(
+  fetchFn: Fetch,
+  cfg: Config,
+  id: string,
+  nowMs: number,
+  timeoutMs = CANARY_SEND_TIMEOUT_MS,
+): Promise<SendResult> {
   const body = IngestBatch.parse({ events: [canaryEvent(id, nowMs)] });
   try {
     const res = await fetchFn(cfg.ingestUrl, {
       method: "POST",
       headers: { authorization: `Bearer ${cfg.canaryIngestKey}`, "content-type": "application/json" },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     await res.body?.cancel();
     return { ok: res.ok, detail: res.ok ? `accepted (${res.status})` : `ingest returned ${res.status}` };
