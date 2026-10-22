@@ -79,10 +79,10 @@ describe("pager lines per screen", () => {
   });
 
   it("apps: a down app leads; otherwise all up with the tally", () => {
-    expect(fits(appsPager(s.projects))).toEqual({ lines: ["2 OF 3 UP", "2 UP, 1 PAUSED"], tone: "green" });
+    expect(fits(appsPager(s.projects))).toEqual({ lines: ["ALL APPS UP", "2 UP, 1 PAUSED"], tone: "green" });
     const down = s.projects.map((p, i) => (i === 0 ? { ...p, state: "down" as const } : p));
     expect(appsPager(down)).toEqual({ lines: ["MAYAS SHOP DOWN", "1 UP, 1 PAUSED"], tone: "red" });
-    expect(appsPager(s.projects.slice(0, 1)).lines).toEqual(["ALL APPS UP", "1 UP"]);
+    expect(appsPager(s.projects.slice(0, 1)).lines).toEqual(["MAYAS SHOP: UP", "1 UP"]);
   });
 
   it("rules: the preset and how much the helper does alone", () => {
