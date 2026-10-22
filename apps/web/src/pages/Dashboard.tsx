@@ -115,7 +115,7 @@ export function Home() {
                         g.title
                       )}
                     </b>
-                    <p className="muted">{g.detail}</p>
+                    <p className="muted">{g.items.length > 1 ? `Latest: ${g.detail}` : g.detail}</p>
                     {g.items.length > 1 && (
                       <div className="ticks">
                         {g.items.map((i) => (
@@ -124,8 +124,8 @@ export function Home() {
                       </div>
                     )}
                   </div>
-                  {g.kind === "fixed" && g.problemId ? (
-                    <FixedOutcome problemId={g.problemId} />
+                  {g.kind === "fixed" && groupProblemIds(g).length > 0 ? (
+                    <FixedOutcome problemIds={groupProblemIds(g)} />
                   ) : (
                     <span className="outcome">{outcomeLabel(g.kind, null)}</span>
                   )}
@@ -164,12 +164,29 @@ export function outcomeLabel(kind: RowKind, helperDidIt: boolean | null): string
   }
 }
 
+/**
+ * A grouped "fixed" row speaks for every problem in it, never just the first (bug j):
+ * all helper fixes → "handled alone"; none → "closed"; a mix says both counts.
+ */
+export function groupOutcome(helperDid: boolean[]): string {
+  const alone = helperDid.filter(Boolean).length;
+  const closed = helperDid.length - alone;
+  if (closed === 0) return outcomeLabel("fixed", true);
+  if (alone === 0) return outcomeLabel("fixed", false);
+  return `${alone} alone, ${closed} closed`;
+}
+
+/** The distinct problems behind a row. */
+function groupProblemIds(g: FeedGroup): string[] {
+  return [...new Set(g.items.map((i) => i.problemId).filter((id): id is string => id !== null))];
+}
+
 /** The server marks any resolved problem nobody touched as "fixed"; check the fix log before saying "handled alone". */
-function FixedOutcome({ problemId }: { problemId: string }) {
-  const view = useResource((a) => a.problem(problemId), problemId);
+function FixedOutcome({ problemIds }: { problemIds: string[] }) {
+  const views = useResource((a) => Promise.all(problemIds.map((id) => a.problem(id))), problemIds.join(","));
   return (
     <span className="outcome">
-      {view.status === "ok" ? outcomeLabel("fixed", helperFixed(view.data)) : view.status === "error" ? "fixed" : ""}
+      {views.status === "ok" ? groupOutcome(views.data.map(helperFixed)) : views.status === "error" ? "fixed" : ""}
     </span>
   );
 }
@@ -181,7 +198,7 @@ type FeedGroup = {
   problemId: string | null;
   first: number;
   last: number;
-  items: Array<{ id: string; at: number }>;
+  items: Array<{ id: string; at: number; problemId: string | null }>;
 };
 
 /**
