@@ -198,12 +198,24 @@ export type DeliveryRequest = {
 };
 export type DeliveryResult = { ok: boolean; providerId?: string; error?: string; at: number };
 
+/**
+ * A channel test. `accountId` is required for any channel whose config references the account's
+ * saved secrets (Twilio, Slack, Telegram, webhook); without it those secrets cannot resolve.
+ */
+export type ChannelTestRequest = { channel: Channel; person: Person; accountId?: string };
+
 /** cloud/deliver: one adapter per channel kind. */
 export interface DeliverApi {
   send(req: DeliveryRequest): Promise<DeliveryResult>;
   /**
-   * Sends a clearly labelled test message. `accountId` lets deliver resolve the account's secret
-   * references (Twilio, Slack, Telegram, webhook); without it only platform secrets resolve.
+   * Sends a clearly labelled test message. One object argument: `test` is workerd's reserved
+   * test-handler name, and an RPC call to it only delivers the first argument.
+   */
+  testChannel(req: ChannelTestRequest): Promise<DeliveryResult>;
+  /**
+   * @deprecated Not usable over RPC (workerd treats `test` as its test handler and drops all but the
+   * first argument); pl-deliver no longer exposes it. Use testChannel. Kept only so callers still
+   * typecheck while flows and api switch; it will be removed.
    */
   test(channel: Channel, person: Person, accountId?: string): Promise<DeliveryResult>;
 }
