@@ -25,3 +25,6 @@ apps/android/local.properties
 *.key
 *.p8
 *.p12
+.turbo/
+.dev.vars
+.dev.vars.*

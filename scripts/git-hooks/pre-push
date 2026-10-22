@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# P-5: CI is local. Runs `make ci` before every push unless PAGERLESS_SKIP_CI=1
+# (the integration branch skips it while parallel agents push; full CI runs before merge).
+set -euo pipefail
+if [ "${PAGERLESS_SKIP_CI:-0}" = "1" ]; then exit 0; fi
+make ci

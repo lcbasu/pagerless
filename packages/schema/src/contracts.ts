@@ -1,0 +1,183 @@
+import type {
+  Action,
+  ActionKind,
+  ActionTarget,
+  AuditEntry,
+  Channel,
+  Decision,
+  Diagnosis,
+  Level,
+  Person,
+  PolicyMode,
+  PolicyPreset,
+  PolicyRule,
+  Problem,
+  ProblemState,
+  QueueMessage,
+} from "./wire.js";
+
+/**
+ * Service contracts. Workers talk through these over service bindings and Durable Object RPC.
+ * Implementations live in cloud/*; tests use in-memory fakes of the same interfaces.
+ */
+
+/** Binding names, shared by wrangler configs and code. */
+export const Bindings = {
+  account: "ACCOUNT",
+  ingestQueue: "INGEST_QUEUE",
+  deliver: "DELIVER",
+  escalate: "ESCALATE",
+  fix: "FIX",
+  auditBucket: "AUDIT",
+} as const;
+
+/** ID prefixes. IDs are `${prefix}_${ulid}`. */
+export const IdPrefix = {
+  account: "acc",
+  project: "prj",
+  problem: "prb",
+  action: "act",
+  person: "per",
+  channel: "chn",
+  key: "key",
+  connection: "con",
+} as const;
+
+export type ProposeActionInput = {
+  problemId: string;
+  kind: ActionKind;
+  title: string;
+  params: Record<string, unknown>;
+  target: ActionTarget | null;
+  proposedBy: "helper" | "agent" | "human";
+  reversible: boolean;
+};
+
+export type ApprovalChallenge = { actionId: string; challenge: string; expiresAt: number };
+
+/** Proof sent by a phone or browser. For passkeys this is a WebAuthn assertion over the challenge. */
+export type ApprovalProof =
+  | {
+      method: "passkey";
+      credentialId: string;
+      clientDataJSON: string;
+      authenticatorData: string;
+      signature: string;
+    }
+  | { method: "tap"; sessionId: string };
+
+export type IngestResult = { opened: string[]; updated: string[]; ignored: number };
+
+/** AccountDO: one per customer, the single writer for everything about that account. */
+export interface AccountApi {
+  ingest(messages: QueueMessage[]): Promise<IngestResult>;
+  getProblem(id: string): Promise<Problem | null>;
+  listProblems(q: { state?: ProblemState; limit?: number }): Promise<Problem[]>;
+  setDiagnosis(problemId: string, diagnosis: Diagnosis): Promise<Problem>;
+  ack(problemId: string, personId: string): Promise<Problem>;
+  resolve(problemId: string, actor: string, summary: string): Promise<Problem>;
+
+  proposeAction(input: ProposeActionInput): Promise<Action>;
+  getAction(id: string): Promise<Action | null>;
+  requestApproval(actionId: string, personId: string): Promise<ApprovalChallenge>;
+  approve(actionId: string, personId: string, proof: ApprovalProof): Promise<Action>;
+  reject(actionId: string, personId: string): Promise<Action>;
+  setActionState(actionId: string, state: Action["state"], result?: Action["result"]): Promise<Action>;
+
+  getRules(): Promise<PolicyRule[]>;
+  setRule(rule: PolicyRule, personId: string): Promise<PolicyRule[]>;
+  applyPreset(preset: PolicyPreset, personId: string): Promise<PolicyRule[]>;
+
+  listPeople(): Promise<Person[]>;
+  upsertPerson(p: Person): Promise<Person>;
+  listChannels(): Promise<Channel[]>;
+  upsertChannel(c: Channel): Promise<Channel>;
+
+  audit(fromSeq?: number, limit?: number): Promise<AuditEntry[]>;
+  verifyAudit(): Promise<{ ok: boolean; brokenAt: number | null }>;
+}
+
+export type DeliveryRequest = {
+  accountId: string;
+  problemId: string;
+  level: Level;
+  person: Person;
+  channel: Channel;
+  /** Plain words. */
+  title: string;
+  body: string;
+  /** Buttons offered on the device. */
+  buttons: Array<"approve" | "ack" | "open" | "take_over">;
+  actionId?: string;
+  deepLink: string;
+};
+export type DeliveryResult = { ok: boolean; providerId?: string; error?: string; at: number };
+
+/** cloud/deliver: one adapter per channel kind. */
+export interface DeliverApi {
+  send(req: DeliveryRequest): Promise<DeliveryResult>;
+  test(channel: Channel, person: Person): Promise<DeliveryResult>;
+}
+
+export type DecideInput = {
+  problemKey: string;
+  title: string;
+  floor: Decision["floor"];
+  /** Current vs baseline for the signal, when known. */
+  rate: { now: number; baseline: number | null };
+  recentDeploy: { release: string; at: number } | null;
+  samples: Array<{ type: string; message: string; route?: string }>;
+};
+
+/** cloud/decide: floor → baseline → Jev → Claude → Haiku → rules. Never returns "log" for a floor. */
+export interface Decider {
+  decide(input: DecideInput): Promise<Decision>;
+}
+
+export type DiagnoseInput = DecideInput & {
+  deploys: Array<{ release: string; at: number; diffSummary?: string }>;
+  allowedKinds: ActionKind[];
+};
+
+export interface Helper {
+  diagnose(input: DiagnoseInput): Promise<Diagnosis>;
+}
+
+/** Policy evaluation is pure and lives in packages/schema so every service agrees. */
+export type PolicyVerdict = { mode: PolicyMode; rule: PolicyRule | null; reason: string };
+
+export type ConnectorCapabilities = { undo: boolean; restart: boolean; scale: boolean; events: boolean };
+export type ConnectorContext = { accessToken: string; fetch: typeof fetch; now: () => number };
+export type Version = { id: string; createdAt: number; label: string; live: boolean };
+export type ConnectorResult = { ok: boolean; detail: string };
+
+/** cloud/connectors: one implementation per host. Unsupported operations throw NotSupported. */
+export interface Connector {
+  readonly hostId: string;
+  readonly capabilities: ConnectorCapabilities;
+  listVersions(ctx: ConnectorContext, resource: string): Promise<Version[]>;
+  undo(ctx: ConnectorContext, resource: string, toVersionId: string): Promise<ConnectorResult>;
+  restart(ctx: ConnectorContext, resource: string): Promise<ConnectorResult>;
+  scale(ctx: ConnectorContext, resource: string, factor: number): Promise<ConnectorResult>;
+}
+
+export class NotSupported extends Error {
+  constructor(hostId: string, op: string) {
+    super(`${hostId} does not support ${op}`);
+    this.name = "NotSupported";
+  }
+}
+
+/** Workflow params. */
+export type EscalateParams = { accountId: string; problemId: string };
+export type FixParams = { accountId: string; problemId: string; actionId: string };
+
+/** Defaults; overridable by env. */
+export const Timing = {
+  /** Seconds between escalation steps (push → call → backup). 300 in prod, small in dev. */
+  escalateStepS: 300,
+  approvalTtlS: 600,
+  verifyWindowS: 300,
+  sampleTtlDays: 30,
+  maxSamplesPerPattern: 5,
+} as const;
