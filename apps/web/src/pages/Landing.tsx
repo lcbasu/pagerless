@@ -104,7 +104,7 @@ export function Landing() {
           <div className="two">
             <div className="box planc">
               <b>Free</b>
-              <p className="muted">1 person · 3 apps · unlimited fixes</p>
+              <p className="muted">You + 1 backup · 3 apps · unlimited fixes</p>
               <Link to="/signup" className="btn sm">
                 Start free
               </Link>

@@ -216,7 +216,7 @@ export function seed(): MockState {
       quietHours: { from: "11 pm", to: "7 am" },
       summary: { at: "8 am", where: "Slack" },
     },
-    plan: { plan: "free", people: 2, apps: 3, limits: { people: 1, apps: 3 } },
+    plan: { plan: "free", people: { used: 2, limit: 2 }, apps: 3, limits: { people: 2, apps: 3 } },
     ingestKey: "pl_live_8f2c4e7d1b9a0c3e5f6a7b8c9d0e1a91",
   };
 }

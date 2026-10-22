@@ -344,7 +344,7 @@ export function Plan() {
       <div style={{ maxWidth: 560 }}>
         <div className={`box planc${p.plan === "free" ? " on" : ""}`}>
           <b>Free</b>
-          <p className="muted">1 person · 3 apps · unlimited fixes</p>
+          <p className="muted">You + 1 backup · 3 apps · unlimited fixes</p>
           {p.plan === "free" && <span className="st ok">Your plan</span>}
         </div>
         <div className={`box planc${p.plan === "team" ? " on" : ""}`}>
@@ -360,8 +360,9 @@ export function Plan() {
         </div>
         {error && <ErrorNote error={error} />}
         <p className="note">
-          You use {p.people} {p.people === 1 ? "person" : "people"} and {p.apps} app{p.apps === 1 ? "" : "s"}. Phone
-          calls use your own Twilio account, so we never mark them up.
+          You use {p.people.used}
+          {p.people.limit === null ? "" : ` of ${p.people.limit}`} {p.people.used === 1 ? "person" : "people"} and{" "}
+          {p.apps} app{p.apps === 1 ? "" : "s"}. Phone calls use your own Twilio account, so we never mark them up.
         </p>
       </div>
     </>

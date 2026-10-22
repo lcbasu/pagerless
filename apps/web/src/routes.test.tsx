@@ -74,6 +74,12 @@ describe("screens with data", () => {
     ).toBeInTheDocument();
   });
 
+  it("plan says Free is you + 1 backup and shows people used of the cap (D-12)", async () => {
+    renderApp("/plan");
+    expect(await screen.findByText("You + 1 backup · 3 apps · unlimited fixes")).toBeInTheDocument();
+    expect(screen.getByText(/You use 2 of 2 people and 3 apps\./)).toBeInTheDocument();
+  });
+
   it("plan upgrade goes to checkout", async () => {
     const { deps } = renderApp("/plan");
     await userEvent.click(await screen.findByRole("button", { name: "Upgrade" }));
