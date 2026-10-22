@@ -16,9 +16,9 @@ async function runCheck(acc: string): Promise<ChannelCheckResult> {
   return (await wf.getOutput()) as ChannelCheckResult;
 }
 
-/** The fake deliver finds the account through config.testAccount. */
-const ch = (acc: string, id: string, personId: string | null, kind: Channel["kind"]) =>
-  channel(id, personId, kind, ["wake", "tell"], { testAccount: acc });
+/** Plain channels: the workflow passes accountId to testChannel. */
+const ch = (_acc: string, id: string, personId: string | null, kind: Channel["kind"]) =>
+  channel(id, personId, kind, ["wake", "tell"]);
 
 describe("ChannelCheckWorkflow", () => {
   it("tests every channel, records the result, and reports a broken one on a working one", async () => {

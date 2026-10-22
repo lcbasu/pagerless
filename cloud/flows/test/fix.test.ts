@@ -87,7 +87,8 @@ describe("FixWorkflow", () => {
     const out = await runFix(acc, prb, act);
 
     expect(out.outcome).toBe("not_supported");
-    expect(out.detail).toContain("We can't restart your app on your host (lovable) for you. Open its dashboard");
+    expect(out.detail).toMatch(/^Lovable's API can publish but can't go back/);
+    expect(out.detail).toContain("\n1. ");
     const st = await account(acc).state();
     expect(st.actionStates).toEqual(["running", "failed"]);
     expect(st.action?.result).toEqual({ ok: false, detail: out.detail });
@@ -109,7 +110,7 @@ describe("FixWorkflow", () => {
     });
     const out = await runFix(acc, prb, act);
     expect(out.outcome).toBe("not_supported");
-    expect(out.detail).toContain("We can't undo updates on your host (replit)");
+    expect(out.detail).toMatch(/^Replit has no public API to undo or restart/);
   });
 
   it("missing credentials fail plainly and escalate", async () => {
@@ -253,5 +254,52 @@ describe("FixWorkflow, verify-only (the customer's agent did the fix)", () => {
     const out = await runFix(acc, prb, act, "verify");
     expect(out.outcome).toBe("not_runnable");
     expect((await account(acc).state()).actionStates).toEqual([]);
+  });
+});
+
+describe("FixWorkflow, host semantics", () => {
+  it("database undo with no snapshot goes to 1 min before the problem opened; nothing to revert", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const act = uid("act");
+    const resource = uid("db");
+    const a = action(act, prb, {
+      title: "Put the database back to just before 3:08",
+      target: { hostId: "neon", connectionId: "con_test", resource },
+    });
+    const opened = Date.UTC(2026, 9, 22, 3, 8, 0);
+    await seed(acc, {
+      problem: { ...problem(prb, "wake", "acked"), openedAt: opened },
+      ...team(),
+      action: a,
+      script: { rates: [0] },
+    });
+    const out = await runFix(acc, prb, act);
+    expect(out.outcome).toBe("done");
+    expect(out.detail).toContain("Put the database back to 03:07 UTC, 1 min before the problem started.");
+    expect((await hostState(resource)).calls).toEqual(["undo:at:2026-10-22T03:07:00.000Z"]);
+  });
+
+  it("host says no (ok:false): failed and escalated at once, no retry", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const act = uid("act");
+    const resource = uid("pinned");
+    const a = action(act, prb, {
+      kind: "restart",
+      title: "Restart the shop",
+      target: { hostId: "fake", connectionId: "con_test", resource },
+    });
+    await seed(acc, { problem: problem(prb), ...team(), action: a });
+    await using escalations = await introspectWorkflow(env.ESCALATE);
+    await escalations.modifyAll(async (m) => {
+      await m.disableSleeps();
+    });
+    const out = await runFix(acc, prb, act);
+    expect(out.outcome).toBe("failed");
+    expect(out.detail).toBe("Your host refused the restart: traffic is pinned to an old revision");
+    expect((await hostState(resource)).calls).toEqual(["restart"]);
+    expect((await account(acc).state()).reopened).toHaveLength(1);
+    expect(await escalations.get()).toHaveLength(1);
   });
 });

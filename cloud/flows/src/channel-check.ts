@@ -92,7 +92,7 @@ export async function runChannelCheck(
     let rec: ChannelTest;
     try {
       await step.do(`test:${channel.id}`, SEND, async () => {
-        const r = await deps.deliver(env).test(channel, person);
+        const r = await deps.deliver(env).testChannel({ channel, person, accountId });
         if (!r.ok) throw new DeliveryFailed(r.error ?? "test failed");
         return true;
       });

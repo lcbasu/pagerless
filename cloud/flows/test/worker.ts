@@ -183,24 +183,17 @@ export class FakeAccount extends DurableObject {
 
 type TestEnv = FlowsEnv & { HOST: DurableObjectNamespace };
 
-/** Same trick as cloud/deliver: drop workers-types' `test(controller)` so `test(channel, person)` types. */
-const RpcEntrypoint = WorkerEntrypoint as unknown as new (
-  ctx: ExecutionContext,
-  env: TestEnv,
-) => { readonly ctx: ExecutionContext; readonly env: TestEnv };
-
-/** DeliverApi has no accountId on test(); the fake finds the account through the channel config. */
-export class FakeDeliver extends RpcEntrypoint {
+export class FakeDeliver extends WorkerEntrypoint<TestEnv> {
   private account(accountId: string): FakeAccount {
     return this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(accountId)) as unknown as FakeAccount;
   }
   async send(req: DeliveryRequest): Promise<DeliveryResult> {
     return this.account(req.accountId).recordDelivery(req);
   }
-  async test(channel: Channel, _person: Person): Promise<DeliveryResult> {
-    const acc = channel.config.testAccount;
-    if (!acc) return { ok: false, error: "test fixture: channel.config.testAccount missing", at: Date.now() };
-    return this.account(acc).recordTest(channel);
+  /** Fails without accountId, like real deliver does for channels that use customer secrets. */
+  async testChannel(input: { channel: Channel; person: Person; accountId?: string }): Promise<DeliveryResult> {
+    if (!input.accountId) return { ok: false, error: "no account: customer secrets can't resolve", at: Date.now() };
+    return this.account(input.accountId).recordTest(input.channel);
   }
 }
 
@@ -225,8 +218,13 @@ export class FakeHost extends DurableObject {
       const to = url.searchParams.get("to");
       s.calls.push(`undo:${to}`);
       s.versions = s.versions.map((v) => ({ ...v, live: v.id === to }));
-    } else if (url.pathname === "/restart") s.calls.push("restart");
-    else if (url.pathname === "/scale") {
+    } else if (url.pathname === "/restart") {
+      s.calls.push("restart");
+      // Like Cloud Run with traffic pinned to an old revision: the host says no.
+      if ((url.searchParams.get("resource") ?? "").startsWith("pinned")) {
+        body = { ok: false, detail: "traffic is pinned to an old revision" };
+      }
+    } else if (url.pathname === "/scale") {
       const f = Number(url.searchParams.get("factor"));
       s.calls.push(`scale:${f}`);
       s.replicas *= f;
@@ -264,7 +262,10 @@ const noApiConnector: Connector = {
   scale: unsupported("scale"),
 };
 
-const testConnectors = new Map([fakeConnector, noApiConnector].map((c) => [c.hostId, c]));
+/** A database host: undo goes to a point in time (same fake host underneath). */
+const pointInTimeConnector: Connector = { ...fakeConnector, hostId: "neon" };
+
+const testConnectors = new Map([fakeConnector, noApiConnector, pointInTimeConnector].map((c) => [c.hostId, c]));
 
 export const { EscalateWorkflow, FixWorkflow, DigestWorkflow, ChannelCheckWorkflow } = createFlows((env) => ({
   getConnector: (hostId) => testConnectors.get(hostId),

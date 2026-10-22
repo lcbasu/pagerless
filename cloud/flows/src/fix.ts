@@ -1,4 +1,5 @@
 import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
+import { getGuide } from "@pagerless/connectors";
 import {
   type Action,
   type ActionKind,
@@ -30,6 +31,8 @@ export type ActionView = {
   factor: number | null;
   /** What the actor said it did, when the change was made elsewhere (action_report). */
   reported: string | null;
+  /** When the problem opened (epoch ms), for point-in-time undo. */
+  problemOpenedAt: number | null;
 };
 
 /** How to put things back if the fix doesn't help. */
@@ -69,7 +72,7 @@ function actConfig(kind: ActionKind): WorkflowStepConfig {
 const DEFAULT_FACTOR = 2;
 const MAX_FACTOR = 10;
 
-export function actionView(a: Action): ActionView {
+export function actionView(a: Action, problemOpenedAt: number | null = null): ActionView {
   const to = a.params.toVersionId;
   const f = a.params.factor;
   return {
@@ -84,6 +87,7 @@ export function actionView(a: Action): ActionView {
     toVersionId: typeof to === "string" && to !== "" ? to : null,
     factor: typeof f === "number" && Number.isFinite(f) ? f : null,
     reported: a.result?.detail ?? null,
+    problemOpenedAt,
   };
 }
 
@@ -132,10 +136,27 @@ async function withConnector<T>(
   return fn(connector, { accessToken, fetch: deps.fetch, now: deps.now });
 }
 
+/** The host's own guided steps (connectors' guides) when it has them, else a generic one. Max 2000 chars. */
+export function guidedFixFor(kind: ActionKind, hostId: string | null): string {
+  const fix = kind === "undo_update" ? "undo" : kind === "restart" ? "restart" : null;
+  const guide = hostId && fix ? getGuide(hostId) : undefined;
+  if (!guide || !fix) return guidedFix(kind, hostId);
+  const steps = guide.steps[fix].map((s, i) => `${i + 1}. ${s}`);
+  return [guide.why, ...steps].join("\n").slice(0, 2000);
+}
+
 /** Turns a connector error into a step result; transient errors rethrow so the step retries. */
 function classify(e: unknown, kind: ActionKind, hostId: string): ExecResult {
   if (e instanceof NotSupported || (e instanceof Error && e.name === "NotSupported")) {
-    return { ok: false, notSupported: true, detail: guidedFix(kind, hostId) };
+    return { ok: false, notSupported: true, detail: guidedFixFor(kind, hostId) };
+  }
+  // A bad app reference won't get better on retry: fail now so a person hears sooner.
+  if (e instanceof Error && e.name === "BadResource") {
+    return {
+      ok: false,
+      notSupported: false,
+      detail: `Your host didn't accept the app reference: ${e.message}`.slice(0, 2000),
+    };
   }
   if (e instanceof MissingCredentials || (e instanceof Error && e.name === "MissingCredentials")) {
     return {
@@ -159,8 +180,8 @@ export async function runFix(
   const rates: number[] = [];
 
   const action = await step.do<ActionView | null>("load", READ, async () => {
-    const a = await account().getAction(actionId);
-    return a ? actionView(a) : null;
+    const [a, p] = await Promise.all([account().getAction(actionId), account().getProblem(problemId)]);
+    return a ? actionView(a, p?.openedAt ?? null) : null;
   });
   if (!action || action.problemId !== problemId) {
     return { outcome: "missing", detail: "The fix was not found for this problem.", rates };
@@ -214,7 +235,7 @@ export async function runFix(
     // Done elsewhere (the customer's agent reported it): nothing to run, and nothing we can revert.
     exec = { ok: true, detail: action.reported ?? `${action.title}: done by your agent.`, revert: null };
   } else if (!target || !["undo_update", "restart", "add_capacity"].includes(action.kind)) {
-    exec = { ok: false, notSupported: true, detail: guidedFix(action.kind, target?.hostId ?? null) };
+    exec = { ok: false, notSupported: true, detail: guidedFixFor(action.kind, target?.hostId ?? null) };
   } else {
     try {
       exec = await step.do<ExecResult>("act", actConfig(action.kind), async () => {
@@ -299,9 +320,40 @@ export async function runFix(
   return { outcome: "failed", detail, rates };
 }
 
+/**
+ * Databases (Neon) have no "previous deploy": undo goes back to a point in time. With no snapshot
+ * chosen, we go to just before the problem started. Nothing to revert to afterwards (the host keeps
+ * the old data as a backup branch, which a person can restore).
+ */
+export const POINT_IN_TIME_HOSTS: ReadonlySet<string> = new Set(["neon"]);
+export const POINT_IN_TIME_MARGIN_MS = 60_000;
+
+export function pointInTimeTarget(a: ActionView): { versionId: string; plain: string } | { error: string } {
+  if (a.toVersionId) return { versionId: a.toVersionId, plain: "the point you chose" };
+  if (a.problemOpenedAt === null)
+    return { error: "We couldn't tell when the problem started, so we didn't touch the data." };
+  const at = new Date(a.problemOpenedAt - POINT_IN_TIME_MARGIN_MS);
+  const hhmm = at.toISOString().slice(11, 16);
+  return { versionId: `at:${at.toISOString()}`, plain: `${hhmm} UTC, 1 min before the problem started` };
+}
+
+async function undoPointInTime(
+  c: Connector,
+  ctx: ConnectorContext,
+  resource: string,
+  a: ActionView,
+): Promise<ExecResult> {
+  const t = pointInTimeTarget(a);
+  if ("error" in t) return { ok: false, notSupported: false, detail: t.error };
+  const r = await c.undo(ctx, resource, t.versionId);
+  if (!r.ok) return { ok: false, notSupported: false, detail: `Your host refused the undo: ${r.detail}` };
+  return { ok: true, detail: `Put the database back to ${t.plain}. ${r.detail}`.trim(), revert: null };
+}
+
 async function execute(c: Connector, ctx: ConnectorContext, resource: string, a: ActionView): Promise<ExecResult> {
   switch (a.kind) {
     case "undo_update": {
+      if (POINT_IN_TIME_HOSTS.has(c.hostId)) return undoPointInTime(c, ctx, resource, a);
       const picked = pickUndoTarget(await c.listVersions(ctx, resource), a.toVersionId);
       if ("error" in picked) return { ok: false, notSupported: false, detail: picked.error };
       const r = await c.undo(ctx, resource, picked.to.id);
@@ -324,7 +376,7 @@ async function execute(c: Connector, ctx: ConnectorContext, resource: string, a:
       return { ok: true, detail: `Added capacity (${factor}×).`, revert: { op: "scale", factor: 1 / factor } };
     }
     default:
-      return { ok: false, notSupported: true, detail: guidedFix(a.kind, c.hostId) };
+      return { ok: false, notSupported: true, detail: guidedFixFor(a.kind, c.hostId) };
   }
 }
 
