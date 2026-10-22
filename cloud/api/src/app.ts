@@ -10,7 +10,7 @@ import { type Deps, depsFromEnv, type Env } from "./env.js";
 import { ApiError, errorBody } from "./errors.js";
 import { alerts, connections, home, hostHooks, secrets, setup } from "./routes/dashboard.js";
 import { actions, problems, questions } from "./routes/problems.js";
-import { me, plan, projects, report, signOut, tokens } from "./routes/projects.js";
+import { audit, me, plan, projects, report, signOut, tokens } from "./routes/projects.js";
 import { channels, people, rules, webhooks } from "./routes/settings.js";
 import { twilio } from "./routes/twilio.js";
 
@@ -103,6 +103,7 @@ export function createApp(opts: AppOptions = {}) {
   app.route("/v1/plan", plan);
   app.route("/v1/report", report);
   app.route("/v1/reports", report);
+  app.route("/v1/audit", audit);
   app.route("/v1/home", home);
   app.route("/v1/alerts", alerts);
   app.route("/v1/setup", setup);

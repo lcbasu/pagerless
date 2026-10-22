@@ -259,6 +259,19 @@ report.get("/weekly", async (c) => {
   return c.json({ ...view, report: stats });
 });
 
+// ------------------------------------------------------------------ audit
+
+export const audit = new Hono<AppEnv>();
+
+/** Checks the account's tamper-evident audit chain. People in the account only (not API tokens). */
+audit.get("/verify", async (c) => {
+  const a = await requireAccount(c, { humanOnly: true });
+  const { ok, brokenAt } = await upstream(c, "check the audit log", () =>
+    c.var.deps.account(a.accountId).verifyAudit(),
+  );
+  return c.json({ ok, brokenAt });
+});
+
 // ------------------------------------------------------------------ me
 
 export const me = new Hono<AppEnv>();

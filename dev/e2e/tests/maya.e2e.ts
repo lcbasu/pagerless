@@ -339,10 +339,7 @@ describe("Maya's night", () => {
     traffic = null;
   });
 
-  // TODO(cloud/api): expose AccountDO.verifyAudit() as GET /v1/audit/verify → { ok, brokenAt } (owner: cloud/api,
-  // "gaps agent (core/api)"). Until it lands this step is expected to fail; when it lands, `it.fails`
-  // turns red and this becomes a plain `it`.
-  it.fails("8a. the audit chain verifies (GET /v1/audit/verify) [TODO cloud/api: route missing]", async () => {
+  it("8a. the audit chain verifies (GET /v1/audit/verify)", async () => {
     const api = need(night.api, "step 1");
     need(night.problem, "step 3");
     const audit = await api.auditVerify();

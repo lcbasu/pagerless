@@ -473,6 +473,23 @@ describe("agent tokens and MCP", () => {
     expect(calls).toEqual([t.id, t.id]);
   });
 
+  it("GET /v1/audit/verify: checks the session account's chain; people only, not tokens or strangers", async () => {
+    const h = harness();
+    const me = await h.signIn(email());
+    const ok = await h.req("GET", "/v1/audit/verify");
+    expect(ok.status).toBe(200);
+    expect(await json(ok)).toEqual({ ok: true, brokenAt: null });
+
+    me.acc.verifyAudit = async () => ({ ok: false, brokenAt: 42 });
+    expect(await json(await h.req("GET", "/v1/audit/verify"))).toEqual({ ok: false, brokenAt: 42 });
+
+    const t = await token(h);
+    h.jar.clear();
+    expect((await h.req("GET", "/v1/audit/verify")).status).toBe(401);
+    const auth = { authorization: `Bearer ${t.token}` };
+    expect((await h.req("GET", "/v1/audit/verify", { headers: auth, origin: null })).status).toBe(403);
+  });
+
   it("lets an agent read problems and propose, but not change rules", async () => {
     const h = harness();
     const me = await h.signIn(email());
