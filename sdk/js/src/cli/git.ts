@@ -56,7 +56,9 @@ export async function startBranch(
   editPaths: string[],
   /** Uncommitted files that hold only an earlier connect run's changes: they belong in this PR. */
   owned: string[] = [],
-): Promise<GitStart | { skip: string }> {
+  /** False when there's nothing new to commit: only a rerun on connect's own branch goes on (to push). */
+  create = true,
+): Promise<GitStart | { skip: string; quiet?: boolean }> {
   if (!(await isGitRepo(run))) return { skip: "not a git repo" };
   const dirty = await dirtyPaths(run);
   for (const p of owned) dirty.delete(p);
@@ -71,6 +73,7 @@ export async function startBranch(
     const fromUp = up.code === 0 ? up.stdout.trim().replace(/^origin\//, "") : "";
     return { branch: current, base: fromUp && fromUp !== current ? fromUp : null, dirty };
   }
+  if (!create) return { skip: "nothing to commit", quiet: true };
   const base = current;
   for (let n = 1; n <= 20; n++) {
     const branch = n === 1 ? BRANCH : `${BRANCH}-${n}`;
@@ -104,8 +107,13 @@ export async function commitAndOpenPr(
   const ours = [...new Set([...o.editPaths, ...[...now].filter((p) => !start.dirty.has(p))])].filter(
     (p) => now.has(p) && !secret.has(p),
   );
-  const forced = (o.publicPaths ?? []).filter((p) => !secret.has(p));
-  if (ours.length === 0 && forced.length === 0) return { state: "skipped", why: "nothing to commit" };
+  const forced: string[] = [];
+  for (const p of o.publicPaths ?? []) if (!secret.has(p) && (await differsFromHead(run, p))) forced.push(p);
+  if (ours.length === 0 && forced.length === 0) {
+    // Committed already (by hand, after a pre-commit hook stopped connect's commit): push and open the PR.
+    if (await ahead(run, start)) return pushAndOpen(run, start, o);
+    return { state: "skipped", why: "nothing to commit" };
+  }
   if (ours.length > 0) {
     const add = await git(run, ["add", "--", ...ours]);
     if (add.code !== 0) return { state: "skipped", why: `git add: ${last(add.stderr)}` };
@@ -122,8 +130,32 @@ export async function commitAndOpenPr(
     return { state: "skipped", why: "a secret key was in the changes, so nothing was committed" };
   }
   const commit = await git(run, ["commit", "--quiet", "--file", "-"], `${o.title}\n\n${o.body}\n`);
-  if (commit.code !== 0) return { state: "skipped", why: `git commit: ${last(commit.stderr)}` };
+  if (commit.code !== 0)
+    // Their hooks are theirs: never --no-verify. The changes stay staged on the branch.
+    return {
+      state: "skipped",
+      why: `your commit hook stopped the commit (${last(commit.stderr)}). The changes are staged on ${start.branch}: commit them with git commit, then run connect again to open the PR`,
+    };
+  return pushAndOpen(run, start, o);
+}
 
+/** A file (gitignored ones too) whose content isn't what HEAD has. */
+async function differsFromHead(run: Runner, path: string): Promise<boolean> {
+  const now = await git(run, ["hash-object", "--", path]);
+  const head = await git(run, ["rev-parse", "--quiet", "--verify", `HEAD:${path}`]);
+  return now.code === 0 && (head.code !== 0 || head.stdout.trim() !== now.stdout.trim());
+}
+
+/** The branch has commits its base (or upstream) doesn't. */
+async function ahead(run: Runner, start: GitStart): Promise<boolean> {
+  for (const ref of ["@{upstream}", start.base ? `origin/${start.base}` : "origin/HEAD"]) {
+    const r = await git(run, ["rev-list", "--count", `${ref}..HEAD`]);
+    if (r.code === 0) return Number(r.stdout.trim()) > 0;
+  }
+  return false;
+}
+
+async function pushAndOpen(run: Runner, start: GitStart, o: { title: string; body: string }): Promise<PrResult> {
   const by = (why: string): PrResult => ({ state: "committed", branch: start.branch, why });
   const remote = await git(run, ["remote"]);
   if (remote.code !== 0 || !remote.stdout.split(/\s+/).includes("origin")) return by("no origin remote to push to");
@@ -145,7 +177,13 @@ export async function commitAndOpenPr(
     ],
     { input: o.body },
   );
-  if (pr.code !== 0) return by(`pushed; gh pr create: ${last(pr.stderr)}`);
+  if (pr.code !== 0) {
+    // A rerun: the PR is already open, and the push above updated it.
+    const open = await run.run("gh", ["pr", "view", start.branch, "--json", "url", "--jq", ".url"]);
+    const existing = /https:\/\/\S+/.exec(open.stdout)?.[0];
+    if (open.code === 0 && existing) return { state: "opened", url: existing, branch: start.branch };
+    return by(`pushed; gh pr create: ${last(pr.stderr)}`);
+  }
   const url = /https:\/\/\S+/.exec(pr.stdout)?.[0];
   return url ? { state: "opened", url, branch: start.branch } : by("pushed; gh didn't print the PR link");
 }

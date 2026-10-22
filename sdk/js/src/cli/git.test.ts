@@ -109,3 +109,53 @@ describe("a rerun", () => {
     expect(start.dirty.has("notes.md")).toBe(true);
   });
 });
+
+describe("when the person's own commit hook is in the way (proofsource: pre-commit runs CI on a box)", () => {
+  const hooked = (
+    g: ReturnType<typeof fakeGit>,
+    over: (args: string[]) => { code: number; stdout: string; stderr: string } | null,
+  ) => {
+    const base = g.run.run;
+    g.run.run = async (cmd, args, o) => {
+      g.calls.push({ cmd, args, input: o?.input });
+      return (cmd === "git" && over(args)) || base(cmd, args, o);
+    };
+  };
+
+  it("never skips the hook, and says how to finish", async () => {
+    const g = fakeGit();
+    hooked(g, (a) =>
+      a[0] === "commit" ? { code: 2, stdout: "", stderr: "pre-commit failed on the box (exit 2)." } : null,
+    );
+    const start = await startBranch(g.run, ["a.ts"]);
+    if ("skip" in start) throw new Error(start.skip);
+    g.dirty.add("a.ts");
+    const r = await commitAndOpenPr(g.run, start, { editPaths: ["a.ts"], secretPaths: [], title: "t", body: "b" });
+    expect(r).toMatchObject({ state: "skipped", why: expect.stringContaining("git commit, then run connect again") });
+    expect(g.calls.some((c) => c.args.includes("--no-verify"))).toBe(false);
+    expect(g.calls.some((c) => c.args[0] === "push")).toBe(false);
+  });
+
+  it("on the rerun, pushes the commit the person made and opens the PR (or finds the open one)", async () => {
+    const g = fakeGit();
+    hooked(g, (a) =>
+      a[0] === "symbolic-ref"
+        ? { code: 0, stdout: `${BRANCH}\n`, stderr: "" }
+        : a[0] === "rev-list"
+          ? { code: 0, stdout: "1\n", stderr: "" }
+          : null,
+    );
+    const start = await startBranch(g.run, [], [], false);
+    if ("skip" in start) throw new Error(start.skip);
+    const r = await commitAndOpenPr(g.run, start, { editPaths: [], secretPaths: [], title: "t", body: "b" });
+    expect(r).toMatchObject({ state: "opened", url: "https://github.com/acme/shop/pull/7" });
+    expect(g.calls.some((c) => c.args[0] === "commit")).toBe(false);
+    expect(g.calls.some((c) => c.args[0] === "push")).toBe(true);
+  });
+
+  it("does nothing on a branch that isn't connect's when there's nothing new", async () => {
+    const g = fakeGit();
+    expect(await startBranch(g.run, [], [], false)).toMatchObject({ quiet: true });
+    expect(g.calls.some((c) => c.args[0] === "switch")).toBe(false);
+  });
+});

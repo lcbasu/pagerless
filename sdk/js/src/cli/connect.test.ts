@@ -85,8 +85,7 @@ function fakeRunner() {
         return ok(secrets.has(`sns:${arn}`) ? "https://pagerless:****@events.pagerless.dev/v1/aws/sns\n" : "\n");
       }
       if (cmd === "aws" && args[1] === "subscribe") {
-        const body = JSON.parse(o.input ?? "{}") as { TopicArn: string; Endpoint: string };
-        secrets.set(`sns:${body.TopicArn}`, body.Endpoint);
+        secrets.set(`sns:${args[args.indexOf("--topic-arn") + 1]}`, o.input ?? "");
         return ok('{ "SubscriptionArn": "pending confirmation" }');
       }
       if (cmd === "aws" && args[1] === "describe-parameters") {
@@ -238,17 +237,16 @@ describe("npx pagerless connect --yes", () => {
       "npx --yes wrangler secret put PAGERLESS_KEY --name proofsource-edge",
       "npx --yes wrangler pages secret put PAGERLESS_KEY --project-name proofsource-web",
     ]);
-    // SNS: the key rides only inside the subscription JSON on stdin, as basic auth.
+    // SNS: the key rides only in the endpoint on stdin, as basic auth; never in argv. Regression: the
+    // JSON-on-stdin form failed on macOS ("Permission denied: /dev/stdin"); this is SSM's form, which works.
     const subs = r.calls.filter((c) => c.args[1] === "subscribe");
-    expect(subs.map((c) => JSON.parse(c.input ?? "{}"))).toEqual([
-      {
-        TopicArn: "arn:aws:sns:us-east-1:111:proofsource-alerts",
-        Protocol: "https",
-        Endpoint: `https://pagerless:${KEY}@events.pagerless.dev/v1/aws/sns`,
-        ReturnSubscriptionArn: true,
-      },
-      expect.objectContaining({ TopicArn: "arn:aws:sns:us-east-1:111:proofsource-critical" }),
+    expect(subs.map((c) => [c.args[c.args.indexOf("--topic-arn") + 1], c.input])).toEqual([
+      ["arn:aws:sns:us-east-1:111:proofsource-alerts", `https://pagerless:${KEY}@events.pagerless.dev/v1/aws/sns`],
+      ["arn:aws:sns:us-east-1:111:proofsource-critical", `https://pagerless:${KEY}@events.pagerless.dev/v1/aws/sns`],
     ]);
+    for (const c of subs) expect(c.args).not.toContain("--cli-input-json");
+    for (const c of subs) expect(c.args.join(" ")).not.toContain(KEY);
+    for (const c of subs) expect(c.args).toContain("file:///dev/stdin");
     expect(w.files["shopify-app/.env.local"]).toBe(`PAGERLESS_KEY=${KEY}\n`);
     expect(w.modes.get("shopify-app/.env.local")).toBe(0o600);
     expect(w.files["shopify-app/.gitignore"]).toBe(".env.local\n");

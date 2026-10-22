@@ -193,8 +193,7 @@ export async function connect(args: ConnectArgs, deps: ConnectDeps): Promise<num
     }
 
     const editPaths = plan.change.edits.map((e) => e.path);
-    const branch =
-      args.pr && (editPaths.length > 0 || owned.length > 0) ? await startBranch(run, editPaths, owned) : null;
+    const branch = args.pr ? await startBranch(run, editPaths, owned, editPaths.length > 0 || owned.length > 0) : null;
     if (branch && !("skip" in branch)) say(`${s.green("✓")} On a new branch: ${branch.branch}`);
 
     for (const e of plan.change.edits) deps.files.write(e.path, e.after);
@@ -218,7 +217,7 @@ export async function connect(args: ConnectArgs, deps: ConnectDeps): Promise<num
 
     await connectHosts(api, plan, project, caps, args, term, s);
 
-    if (branch) {
+    if (branch && !("quiet" in branch && branch.quiet)) {
       const pr: PrResult =
         "skip" in branch
           ? { state: "skipped", why: branch.skip }
