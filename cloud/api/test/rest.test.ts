@@ -55,6 +55,29 @@ describe("ingest keys", () => {
     expect(after.revoked).toBe(true);
   });
 
+  it("mints a client key for apps on people's devices", async () => {
+    const h = harness();
+    const me = await h.signIn(email());
+    const prj = await project(h);
+    const r = await h.req("POST", `/v1/projects/${prj}/keys`, { json: { kind: "client" } });
+    expect(r.status).toBe(201);
+    const created = await json<{ key: string; id: string; kind: string }>(r);
+    expect(created.key).toMatch(/^pl_pub_[0-9a-f]{32}$/);
+    expect(created.kind).toBe("client");
+    const stored = IngestKeyRecord.parse(
+      JSON.parse((await h.env.KEYS.get(await hashIngestKey(created.key))) ?? "null"),
+    );
+    expect(stored).toEqual({
+      accountId: me.accountId,
+      projectId: prj,
+      revoked: false,
+      keyId: created.id,
+      kind: "client",
+    });
+
+    expect((await h.req("POST", `/v1/projects/${prj}/keys`, { json: { kind: "admin" } })).status).toBe(400);
+  });
+
   it("saves and removes a tool's signing secret on the key's record, never echoing it", async () => {
     const h = harness();
     await h.signIn(email());

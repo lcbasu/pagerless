@@ -1,10 +1,13 @@
 import {
   CheckInEdit,
   CheckInSlug,
+  CLIENT_KEY_PREFIX,
+  CreateIngestKeyBody,
   type HeartbeatStatus,
   HookSource,
   hashIngestKey,
   IdPrefix,
+  type IngestKeyKind,
   IngestKeyRecord,
   type ProjectStatusView,
   type ProjectView,
@@ -180,13 +183,19 @@ projects.get("/:id/keys", async (c) => {
  * Mints an ingest key for a project. KV first: if it fails nothing was shown to anyone, and no
  * listed key is unusable. Only sha256(key) is kept; the raw key is returned once.
  */
-export async function mintIngestKey(c: Ctx, a: AccountCtx, projectId: string) {
+export async function mintIngestKey(c: Ctx, a: AccountCtx, projectId: string, kind: IngestKeyKind = "server") {
   const deps = c.var.deps;
   const at = deps.now();
-  const key = `${INGEST_KEY_PREFIX}${hex(deps.random(16))}`;
+  const key = `${kind === "client" ? CLIENT_KEY_PREFIX : INGEST_KEY_PREFIX}${hex(deps.random(16))}`;
   const keyId = newId(IdPrefix.key, at, deps.random);
   const hash = await hashIngestKey(key);
-  const record: IngestKeyRecord = { accountId: a.accountId, projectId, revoked: false, keyId };
+  const record: IngestKeyRecord = {
+    accountId: a.accountId,
+    projectId,
+    revoked: false,
+    keyId,
+    ...(kind === "client" ? { kind } : {}),
+  };
   await upstream(c, "create the key", () => deps.keys.put(hash, JSON.stringify(record)));
   await deps.directory.createIngestKey({
     id: keyId,
@@ -197,14 +206,17 @@ export async function mintIngestKey(c: Ctx, a: AccountCtx, projectId: string) {
     createdBy: a.actor,
     at,
   });
-  return { key, id: keyId, projectId, last4: key.slice(-4), createdAt: at };
+  return { key, id: keyId, projectId, last4: key.slice(-4), createdAt: at, kind };
 }
 
 projects.post("/:id/keys", async (c) => {
   const a = await requireAccount(c, { ownerOnly: true });
   const projectId = c.req.param("id");
   if (!(await c.var.deps.directory.getProject(a.accountId, projectId))) throw notFound("We couldn't find this app.");
-  return c.json(await mintIngestKey(c, a, projectId), 201);
+  // No body (older clients) is a server key.
+  const { kind } =
+    (await c.req.text()).trim() === "" ? { kind: "server" as const } : await readJson(c, CreateIngestKeyBody);
+  return c.json(await mintIngestKey(c, a, projectId, kind), 201);
 });
 
 projects.delete("/:id/keys/:keyId", async (c) => {
