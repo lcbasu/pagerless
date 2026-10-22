@@ -159,7 +159,6 @@ async function requireAwaitingYes(c: Ctx, acc: ReturnType<Ctx["var"]["deps"]["ac
 
 /** A typed invalid_state from AccountDO (lost a race) gets the same plain answer as the pre-check. */
 async function explainInvalidState<T>(
-  c: Ctx,
   acc: ReturnType<Ctx["var"]["deps"]["account"]>,
   actionId: string,
   fn: () => Promise<T>,
@@ -185,7 +184,7 @@ actions.post("/:id/challenge", async (c) => {
   const actionId = c.req.param("id");
   const acc = c.var.deps.account(a.accountId);
   await requireAwaitingYes(c, acc, actionId);
-  const challenge = await explainInvalidState(c, acc, actionId, () =>
+  const challenge = await explainInvalidState(acc, actionId, () =>
     upstream(c, "start the approval", () => acc.requestApproval(actionId, personOf(a))),
   );
   const passkeys = await c.var.deps.directory.listPasskeys(user.id);
@@ -252,7 +251,7 @@ actions.post("/:id/approve", async (c) => {
   // No pre-check here: AccountDO's replay and challenge checks answer a repeated proof precisely.
   const acc = c.var.deps.account(a.accountId);
   const actionId = c.req.param("id");
-  const action = await explainInvalidState(c, acc, actionId, () =>
+  const action = await explainInvalidState(acc, actionId, () =>
     upstream(c, "approve this fix", () => acc.approve(actionId, personOf(a), proof)),
   );
   return c.json({ action });
