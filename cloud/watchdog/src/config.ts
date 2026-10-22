@@ -1,3 +1,4 @@
+import { Ingest } from "@pagerless/schema";
 import { z } from "zod";
 
 /**
@@ -7,8 +8,8 @@ import { z } from "zod";
 export interface Env {
   WATCHDOG: DurableObjectNamespace<import("./watchdog-do.js").WatchdogDO>;
 
-  /** Public ingest URL the canary is sent to, e.g. https://ingest.pagerless.dev/v1/events. */
-  INGEST_URL: string;
+  /** Ingest events URL the canary is sent to. Defaults to the public prod URL from the schema. */
+  INGEST_URL?: string;
   /** Ingest key of the dedicated canary project. Secret. */
   CANARY_INGEST_KEY: string;
   /** Shared secret the canary account's webhook channel signs acks with. Secret. */
@@ -43,7 +44,7 @@ const nonEmpty = z.string().min(1);
 
 const ConfigSchema = z
   .object({
-    INGEST_URL: z.url(),
+    INGEST_URL: z.url().default(`${Ingest.baseUrl}${Ingest.eventsPath}`),
     CANARY_INGEST_KEY: nonEmpty,
     CANARY_ACK_SECRET: z.string().min(16, "must be at least 16 characters"),
     ACK_TIMEOUT_S: seconds(60),

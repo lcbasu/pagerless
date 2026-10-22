@@ -11,20 +11,15 @@
   "durable_objects": { "bindings": [{ "name": "WATCHDOG", "class_name": "WatchdogDO" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["WatchdogDO"] }],
   "observability": { "enabled": true },
-  // Non-secret defaults for local dev (make dev). Secrets: .dev.vars locally, `wrangler secret put` in prod:
-  // CANARY_INGEST_KEY, CANARY_ACK_SECRET, OPERATOR_ACK_TOKEN, TWILIO_AUTH_TOKEN, RESEND_API_KEY.
+  // Prod-safe defaults only: anything pointing at localhost lives in .dev.vars (see dev.vars.example),
+  // so a deploy can never page through fake-twilio or canary a local ingest. INGEST_URL unset means
+  // the schema's public Ingest URL. Prod sets PUBLIC_URL, TWILIO_ACCOUNT_SID, TWILIO_FROM, ONCALL_PHONE,
+  // ONCALL_EMAIL, RESEND_FROM as vars and CANARY_INGEST_KEY, CANARY_ACK_SECRET, OPERATOR_ACK_TOKEN,
+  // TWILIO_AUTH_TOKEN, RESEND_API_KEY with `wrangler secret put`. A missing one fails loudly (ConfigError).
   "vars": {
-    "INGEST_URL": "http://localhost:8787/v1/events",
-    "PUBLIC_URL": "http://localhost:8790",
     "ACK_TIMEOUT_S": "60",
     "REPAGE_BASE_S": "300",
     "REPAGE_MAX_S": "3600",
-    "WATCHDOG_LOCATION_HINT": "weur",
-    "TWILIO_BASE_URL": "http://localhost:3300",
-    "TWILIO_ACCOUNT_SID": "ACwatchdoglocal",
-    "TWILIO_FROM": "+15005550006",
-    "ONCALL_PHONE": "+15555550100",
-    "ONCALL_EMAIL": "oncall@pagerless.test",
-    "RESEND_FROM": "Pagerless Watchdog <watchdog@pagerless.test>"
+    "WATCHDOG_LOCATION_HINT": "weur"
   }
 }
