@@ -1,0 +1,384 @@
+<title>Pagerless Infra</title>
+<meta name="description" content="Terraform for Pagerless on the shared Cloudflare account: resources, ownership, bootstrap, token limits and the watchdog region.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hedvig+Letters+Serif:opsz@12..24&family=Inter:wght@400;500;600&display=swap">
+<style>
+:root{
+  --paper:#FBFAF7; --panel:#FFFFFF; --ink:#17140C; --ink-2:#4A4538; --ink-3:#7A7466;
+  --rule:#E6E1D6; --rule-2:#D6CFBF; --hl:#FBF681; --hl-ink:#17140C;
+  --good:#1D7446; --warn:#9A5F07; --bad:#B0372B; --info:#3D5A80;
+  --good-bg:#E7F3EA; --warn-bg:#FBF0DA; --bad-bg:#F8E4E1; --new-bg:#FDFBD9;
+  --code:#F2EFE7;
+  --serif:"Hedvig Letters Serif",Georgia,"Times New Roman",serif;
+  --sans:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    color-scheme:dark;
+    --paper:#14120D; --panel:#1C1A14; --ink:#F1EDE2; --ink-2:#C9C3B4; --ink-3:#958E7E;
+    --rule:#2F2B22; --rule-2:#3D382C; --hl:#6E6A1C; --hl-ink:#FFFBD0;
+    --good:#6CC592; --warn:#E3AE55; --bad:#EE8A7E; --info:#9DB7DA;
+    --good-bg:#17301F; --warn-bg:#35280F; --bad-bg:#3A1C18; --new-bg:#2C2A12; --code:#25221B;
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --paper:#14120D; --panel:#1C1A14; --ink:#F1EDE2; --ink-2:#C9C3B4; --ink-3:#958E7E;
+  --rule:#2F2B22; --rule-2:#3D382C; --hl:#6E6A1C; --hl-ink:#FFFBD0;
+  --good:#6CC592; --warn:#E3AE55; --bad:#EE8A7E; --info:#9DB7DA;
+  --good-bg:#17301F; --warn-bg:#35280F; --bad-bg:#3A1C18; --new-bg:#2C2A12; --code:#25221B;
+}
+*{box-sizing:border-box}
+body{background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:15.5px;line-height:1.6;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1080px;margin:0 auto;padding-inline:clamp(16px,4vw,40px);padding-block:48px 96px}
+.prose{max-width:720px}
+h1,h2,h3{font-family:var(--serif);font-weight:400;text-wrap:balance;letter-spacing:-0.005em;color:var(--ink)}
+h1{font-size:clamp(34px,5.4vw,52px);line-height:1.08;margin:0 0 18px}
+h2{font-size:clamp(25px,3.2vw,32px);line-height:1.18;margin:0 0 14px}
+h3{font-size:20px;line-height:1.3;margin:28px 0 8px}
+p{margin:0 0 14px}
+a{color:inherit;text-decoration-color:var(--rule-2);text-underline-offset:3px}
+a:hover{text-decoration-color:var(--ink)}
+a:focus-visible,summary:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:2px}
+mark{background:linear-gradient(transparent 12%,var(--hl) 12%,var(--hl) 88%,transparent 88%);color:var(--hl-ink);padding:0 .12em}
+code,.path{font-family:var(--mono);font-size:.84em;background:var(--code);padding:.08em .35em;border-radius:3px;word-break:break-word}
+.meta{color:var(--ink-3);font-size:13.5px;display:flex;flex-wrap:wrap;gap:6px 18px;margin-bottom:28px}
+.lede{font-size:18px;line-height:1.55;color:var(--ink-2);max-width:720px}
+section{padding-block:44px 8px;border-top:1px solid var(--rule);margin-top:40px}
+.kicker{font-size:13px;color:var(--ink-3);margin-bottom:6px;letter-spacing:.01em}
+.toc{columns:2;column-gap:40px;padding:0;margin:26px 0 0;list-style:none;font-size:14.5px;max-width:760px}
+.toc li{break-inside:avoid;padding:5px 0;border-bottom:1px solid var(--rule)}
+.toc a{text-decoration:none}
+.toc span{color:var(--ink-3);font-variant-numeric:tabular-nums;display:inline-block;width:1.8em}
+@media (max-width:640px){.toc{columns:1}}
+.verdict{display:grid;gap:0;margin:22px 0 8px;max-width:820px;padding:0;list-style:none}
+.verdict li{display:grid;grid-template-columns:28px 1fr;gap:10px;padding:13px 0;border-bottom:1px solid var(--rule)}
+.verdict li:first-child{border-top:1px solid var(--rule)}
+.verdict b{font-weight:600}
+.n{font-family:var(--serif);font-size:19px;color:var(--ink-3);line-height:1.35}
+.tbl{overflow-x:auto;margin:16px 0 22px;-webkit-overflow-scrolling:touch}
+table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.5}
+th{font-weight:600;text-align:left;color:var(--ink-2);font-size:13px;padding:9px 12px 9px 0;border-bottom:1px solid var(--rule-2);vertical-align:bottom}
+td{padding:10px 12px 10px 0;border-bottom:1px solid var(--rule);vertical-align:top}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tr:last-child td{border-bottom:none}
+tr.new td{background:var(--new-bg)}
+tr.new td:first-child{padding-left:6px}
+.w-id{white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--ink-3);font-size:13px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px}
+.d-bad{background:var(--bad)} .d-warn{background:var(--warn)} .d-good{background:var(--good)} .d-info{background:var(--info)} .d-mute{background:var(--rule-2)}
+.sev{white-space:nowrap;font-size:13px}
+.pill{display:inline-block;font-size:12.5px;padding:1px 9px;border-radius:999px;white-space:nowrap}
+.p-good{background:var(--good-bg);color:var(--good)} .p-warn{background:var(--warn-bg);color:var(--warn)} .p-bad{background:var(--bad-bg);color:var(--bad)}
+.tag{font-size:12px;color:var(--ink-3);white-space:nowrap}
+.small{font-size:13px;color:var(--ink-3)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:28px 40px}
+@media (max-width:820px){.two{grid-template-columns:1fr}}
+.ruled{list-style:none;padding:0;margin:10px 0 18px}
+.ruled li{padding:9px 0;border-bottom:1px solid var(--rule)}
+.ruled li:first-child{border-top:1px solid var(--rule)}
+.phase{margin:30px 0 10px}
+.phase-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;border-bottom:1px solid var(--rule-2);padding-bottom:8px;margin-bottom:6px}
+.phase-head h3{margin:0}
+.phase-head .small{margin-left:auto}
+details{border-top:1px solid var(--rule);padding:12px 0}
+details:last-of-type{border-bottom:1px solid var(--rule)}
+summary{cursor:pointer;font-weight:500}
+.shots{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:14px}
+@media (max-width:760px){.shots{grid-template-columns:1fr}}
+.shots figure{margin:0}
+.shots img{display:block;width:100%;height:auto;border:1px solid var(--rule);border-radius:6px}
+.shots figcaption{font-size:13px;color:var(--ink-3);margin-top:6px}
+.matrix td,.matrix th{text-align:center;padding-right:8px}
+.matrix td:first-child,.matrix th:first-child{text-align:left}
+.cell-y{color:var(--good);font-weight:600}
+.cell-n{color:var(--bad)}
+.cell-c{font-size:11px;vertical-align:super;color:var(--info);margin-left:1px}
+.chart{max-width:760px;margin:10px 0 6px}
+.chart svg{width:100%;height:auto;display:block}
+.chart text{fill:var(--ink-2);font-family:var(--sans);font-size:12px}
+.foot{margin-top:60px;padding-top:18px;border-top:1px solid var(--rule);color:var(--ink-3);font-size:13px}
+.src{font-size:12.5px;color:var(--ink-3);display:block;margin-top:2px}
+.strike{text-decoration:line-through;color:var(--ink-3)}
+.dia{overflow-x:auto;background:#FFFFFF;border:1px solid var(--rule);border-radius:8px;padding:18px;margin-top:14px;-webkit-overflow-scrolling:touch}
+.dia pre.mermaid{margin:0;background:transparent;color:#17140C;font-family:var(--sans);font-size:13px;min-width:640px}
+figure{margin:14px 0 0}
+.dia-wide pre.mermaid{min-width:0;width:max-content}
+.dia-wide{width:calc(100vw - 48px);max-width:none;margin-left:calc(50% - 50vw + 24px);margin-right:0}
+.dia-wide.is-fit pre.mermaid{width:100%}
+.dia-bar{display:flex;justify-content:flex-end;margin:14px 0 -6px}
+.dia-bar button{font:inherit;font-size:12.5px;padding:3px 11px;border-radius:999px;border:1px solid var(--rule-2);background:var(--paper);color:var(--ink-2);cursor:pointer}
+.dia-bar button:hover{border-color:var(--ink);color:var(--ink)}
+.dia-bar button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+@media (max-width:640px){.dia-wide{width:calc(100vw - 32px);margin-left:calc(50% - 50vw + 16px)}}
+.key{display:flex;flex-wrap:wrap;gap:8px 20px;list-style:none;padding:0;margin:14px 0 0;font-size:13.5px;color:var(--ink-2);align-items:center}
+.key li{display:flex;align-items:center;gap:8px}
+.sw{display:inline-block;width:22px;height:14px;border-radius:3px;border:1.5px solid}
+.sw-bad{background:#F8E4E1;border-color:#B0372B}.sw-same{background:#F3F0E8;border-color:#8A8373}.sw-fwd{background:#D8F0DF;border-color:#1D7446}
+.ask{list-style:none;padding:0;margin:14px 0 0;max-width:860px}
+.ask li{display:grid;grid-template-columns:64px 1fr;gap:12px;padding:10px 0;border-bottom:1px solid var(--rule)}
+.ask li:first-child{border-top:1px solid var(--rule)}
+.ask .step{color:var(--ink-3);font-size:13px;font-variant-numeric:tabular-nums;padding-top:2px}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+
+<style>
+:root{--dec-bg:#ECE8F7;--dec:#4B3F8F}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--dec-bg:#26213D;--dec:#B8AEF0}}
+:root[data-theme="dark"]{--dec-bg:#26213D;--dec:#B8AEF0}
+.toc2{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:14.5px;margin-top:20px}
+.toc2 a{text-decoration:none;border-bottom:1px solid var(--rule-2);padding-bottom:1px}
+.toc2 a:hover{border-color:var(--ink)}
+.reasons{max-width:720px;padding-left:1.3em;margin:4px 0 18px}
+.reasons li{margin:8px 0;padding-left:4px}
+.three{display:grid;grid-template-columns:repeat(3,1fr);gap:28px;max-width:1020px;margin-top:10px}
+.three h3{margin:0 0 6px}
+.three p{color:var(--ink-2);margin:0}
+@media (max-width:820px){.three{grid-template-columns:1fr}}
+table.road td:first-child{white-space:nowrap}
+.progress{display:grid;grid-template-columns:repeat(3,1fr);gap:14px 28px;margin:16px 0 20px;max-width:1020px}
+@media (max-width:760px){.progress{grid-template-columns:1fr}}
+.pg-top{display:flex;justify-content:space-between;gap:10px;font-size:13.5px}
+.pg-n{color:var(--ink-3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.pg-bar{height:6px;background:var(--rule);border-radius:3px;overflow:hidden;margin-top:6px}
+.pg-bar span{display:block;height:100%;background:var(--good)}
+.filters{display:grid;grid-template-columns:auto 1fr;gap:10px 14px;align-items:center;margin:8px 0 4px}
+.flabel{font-size:13px;color:var(--ink-3)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button{font:inherit;font-size:13px;padding:4px 11px;border-radius:999px;border:1px solid var(--rule-2);background:transparent;color:var(--ink);cursor:pointer}
+.chips button:hover{border-color:var(--ink)}
+.chips button[aria-pressed="true"]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.chips button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.cnt{opacity:.65;font-variant-numeric:tabular-nums}
+table.tracker tr.row{cursor:pointer}
+table.tracker th button.sort{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+table.tracker th button.sort::after{content:"\2195";font-size:11px;color:var(--ink-3);opacity:.6}
+table.tracker th[aria-sort="ascending"] button.sort::after{content:"\2191";opacity:1;color:var(--ink)}
+table.tracker th[aria-sort="descending"] button.sort::after{content:"\2193";opacity:1;color:var(--ink)}
+table.tracker th button.sort:hover{color:var(--ink)}
+table.tracker th button.sort:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:2px}
+table.tracker tr.row:hover td{background:var(--code)}
+table.tracker tr.row:focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
+.caret{display:inline-block;width:1.2em;color:var(--ink-3)}
+.c-id{width:2.6em;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.c-size{width:3.2em;color:var(--ink-2)}
+.c-stage{white-space:nowrap;color:var(--ink-2);font-size:13px}
+.c-st{white-space:nowrap}
+tr.detail td{background:var(--code)}
+tr.detail dl{display:grid;grid-template-columns:110px 1fr;gap:6px 16px;margin:6px 0 10px;max-width:840px}
+tr.detail dt{font-weight:600;font-size:13px;color:var(--ink-2)}
+tr.detail dd{margin:0}
+@media (max-width:640px){tr.detail dl{grid-template-columns:1fr}.c-stage,.c-size{display:none}}
+.pill.st-to-do{background:var(--rule);color:var(--ink-2)}
+.pill.st-in-progress{background:var(--warn-bg);color:var(--warn)}
+.pill.st-needs-your-decision{background:var(--dec-bg);color:var(--dec)}
+.pill.st-blocked{background:var(--bad-bg);color:var(--bad)}
+.pill.st-done{background:var(--good-bg);color:var(--good)}
+.pill.st-moved{background:transparent;color:var(--ink-3);border:1px dashed var(--rule-2)}
+.sw-built{background:#F3F0E8;border-color:#8A8373}.sw-change{background:#FBE7C2;border-color:#B7791F}.sw-dead{background:#EEEEEE;border-color:#999999;border-style:dashed}.sw-ext{background:#E3EAF5;border-color:#3D5A80}
+.pill.st-built{background:var(--rule);color:var(--ink-2)}.pill.st-change{background:var(--warn-bg);color:var(--warn)}.pill.st-new{background:var(--good-bg);color:var(--good)}.pill.st-dead{background:transparent;color:var(--ink-3);border:1px dashed var(--rule-2)}
+table.inv td:first-child{font-weight:500}
+table.trust td:first-child{font-family:var(--serif);font-size:15.5px;min-width:220px}
+table.trust td:nth-child(2){white-space:nowrap;color:var(--ink-2);font-size:13px}
+#build h3{margin-top:36px}
+details.appendix{margin-top:56px;border-top:1px solid var(--rule-2);border-bottom:none;padding:0}
+details.appendix>summary{font-family:var(--serif);font-size:clamp(22px,2.8vw,28px);padding:26px 0 8px;cursor:pointer;list-style-position:outside}
+details.appendix>summary .small{display:block;font-family:var(--sans);font-size:13.5px;margin-top:6px}
+</style>
+<div class="wrap">
+
+<header>
+  <div class="kicker">Pagerless · infra · version 1 · 22 October 2026</div>
+  <h1>Infra on the <mark>shared Cloudflare account</mark></h1>
+  <p class="lede">Terraform for every <code>pl-&lt;env&gt;-*</code> resource (P-2), what wrangler still owns, how to bootstrap state, and where the token and watchdog limits really are.</p>
+  <nav class="toc2">
+    <a href="#today">What exists</a>
+    <a href="#owners">Who owns what</a>
+    <a href="#plan">Bootstrap</a>
+    <a href="#tokens">Token scope</a>
+    <a href="#watchdog">Watchdog region</a>
+    <a href="#decisions">Decisions</a>
+    <a href="#tasks">Tasks</a>
+    <a href="#risks">Risks</a>
+    <a href="#evidence">Evidence</a>
+  </nav>
+</header>
+
+<section id="today" class="first">
+  <h2>What exists</h2>
+  <div class="tbl"><table>
+    <tr><th>Path</th><th>What</th><th>State</th></tr>
+    <tr><td><code>modules/pagerless</code></td><td>All resources, named <code>pl-&lt;env&gt;-…</code></td><td>—</td></tr>
+    <tr><td><code>envs/staging</code>, <code>envs/prod</code></td><td>Thin roots: variables + module call</td><td>R2 <code>pl-&lt;env&gt;-tfstate</code> via S3 backend</td></tr>
+    <tr><td><code>bootstrap</code></td><td>State buckets + bucket-scoped state credentials</td><td>Local file (keep in password manager)</td></tr>
+    <tr><td><code>Makefile</code></td><td><code>fmt</code>, <code>validate</code> (offline), <code>lock</code>, <code>init/plan/apply-&lt;env&gt;</code>, <code>bootstrap-plan/apply</code></td><td>—</td></tr>
+  </table></div>
+  <div class="tbl"><table>
+    <tr><th>Resource</th><th>Name (prod)</th><th>Binding</th></tr>
+    <tr><td>KV</td><td><code>pl-prod-keys</code> (+ <code>-eu</code> if <code>enable_eu</code>)</td><td><code>KEYS</code></td></tr>
+    <tr><td>Queue</td><td><code>pl-prod-ingest-events</code></td><td><code>INGEST_QUEUE</code></td></tr>
+    <tr><td>Queue (DLQ)</td><td><code>pl-prod-ingest-events-dlq</code>, 14-day retention</td><td>core consumer's <code>dead_letter_queue</code></td></tr>
+    <tr><td>R2</td><td><code>pl-prod-audit</code> (+ <code>-eu</code>): abort multipart 1 d, Infrequent Access 30 d, optional expiry, WORM lock 365 d in prod</td><td><code>AUDIT</code></td></tr>
+    <tr><td>R2</td><td><code>pl-prod-tfstate</code>, <code>pl-staging-tfstate</code> (bootstrap)</td><td>—</td></tr>
+    <tr><td>Workers</td><td><code>pl-prod-{api,ingest,core,deliver,watchdog,web}</code>: observability on, workers.dev off in prod</td><td>—</td></tr>
+    <tr><td>Custom domains</td><td>Placeholders: <code>domains = {}</code> until the domain exists (task 12)</td><td>—</td></tr>
+    <tr><td>Account token</td><td><code>pl-prod-deploy</code> for wrangler</td><td>—</td></tr>
+  </table></div>
+</section>
+
+<section id="owners">
+  <h2>Who owns what (one writer per setting)</h2>
+  <div class="tbl"><table>
+    <tr><th>Thing</th><th>Writer</th><th>Why</th></tr>
+    <tr><td>KV, Queues, R2 + lifecycle + lock, tokens, custom domains</td><td>Terraform</td><td>Pure infra; no code needed</td></tr>
+    <tr><td>Worker exists, name, tags, observability, workers.dev</td><td>Terraform</td><td>wrangler config must mirror it (<code>workers_dev</code>, <code>observability.enabled = true</code>) or the next apply shows drift</td></tr>
+    <tr><td>Code, versions, bindings, compat date, placement</td><td>wrangler <code>deploy --env &lt;env&gt;</code></td><td>Provider can upload code, but builds belong to the package; two writers would fight</td></tr>
+    <tr><td>Durable Object namespaces (AccountDO)</td><td>wrangler migrations</td><td>No standalone DO resource; namespaces come from version migrations</td></tr>
+    <tr><td>Workflows (Escalate, Fix, Digest)</td><td>wrangler (core config)</td><td><code>cloudflare_workflow</code> needs the class to exist in deployed code</td></tr>
+    <tr><td>Queue consumer, cron triggers</td><td>wrangler</td><td>Tied to handler code; wrangler deploy rewrites them</td></tr>
+  </table></div>
+  <p class="small">Each wrangler env block sets <code>name = "pl-&lt;env&gt;-&lt;svc&gt;"</code> explicitly; wrangler's default would be <code>pl-api-prod</code>. IDs come from <code>terraform output</code>.</p>
+</section>
+
+<section id="plan">
+  <h2>Bootstrap (once, by a human)</h2>
+  <ol class="verdict">
+    <li><span class="n">1</span><div><b>Runner token.</b> Create by hand an account token for Terraform: Account API Tokens Write, Workers Scripts/KV/Queues/R2 Write, Workers Routes Write on the zone. Export <code>CLOUDFLARE_API_TOKEN</code>, <code>CLOUDFLARE_ACCOUNT_ID</code>.</div></li>
+    <li><span class="n">2</span><div><b>State.</b> <code>make -C infra bootstrap-apply</code>. Store <code>bootstrap/terraform.tfstate</code> in the password manager.</div></li>
+    <li><span class="n">3</span><div><b>State creds.</b> <code>terraform -chdir=infra/bootstrap output -json state_secret_access_key</code> → <code>AWS_ACCESS_KEY_ID</code> / <code>AWS_SECRET_ACCESS_KEY</code> for that env.</div></li>
+    <li><span class="n">4</span><div><b>Infra.</b> <code>make -C infra plan-staging</code>, review, <code>make -C infra apply-staging</code> (applies only the saved plan). Same for prod; set <code>deploy_token_expires_on</code> first.</div></li>
+    <li><span class="n">5</span><div><b>Code.</b> <code>CLOUDFLARE_API_TOKEN=$(terraform output -raw deploy_token) wrangler deploy --env staging</code> per package.</div></li>
+    <li><span class="n">6</span><div><b>Domains.</b> Set <code>zone_id</code> + <code>domains</code>, plan, apply. Custom domains create their own DNS records.</div></li>
+  </ol>
+  <div class="dia"><pre class="mermaid">
+flowchart LR
+  H[Human: runner token] --> B[bootstrap: tfstate buckets + state creds]
+  B --> E[envs/staging, envs/prod: KV, Queues, R2, Worker shells, deploy token]
+  E --> W[wrangler deploy --env: code, DO, Workflows, consumers, crons]
+  W --> D[domains on: custom domains + DNS]
+  </pre></div>
+</section>
+
+<section id="tokens">
+  <h2>Token scope: what is enforced and what is not</h2>
+  <div class="tbl"><table>
+    <tr><th>Permission</th><th>Narrowest scope the API allows</th><th>Limited to pl-*?</th></tr>
+    <tr><td>Workers Scripts Write, KV Write, Queues Write, Tail Read, Account Settings Read</td><td>Whole account</td><td><span class="pill st-blocked">No</span> staging token can write prod and other products' Workers</td></tr>
+    <tr><td>R2 object read/write</td><td>Named buckets</td><td><span class="pill st-done">Yes</span> deploy token: own env's audit buckets; state creds: one tfstate bucket</td></tr>
+    <tr><td>Workers Routes Write</td><td>One zone</td><td><span class="pill st-in-progress">Partly</span> Pagerless zone only, once <code>zone_id</code> is set</td></tr>
+    <tr><td>Client IP</td><td>CIDR condition</td><td>Optional <code>deploy_token_allowed_cidrs</code></td></tr>
+  </table></div>
+  <p class="small">Separate tokens still buy independent revocation, expiry and audit-log attribution. The Terraform runner token is the most powerful credential here (it can mint tokens); keep it out of every machine except the one running apply.</p>
+</section>
+
+<section id="watchdog">
+  <h2>Watchdog in another region (D-5)</h2>
+  <div class="tbl"><table>
+    <tr><th>Lever</th><th>Where set</th><th>Status</th></tr>
+    <tr><td>Durable Object <code>locationHint</code> (e.g. <code>weur</code>) for the watchdog's own DO, alarm every minute</td><td>cloud/watchdog code</td><td><span class="pill st-to-do">Recommended</span> a hint, not a guarantee; applies at first creation</td></tr>
+    <tr><td>Two watchdog DOs in two hints (e.g. <code>enam</code> + <code>weur</code>)</td><td>cloud/watchdog code</td><td><span class="pill st-to-do">Recommended</span> one region loss leaves one alive</td></tr>
+    <tr><td>Worker <code>placement</code> (<code>mode = smart</code> or <code>region = "provider:region"</code>)</td><td>wrangler <code>[placement]</code> on the version</td><td><span class="pill st-in-progress">Unverified</span> field exists in provider 5.28.1; whether it moves cron/alarm runs is not confirmed</td></tr>
+    <tr><td>Cron trigger every minute</td><td>wrangler <code>triggers.crons</code></td><td>Backup only: Cloudflare picks where a cron runs</td></tr>
+  </table></div>
+  <p class="small">Core state has no single home region (one AccountDO per customer, near the customer), so "other region" means "not the region of the DO that failed". Neither lever survives a Cloudflare-wide outage (accepted in D-5).</p>
+</section>
+
+<section id="decisions">
+  <h2>Decisions needed from you</h2>
+  <div class="tbl"><table>
+    <tr><th>#</th><th>Question</th><th>Options</th><th>Recommended</th></tr>
+    <tr><td class="w-id">I-1</td><td>Audit log retention in prod</td><td>Forever · 13 months · 7 years</td><td><span class="pill p-good">Forever until a policy exists</span> (default 0 = keep)</td></tr>
+    <tr><td class="w-id">I-2</td><td>Terraform version</td><td>Stay 1.5.7 (no state lock) · 1.10+ with <code>use_lockfile</code></td><td><span class="pill p-good">1.10+</span> state locking on R2</td></tr>
+    <tr><td class="w-id">I-3</td><td>State: one bucket or one per env</td><td><code>pl-tfstate</code> · <code>pl-&lt;env&gt;-tfstate</code></td><td><span class="pill p-good">Per env</span> (built): staging creds cannot read prod's deploy token</td></tr>
+  </table></div>
+</section>
+
+<section id="tasks">
+  <h2>Follow-ups</h2>
+  <div class="tbl"><table>
+    <tr><th>Task</th><th>Status</th></tr>
+    <tr><td>Module, roots, bootstrap, Makefile; fmt + validate pass offline</td><td><span class="pill st-done">Done</span></td></tr>
+    <tr><td>First plan against the real account (needs runner token)</td><td><span class="pill st-needs-your-decision">Needs your decision</span></td></tr>
+    <tr><td>Wrangler env blocks per package use the names and IDs from <code>terraform output</code></td><td><span class="pill st-to-do">To do</span></td></tr>
+    <tr><td>Watchdog DO location hints in cloud/watchdog</td><td><span class="pill st-to-do">To do</span></td></tr>
+    <tr><td>Domain and <code>domains</code> map (task 12)</td><td><span class="pill st-blocked">Blocked</span></td></tr>
+  </table></div>
+</section>
+
+<section id="risks">
+  <h2>Risks</h2>
+  <ul class="ruled">
+    <li><b>Account-wide Workers permissions.</b> Any Pagerless deploy token can change any Worker on the shared account. Handled by expiry, IP condition, and keeping the token off shared machines; not removed (P-2 risk).</li>
+    <li><b>No state lock on 1.5.7.</b> Two concurrent applies can corrupt state. One operator at a time; upgrade per I-2.</li>
+    <li><b>Secrets in state.</b> Deploy token values live in R2 state. State buckets are per env and reachable only by their bucket-scoped credential and the runner token.</li>
+    <li><b>Non-destroyable resources.</b> The provider warns that R2 lifecycle and lock rules stay in the API after <code>terraform destroy</code>; remove by hand.</li>
+    <li><b>Wrangler drift.</b> A wrangler config that differs on <code>workers_dev</code> or observability flips them back each deploy; mirror the values above.</li>
+  </ul>
+</section>
+
+<section id="evidence">
+  <h2>Evidence and confidence</h2>
+  <ul class="ruled">
+    <li><b>Resource names and attributes (cloudflare_worker, worker_version placement, workers_kv_namespace, queue, r2_bucket, r2_bucket_lifecycle, r2_bucket_lock, workers_custom_domain, workflow, account_token)</b>: high · <span class="src">terraform providers schema -json, cloudflare/cloudflare 5.28.1 (latest on registry 22 Oct 2026)</span></li>
+    <li><b>fmt -check and validate pass for bootstrap, staging, prod</b>: high · <span class="src">make -C infra validate, Terraform 1.5.7</span></li>
+    <li><b>Module plans 17 resources with EU, lock, expiry and a domain on</b>: high · <span class="src">offline probe plan; stopped only at the token permission-group lookup (no credentials)</span></li>
+    <li><b>S3 backend arguments accepted by 1.5.7, path-style URL to R2</b>: high · <span class="src">terraform init against a dead local endpoint: backend configured, GET /pl-staging-tfstate/staging/terraform.tfstate</span></li>
+    <li><b>Permission group names (Workers Scripts Write, Workers KV Storage Write, Queues Write, Workers Tail Read, Account Settings Read, Workers R2 Storage Bucket Item Write, Workers Routes Write)</b>: moderate · not checked against the live API; a wrong name fails the plan loudly</li>
+    <li><b>R2 bucket-scoped resource key <code>com.cloudflare.edge.r2.bucket.&lt;account&gt;_&lt;jurisdiction&gt;_&lt;bucket&gt;</code></b>: moderate · <span class="src">developers.cloudflare.com/r2/api/tokens</span></li>
+    <li><b>R2 S3 secret = SHA-256 of the token value; key id = token id</b>: high · <span class="src">developers.cloudflare.com/r2/api/tokens</span></li>
+    <li><b>Workers/KV/Queues permissions cannot be scoped below the account</b>: moderate · <span class="src">developers.cloudflare.com/fundamentals/api/reference/permissions</span></li>
+    <li><b>Placement moves cron or alarm executions</b>: unknown · not testable without an account</li>
+    <li><b>Custom domain attach before first code deploy</b>: unknown · ordered after deploy to avoid it</li>
+  </ul>
+  <div class="foot">
+    Pagerless · infra for P-2, D-5 and task 21
+    <span class="src">Source: infra/README.html</span>
+  </div>
+</section>
+
+</div>
+
+
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.16.1/dist/mermaid.min.js"></script>
+<script>
+(function () {
+  var nodes = Array.prototype.filter.call(document.querySelectorAll('pre.mermaid'), function (el) {
+    return !el.getAttribute('data-processed') && !el.querySelector('svg');
+  });
+  if (!nodes.length || !window.mermaid) return;
+  try {
+    window.mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'strict', fontFamily: 'Inter, -apple-system, Segoe UI, Roboto, sans-serif', er: { minEntityWidth: 190 } });
+    var widen = function () {
+      Array.prototype.forEach.call(document.querySelectorAll('.dia-wide svg'), function (svg) {
+        var vb = svg.viewBox && svg.viewBox.baseVal;
+        var w = (vb && vb.width) ? vb.width + 'px' : svg.style.maxWidth;
+        if (w) { svg.style.width = w; svg.style.maxWidth = 'none'; svg.style.height = 'auto'; svg.removeAttribute('height'); svg.setAttribute('data-w', w); }
+        var box = svg.closest('.dia-wide');
+        if (box && !box.previousElementSibling || (box && !box.previousElementSibling.classList.contains('dia-bar'))) {
+          var bar = document.createElement('div'); bar.className = 'dia-bar';
+          var btn = document.createElement('button'); btn.type = 'button'; btn.textContent = 'Fit to screen';
+          btn.setAttribute('aria-pressed', 'false');
+          btn.addEventListener('click', function () {
+            var fit = !box.classList.contains('is-fit');
+            box.classList.toggle('is-fit', fit);
+            svg.style.width = fit ? '100%' : svg.getAttribute('data-w');
+            btn.textContent = fit ? 'Actual size' : 'Fit to screen';
+            btn.setAttribute('aria-pressed', String(fit));
+          });
+          bar.appendChild(btn); box.parentNode.insertBefore(bar, box);
+        }
+      });
+    };
+    var go = function () {
+      window.mermaid.run({ nodes: nodes, suppressErrors: true })
+        .catch(function (e) { console.error('mermaid', e); })
+        .then(widen);
+    };
+    var fonts = document.fonts && document.fonts.ready;
+    if (fonts) { Promise.race([fonts, new Promise(function (r) { setTimeout(r, 1500); })]).then(go, go); } else { go(); }
+  } catch (e) { console.error('mermaid', e); }
+})();
+</script>
+
