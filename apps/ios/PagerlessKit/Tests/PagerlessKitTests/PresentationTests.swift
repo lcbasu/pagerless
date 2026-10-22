@@ -70,10 +70,44 @@ struct PresentationTests {
         let open = try Fixture.decode(Problem.self, "problem")
         let fixed = try Fixture.decode(Problem.self, "problem-resolved")
         let now = fixed.resolvedAt! + 1_000  // Safe: the fixture is resolved.
+        // The resolved fixture was acked by a person, so it counts as "you were needed".
         #expect(LCD.overview(problems: [open, fixed], now: now, timeZone: utc)
-            == ["1 OPEN", "1 NEEDS YOU", "FIXED 1 TODAY_"])
-        #expect(LCD.overview(problems: [fixed], now: now, timeZone: utc) == ["ALL GOOD", "FIXED 1 TODAY_"])
+            == ["1 OPEN", "1 NEEDS YOU", "RESOLVED 1 TODAY", "YOU WERE NEEDED 1_"])
+        #expect(LCD.overview(problems: [fixed], now: now, timeZone: utc)
+            == ["ALL GOOD", "RESOLVED 1 TODAY", "YOU WERE NEEDED 1_"])
         #expect(LCD.screen(["a very long line that does not fit"]) == ["A VERY LONG LINE THA_"])
+    }
+
+    /// Bug #18: four problems resolved with a person saying yes read "FIXED 4 TODAY" on the phone
+    /// while the web said "fixed by your helper 0". "Fixed by your helper" means no person acked or
+    /// approved; "needed you" means one did; "resolved" is the total. The LCD never says FIXED for it.
+    @Test func overviewNeverCreditsTheHelperForWhatAPersonDid() throws {
+        let fixed = try Fixture.decode(Problem.self, "problem-resolved")
+        let now = fixed.resolvedAt! + 1_000  // Safe: the fixture is resolved.
+        var byHelper = fixed
+        byHelper.id = "prb_helper"
+        byHelper.ackedAt = nil
+        byHelper.ackedBy = nil
+        let humans = (1...4).map { i -> Problem in
+            var p = fixed
+            p.id = "prb_human\(i)"
+            return p
+        }
+
+        let counts = ResolvedCounts.today(problems: humans + [byHelper], now: now, timeZone: utc)
+        #expect(counts == ResolvedCounts(resolved: 5, fixedByHelper: 1, neededYou: 4))
+
+        let lcd = LCD.overview(problems: humans, now: now, timeZone: utc)
+        #expect(lcd == ["ALL GOOD", "RESOLVED 4 TODAY", "YOU WERE NEEDED 4_"])
+        #expect(!lcd.contains { $0.hasPrefix("FIXED") })
+        // Nobody needed: no "you were needed" line.
+        #expect(LCD.overview(problems: [byHelper], now: now, timeZone: utc) == ["ALL GOOD", "RESOLVED 1 TODAY_"])
+        #expect(LCD.overview(problems: [], now: now, timeZone: utc) == ["ALL GOOD", "RESOLVED 0 TODAY_"])
+        // Counts from the server (approvals included) win over what the list alone can tell.
+        #expect(LCD.overview(
+            problems: [byHelper], now: now, timeZone: utc,
+            today: ResolvedCounts(resolved: 4, fixedByHelper: 0, neededYou: 4))
+            == ["ALL GOOD", "RESOLVED 4 TODAY", "YOU WERE NEEDED 4_"])
     }
 
     @Test func clock() {

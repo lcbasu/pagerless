@@ -110,20 +110,51 @@ public enum LCD {
         return screen(lines)
     }
 
-    /// Problems list header.
-    public static func overview(problems: [Problem], now: EpochMs, timeZone: TimeZone = .current) -> [String] {
+    /// Problems list header: "ALL GOOD / RESOLVED 4 TODAY / YOU WERE NEEDED 4_".
+    /// Never "FIXED": that word belongs to "fixed by your helper" (no person involved), which is a
+    /// different number from the total (bug #18). `today` is the server's count when the app has it.
+    public static func overview(
+        problems: [Problem], now: EpochMs, timeZone: TimeZone = .current, today: ResolvedCounts? = nil
+    ) -> [String] {
+        let counts = today ?? ResolvedCounts.today(problems: problems, now: now, timeZone: timeZone)
+        let open = problems.filter { $0.state != .resolved }
+        var lines: [String]
+        if open.isEmpty {
+            lines = ["ALL GOOD"]
+        } else {
+            let wake = open.filter { $0.decision.level == .wake && $0.state == .open }.count
+            lines = ["\(open.count) OPEN"]
+            if wake > 0 { lines.append("\(wake) NEED\(wake == 1 ? "S" : "") YOU") }
+        }
+        lines.append("RESOLVED \(counts.resolved) TODAY")
+        if counts.neededYou > 0 { lines.append("YOU WERE NEEDED \(counts.neededYou)") }
+        return screen(lines)
+    }
+}
+
+/// Today's resolved problems, split the way the web counts them (cloud/core weekStats):
+/// "fixed by your helper" = resolved with no person acking or approving, "needed you" = a person
+/// did, "resolved" = the total.
+public struct ResolvedCounts: Equatable, Sendable {
+    public var resolved: Int
+    public var fixedByHelper: Int
+    public var neededYou: Int
+
+    public init(resolved: Int, fixedByHelper: Int, neededYou: Int) {
+        self.resolved = resolved
+        self.fixedByHelper = fixedByHelper
+        self.neededYou = neededYou
+    }
+
+    /// From the problems list alone: a person "was needed" when the problem was acked. An approval
+    /// without an ack isn't visible in the list, so pass the server's counts to `LCD.overview`
+    /// when available; until then the total ("resolved") is always right.
+    public static func today(problems: [Problem], now: EpochMs, timeZone: TimeZone = .current) -> ResolvedCounts {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = timeZone
-        let today = cal.startOfDay(for: Date(epochMs: now)).epochMs
-        let open = problems.filter { $0.state != .resolved }
-        let fixedToday = problems.filter { ($0.resolvedAt ?? 0) >= today }.count
-        if open.isEmpty {
-            return screen(["ALL GOOD", "FIXED \(fixedToday) TODAY"])
-        }
-        let wake = open.filter { $0.decision.level == .wake && $0.state == .open }.count
-        var lines = ["\(open.count) OPEN"]
-        if wake > 0 { lines.append("\(wake) NEED\(wake == 1 ? "S" : "") YOU") }
-        lines.append("FIXED \(fixedToday) TODAY")
-        return screen(lines)
+        let start = cal.startOfDay(for: Date(epochMs: now)).epochMs
+        let resolved = problems.filter { $0.state == .resolved && ($0.resolvedAt ?? 0) >= start }
+        let needed = resolved.filter { $0.ackedAt != nil || $0.ackedBy != nil }.count
+        return ResolvedCounts(resolved: resolved.count, fixedByHelper: resolved.count - needed, neededYou: needed)
     }
 }
