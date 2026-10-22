@@ -104,6 +104,7 @@ describe("gate", () => {
     target: null,
     toVersionId: null,
     factor: null,
+    reported: null,
   };
   it("runs approved actions and alone actions that are proposed", () => {
     expect(gate({ ...base, state: "approved" })).toBe("run");

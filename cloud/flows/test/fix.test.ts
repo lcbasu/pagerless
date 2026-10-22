@@ -5,13 +5,14 @@ import { release } from "../src/env.js";
 import type { EscalateResult, FixResult } from "../src/index.js";
 import { account, action, hostState, problem, seed, team, uid } from "./fixtures.js";
 
-async function runFix(acc: string, prb: string, act: string) {
-  const id = WorkflowIds.fix(act);
+async function runFix(acc: string, prb: string, act: string, mode?: "verify") {
+  const id = mode ? WorkflowIds.verify(act) : WorkflowIds.fix(act);
   const wf = await introspectWorkflowInstance(env.FIX, id);
   await wf.modify(async (m) => {
     await m.disableSleeps();
   });
-  release(await env.FIX.create({ id, params: { accountId: acc, problemId: prb, actionId: act } }));
+  const params = { accountId: acc, problemId: prb, actionId: act };
+  release(await env.FIX.create({ id, params: mode ? { ...params, mode } : params }));
   await wf.waitForStatus("complete");
   const out = (await wf.getOutput()) as FixResult;
   await wf.dispose();
@@ -182,5 +183,75 @@ describe("FixWorkflow", () => {
     const out = await runFix(acc, prb, act);
     expect(out.outcome).toBe("done");
     expect((await hostState(a.target?.resource ?? "")).calls).toEqual(["undo:v1"]);
+  });
+});
+
+describe("FixWorkflow, verify-only (the customer's agent did the fix)", () => {
+  const reported = (act: string, prb: string) =>
+    action(act, prb, {
+      kind: "custom",
+      title: "Roll back the checkout change",
+      proposedBy: "agent",
+      target: null,
+      state: "verifying",
+      result: { ok: true, detail: "Reverted commit abc123 and redeployed." },
+    });
+
+  it("errors stop: done, problem resolved by the agent, nothing run on the host", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const act = uid("act");
+    await seed(acc, {
+      problem: problem(prb, "wake", "fixing"),
+      ...team(),
+      action: reported(act, prb),
+      script: { rates: [2, 0, 0] },
+    });
+
+    const out = await runFix(acc, prb, act, "verify");
+
+    expect(out.outcome).toBe("done");
+    const st = await account(acc).state();
+    expect(st.actionStates).toEqual(["done"]);
+    expect(st.problem.state).toBe("resolved");
+    expect(st.problem.summary).toContain("Reverted commit abc123 and redeployed. No new errors");
+    expect(st.reopened).toEqual([]);
+  });
+
+  it("errors continue: failed (no revert possible), reopened and escalated", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const act = uid("act");
+    await seed(acc, {
+      problem: problem(prb, "wake", "fixing"),
+      ...team(),
+      action: reported(act, prb),
+      script: { rates: [6] },
+    });
+    await using escalations = await introspectWorkflow(env.ESCALATE);
+    await escalations.modifyAll(async (m) => {
+      await m.disableSleeps();
+    });
+
+    const out = await runFix(acc, prb, act, "verify");
+
+    expect(out.outcome).toBe("failed");
+    const st = await account(acc).state();
+    expect(st.actionStates).toEqual(["failed"]);
+    expect(st.action?.result?.detail).toContain("Roll back the checkout change didn't stop the errors (6 in the last");
+    expect(st.reopened).toHaveLength(1);
+    const runs = await escalations.get();
+    expect(runs).toHaveLength(1);
+    await runs[0]?.waitForStatus("complete");
+  });
+
+  it("does nothing unless the action is verifying", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const act = uid("act");
+    await seed(acc, { problem: problem(prb), ...team(), action: { ...reported(act, prb), state: "approved" } });
+    const out = await runFix(acc, prb, act, "verify");
+    expect(out.outcome).toBe("not_runnable");
+    expect((await account(acc).state()).actionStates).toEqual([]);
   });
 });

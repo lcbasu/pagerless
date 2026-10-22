@@ -28,6 +28,8 @@ export type ActionView = {
   target: ActionTarget | null;
   toVersionId: string | null;
   factor: number | null;
+  /** What the actor said it did, when the change was made elsewhere (action_report). */
+  reported: string | null;
 };
 
 /** How to put things back if the fix doesn't help. */
@@ -81,6 +83,7 @@ export function actionView(a: Action): ActionView {
     target: a.target,
     toVersionId: typeof to === "string" && to !== "" ? to : null,
     factor: typeof f === "number" && Number.isFinite(f) ? f : null,
+    reported: a.result?.detail ?? null,
   };
 }
 
@@ -151,6 +154,7 @@ export async function runFix(
   step: WorkflowStep,
 ): Promise<FixResult> {
   const { accountId, problemId, actionId } = event.payload;
+  const verifyOnly = event.payload.mode === "verify";
   const account = () => deps.account(env, accountId);
   const rates: number[] = [];
 
@@ -191,7 +195,8 @@ export async function runFix(
     });
   };
 
-  const verdict = gate(action);
+  // Verify-only runs skip the gate: the change already happened; only its effect is left to check.
+  const verdict = verifyOnly ? (action.state === "verifying" ? "verify" : "skip") : gate(action);
   if (verdict === "refuse") {
     const detail = "This kind of change is never done automatically. A person has to do it.";
     await setState("refused", { ok: false, detail });
@@ -201,11 +206,14 @@ export async function runFix(
     return { outcome: "not_runnable", detail: `The fix is ${action.state.replace("_", " ")}, so nothing ran.`, rates };
   }
 
-  await setState("running");
+  if (verdict === "run") await setState("running");
 
   const target = action.target;
   let exec: ExecResult;
-  if (!target || !["undo_update", "restart", "add_capacity"].includes(action.kind)) {
+  if (verdict === "verify") {
+    // Done elsewhere (the customer's agent reported it): nothing to run, and nothing we can revert.
+    exec = { ok: true, detail: action.reported ?? `${action.title}: done by your agent.`, revert: null };
+  } else if (!target || !["undo_update", "restart", "add_capacity"].includes(action.kind)) {
     exec = { ok: false, notSupported: true, detail: guidedFix(action.kind, target?.hostId ?? null) };
   } else {
     try {
@@ -231,7 +239,7 @@ export async function runFix(
     return { outcome: exec.notSupported ? "not_supported" : "failed", detail: exec.detail, rates };
   }
 
-  await setState("verifying");
+  if (verdict === "run") await setState("verifying");
 
   // Verify: watch the error rate across the window; recovered when the last slice is clean.
   const windowS = verifyWindowS(env);
@@ -251,7 +259,7 @@ export async function runFix(
     const detail = `${exec.detail} No new errors for ${plainDuration(sliceS)} after the fix.`;
     await setState("done", { ok: true, detail });
     await step.do("resolve", WRITE, async () => {
-      await account().resolve(problemId, "helper", `${action.title}: worked. ${detail}`);
+      await account().resolve(problemId, verifyOnly ? "agent" : "helper", `${action.title}: worked. ${detail}`);
       return true;
     });
     return { outcome: "done", detail, rates };
