@@ -115,8 +115,14 @@ describe("pager lines per screen", () => {
     const base = { problem: fixed, phase: "fixed" as const, waiting: null, running: null };
     expect(fits(problemPager({ ...base, fixedBy: { by: "you", answeredMs: 347_000 } })).lines).toEqual([
       "FIXED IN 6 MIN 17 SEC",
-      "YOU TAPPED AFTER 6 MIN",
+      "YOU TAPPED IN 6 MIN",
     ]);
+    // Every width of duration fits without falling back (regression: "30 SEC" made the line 23 long).
+    for (const ms of [9_000, 30_000, 59_000, 600_000, 3_540_000, 7_500_000, 360_000_000]) {
+      expect(fits(problemPager({ ...base, fixedBy: { by: "you", answeredMs: ms } })).lines[1]).toMatch(
+        /^YOU TAPPED IN/,
+      );
+    }
     expect(fits(problemPager({ ...base, fixedBy: { by: "helper" } })).lines[1]).toBe("HELPER DID IT ALONE");
     expect(fits(problemPager({ ...base, fixedBy: { by: "hand" } })).lines[1]).toBe("CLOSED BY HAND");
     const slow = { ...fixed, resolvedAt: fixed.openedAt + 125 * 3_600_000 + 59 * 60_000 };

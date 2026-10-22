@@ -50,7 +50,7 @@ describe("Problem page", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Yes, undo it" }));
 
     expect(
-      await screen.findByText("FIXED IN 6 MIN 29 SEC YOU TAPPED AFTER 9 SEC", { selector: ".sr-only" }),
+      await screen.findByText("FIXED IN 6 MIN 29 SEC YOU TAPPED IN 9 SEC", { selector: ".sr-only" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1, name: "Payments fixed" })).toBeInTheDocument();
     expect(approve).toHaveBeenCalledTimes(1);

@@ -143,10 +143,14 @@ export function problemPager(n: {
       return view("HELPER WATCHING", what, "amber");
     case "fixed": {
       const fixedIn = (problem.resolvedAt ?? problem.lastSeenAt) - problem.openedAt;
-      // Your effort is one tap; the number is how long after the page you tapped.
+      // Your effort is one tap; the number is how soon after the page you tapped.
       const second =
         n.fixedBy.by === "you"
-          ? pick(`YOU TAPPED AFTER ${shortDuration(n.fixedBy.answeredMs)}`, "1 TAP FROM YOU")
+          ? pick(
+              `YOU TAPPED IN ${shortDuration(n.fixedBy.answeredMs)}`,
+              `YOU TAPPED IN ${Math.round(n.fixedBy.answeredMs / 3_600_000)} HR`,
+              "1 TAP FROM YOU",
+            )
           : n.fixedBy.by === "helper"
             ? "HELPER DID IT ALONE"
             : "CLOSED BY HAND";
