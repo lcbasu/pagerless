@@ -34,6 +34,8 @@ export const MARKERS = [
 
 /** Hosts README.md and package.json may link to. */
 const ALLOWED_HOST = /(^|\.)pagerless\.dev$|(^|\.)npmjs\.(com|org)$|^json-schema\.org$/;
+/** The SDKs' own public repos (Swift packages and Go modules install from their git URL). */
+const PUBLIC_SDK_REPO = /^github\.com\/lcbasu\/pagerless-(swift|go)(\.git)?\/?$/;
 
 /**
  * Schema files the package may contain code from: the CLI's own contract, and the public alert
@@ -95,8 +97,9 @@ export function checkPackage(dir, opts = {}) {
       }
     }
     if (rel === "README.md" || rel === "package.json") {
-      for (const m of text.matchAll(/https?:\/\/([^/\s)"'`>]+)/g)) {
-        if (!ALLOWED_HOST.test(m[1] ?? "")) findings.push(`${rel}: link to ${m[1]}`);
+      for (const m of text.matchAll(/https?:\/\/([^/\s)"'`>]+)([^\s)"'`>]*)/g)) {
+        if (ALLOWED_HOST.test(m[1] ?? "") || PUBLIC_SDK_REPO.test(`${m[1]}${m[2]}`)) continue;
+        findings.push(`${rel}: link to ${m[1]}`);
       }
     }
     if (rel === "package.json") {

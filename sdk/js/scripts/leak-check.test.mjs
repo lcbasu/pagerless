@@ -83,4 +83,14 @@ describe("leak check", () => {
       "package.json: bugs field",
     ]);
   });
+
+  it("allows the SDKs' own public repo URLs, and only those", () => {
+    const f = checkPackage(
+      pkg({
+        "README.md":
+          'Add https://github.com/lcbasu/pagerless-swift or .package(url: "https://github.com/lcbasu/pagerless-swift.git").\nNot https://github.com/lcbasu/private-thing',
+      }),
+    );
+    expect(f).toEqual(["README.md: link to github.com"]);
+  });
 });

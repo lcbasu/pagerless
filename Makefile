@@ -1,4 +1,4 @@
-.PHONY: install dev test typecheck lint fmt e2e drill ci hooks deploy-prod prod-secrets publish-sdk-js publish-sdk-go publish-sdk-python
+.PHONY: install dev test typecheck lint fmt e2e drill ci hooks deploy-prod prod-secrets publish-sdk-js publish-sdk-go publish-sdk-python publish-sdk-swift
 
 install:
 	pnpm install
@@ -64,6 +64,12 @@ VERSION ?= v0.1.0
 publish-sdk-go:
 	scripts/publish-sdk-go.sh $(VERSION)
 
+## make publish-sdk-swift SWIFT_VERSION=0.1.0: builds, tests and leak-checks sdk/swift, then pushes it as a
+##   clean snapshot to the public repo github.com/lcbasu/pagerless-swift with tag <version> (SPM reads tags).
+SWIFT_VERSION ?= 0.1.0
+publish-sdk-swift:
+	scripts/publish-sdk-swift.sh $(SWIFT_VERSION)
+
 ## make publish-sdk-python: type-checks and tests sdk/python, builds the sdist and wheel, leak-checks
 ##   both, then uploads them as "pagerless" on PyPI. twine asks for your token (or reads ~/.pypirc /
 ##   TWINE_PASSWORD); nothing is stored in the repo. Tools go in sdk/python/.venv-release.
@@ -82,3 +88,22 @@ publish-sdk-python:
 	cd $(PY_SDK) && .venv-release/bin/python scripts/leak_check.py dist/*.whl dist/*.tar.gz
 	cd $(PY_SDK) && .venv-release/bin/python -m twine check --strict dist/*
 	cd $(PY_SDK) && .venv-release/bin/python -m twine upload dist/*
+
+## make publish-sdk-dart: leak-checks, analyzes and tests sdk/dart with Flutter, dry-runs, then
+##   publishes it as "pagerless" on pub.dev. `dart pub publish` asks you to sign in to pub.dev in
+##   the browser the first time; nothing is stored in the repo.
+.PHONY: publish-sdk-dart
+DART_SDK := sdk/dart
+publish-sdk-dart:
+	@command -v flutter >/dev/null 2>&1 || { echo "Flutter is not installed (https://docs.flutter.dev/get-started/install)."; exit 1; }
+	@command -v dart >/dev/null 2>&1 || { echo "dart is not on PATH (it ships with Flutter: flutter/bin)."; exit 1; }
+	@v=$$(sed -n 's/^version: //p' $(DART_SDK)/pubspec.yaml); \
+	  grep -q "sdkVersion = '$$v'" $(DART_SDK)/lib/src/version.dart || { echo "Version mismatch: pubspec.yaml says $$v, lib/src/version.dart differs."; exit 1; }; \
+	  if curl -fsS -o /dev/null "https://pub.dev/api/packages/pagerless/versions/$$v"; then echo "pagerless $$v is already on pub.dev. Bump pubspec.yaml, lib/src/version.dart and CHANGELOG.md."; exit 1; fi
+	@tmp=$$(mktemp -d); rsync -a --exclude .dart_tool --exclude build --exclude pubspec.lock $(DART_SDK)/ $$tmp/; \
+	  node sdk/js/scripts/leak-check.mjs $$tmp; status=$$?; rm -rf $$tmp; exit $$status
+	cd $(DART_SDK) && flutter pub get
+	cd $(DART_SDK) && flutter analyze
+	cd $(DART_SDK) && flutter test
+	cd $(DART_SDK) && dart pub publish --dry-run
+	cd $(DART_SDK) && dart pub publish
