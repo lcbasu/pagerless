@@ -1,0 +1,103 @@
+import { z } from "zod";
+import { Action, Person, Problem } from "./wire.js";
+
+/**
+ * Dashboard view shapes: what cloud/api returns to apps/web (and, where they overlap, the phones).
+ * cloud/api may return a superset (extra fields); clients parse with these schemas.
+ */
+
+export const MeView = z.object({
+  person: Person,
+  account: z.object({ id: z.string(), name: z.string().max(100) }),
+  hasPasskey: z.boolean(),
+});
+export type MeView = z.infer<typeof MeView>;
+
+export const FeedItem = z.object({
+  id: z.string(),
+  kind: z.enum(["fixed", "told", "needed"]),
+  title: z.string().max(200),
+  detail: z.string().max(500),
+  at: z.number().int(),
+  problemId: z.string().nullable(),
+});
+export type FeedItem = z.infer<typeof FeedItem>;
+
+export const HomeView = z.object({
+  stats: z.object({
+    fixed: z.number().int().nonnegative(),
+    told: z.number().int().nonnegative(),
+    needed: z.number().int().nonnegative(),
+  }),
+  fixedToday: z.number().int().nonnegative(),
+  /** Days since the last outage across all apps; null when there is no history yet. */
+  upDays: z.number().int().nonnegative().nullable(),
+  feed: z.array(FeedItem),
+});
+export type HomeView = z.infer<typeof HomeView>;
+
+export const WeeklyView = z.object({
+  fixed: z.number().int().nonnegative(),
+  needed: z.number().int().nonnegative(),
+  /** Total seconds a human spent on alerts this week. */
+  secondsSpent: z.number().int().nonnegative(),
+});
+export type WeeklyView = z.infer<typeof WeeklyView>;
+
+export const ProjectState = z.enum(["waiting", "up", "down", "paused"]);
+export type ProjectState = z.infer<typeof ProjectState>;
+
+export const ProjectView = z.object({
+  id: z.string(),
+  name: z.string().max(100),
+  /** Host id from the connectors registry ("vercel", "railway", ...), null when unknown. */
+  host: z.string().max(40).nullable(),
+  state: ProjectState,
+  since: z.number().int().nullable(),
+});
+export type ProjectView = z.infer<typeof ProjectView>;
+
+export const ProjectStatusView = z.object({
+  online: z.boolean(),
+  /** Service name from the first event, e.g. "mayas-shop". */
+  service: z.string().max(100).nullable(),
+  /** Plain-words list of what we can see: "checkout", "payments (Stripe)". */
+  found: z.array(z.string().max(100)),
+});
+export type ProjectStatusView = z.infer<typeof ProjectStatusView>;
+
+export const TimelineItem = z.object({
+  at: z.number().int(),
+  text: z.string().max(300),
+  hot: z.boolean().default(false),
+});
+export type TimelineItem = z.infer<typeof TimelineItem>;
+
+export const ProblemView = z.object({
+  problem: Problem,
+  actions: z.array(Action),
+  timeline: z.array(TimelineItem),
+  /** Display name of the app this problem belongs to. */
+  appName: z.string().max(100),
+  /** When a person was first paged for this problem; null when nobody was paged. */
+  pagedAt: z.number().int().nullable().default(null),
+});
+export type ProblemView = z.infer<typeof ProblemView>;
+
+export const AlertSettingsView = z.object({
+  wakeFor: z.array(z.string().max(100)),
+  quietHours: z.object({ from: z.string(), to: z.string() }).nullable(),
+  summary: z.object({ at: z.string(), where: z.string() }).nullable(),
+});
+export type AlertSettingsView = z.infer<typeof AlertSettingsView>;
+
+export const PlanView = z.object({
+  plan: z.enum(["free", "team"]),
+  people: z.number().int().nonnegative(),
+  apps: z.number().int().nonnegative(),
+  limits: z.object({ people: z.number().int().nullable(), apps: z.number().int().nullable() }),
+});
+export type PlanView = z.infer<typeof PlanView>;
+
+export const ChannelTestView = z.object({ ok: z.boolean(), at: z.number().int(), error: z.string().optional() });
+export type ChannelTestView = z.infer<typeof ChannelTestView>;
