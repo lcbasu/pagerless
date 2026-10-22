@@ -297,7 +297,6 @@ a:hover {
   font-family: var(--mono);
   font-size: 11px;
   color: #a3a8ad;
-  letter-spacing: 0.24em;
   text-align: center;
   margin-bottom: 9px;
 }
@@ -1199,4 +1198,23 @@ a.quiet:hover {
     grid-template-columns: minmax(0, 1fr);
     gap: 14px;
   }
+}
+
+/* The wordmark: lowercase "pagerless" in the LCD face, same on paper and on the device. */
+.wordmark {
+  font-family: var(--lcd-font);
+  letter-spacing: 0.02em;
+  line-height: 1;
+}
+/* Engraved into the bezel: a touch lighter than the plastic, recessed (dark lip on top, faint catch-light below). */
+.wordmark.engraved {
+  display: inline-block;
+  font-size: 19px;
+  color: #4c5258;
+  text-shadow:
+    0 -1px 0 rgba(0, 0, 0, 0.85),
+    0 1px 0 rgba(255, 255, 255, 0.16);
+}
+.pager.sm .wordmark.engraved {
+  font-size: 16px;
 }

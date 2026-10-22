@@ -123,7 +123,9 @@ export function appsPager(projects: Project[]): PagerView {
   if (first) return view(down.length > 1 ? `${down.length} APPS DOWN` : `${appName(first)} DOWN`, tally, "red");
   const w = waiting[0];
   if (w && up === 0) return view(`${appName(w)}: WAITING`, tally, "amber");
-  return view(up === projects.length ? "ALL APPS UP" : `${up} OF ${projects.length} UP`, tally, "green");
+  // Paused apps are paused on purpose; everything else is up.
+  const only = projects.length === 1 ? projects[0] : undefined;
+  return view(only ? `${appName(only)}: UP` : "ALL APPS UP", tally, "green");
 }
 
 // ------------------------------------------------------------------ Helper rules

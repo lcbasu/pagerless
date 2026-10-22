@@ -1,11 +1,12 @@
 import { Link } from "react-router";
 import { Pager } from "../components/Lcd";
+import { Wordmark } from "../components/Wordmark";
 
 export function TopBar({ minimal }: { minimal?: boolean }) {
   return (
     <header className="topbar">
       <Link to="/" className="logo">
-        pagerless
+        <Wordmark />
       </Link>
       {!minimal && (
         <nav aria-label="Site">
@@ -93,7 +94,7 @@ export function Landing() {
                 One tap, Face ID, back to sleep. Fixed in 6 minutes; you spent 9 seconds.
               </p>
             </div>
-            <Pager brand="PAGERLESS · 2026" lines={["PAYMENTS DOWN", "CAUSE: 3:08 UPDATE", "UNDO IT? [YES]"]} hotKey />
+            <Pager lines={["PAYMENTS DOWN", "CAUSE: 3:08 UPDATE", "UNDO IT? [YES]"]} hotKey />
           </div>
         </section>
 
