@@ -8,6 +8,7 @@ import {
   type DeliveryRecord,
   type DeliveryRequest,
   type DeliveryResult,
+  type EscalationClaim,
   NotSupported,
   type Person,
   type Problem,
@@ -48,6 +49,8 @@ export type Script = {
   alertsUnavailable?: boolean;
   /** recordDelivery throws (paging must go on). */
   recordFails?: boolean;
+  /** What claimEscalation reports the upgraded tell already reached (core tracks it for real). */
+  alreadyReached?: Array<{ personId: string; channelKind: Channel["kind"] }>;
 };
 
 export type Seed = {
@@ -58,6 +61,8 @@ export type Seed = {
   script?: Script;
   /** Account alert settings returned by getAlertSettings (default: none). */
   alerts?: AlertSettings;
+  /** projectName for the problem's project (default: unknown). "throw" = the read fails. */
+  app?: string | "throw";
 };
 
 export type State = Seed & {
@@ -79,6 +84,8 @@ export type State = Seed & {
   resolved: string[];
   /** What Escalate reported through recordDelivery. */
   records: Array<DeliveryRecord & { problemId: string }>;
+  /** Escalation claim per problem, like AccountDO (B1). */
+  claims?: Record<string, { runId: string; level: "wake" | "tell"; until: number }>;
 };
 
 export class FakeAccount extends DurableObject {
@@ -203,11 +210,44 @@ export class FakeAccount extends DurableObject {
     return s.script?.stats ?? { fromMs, toMs, problems: 0, fixedByHelper: 0, told: 0, neededYou: 0, humanSeconds: 0 };
   }
 
+  async projectName(projectId: string): Promise<string | null> {
+    const s = await this.load();
+    if (s.app === "throw") throw new Error("account unavailable");
+    return projectId === s.problem.projectId ? (s.app ?? null) : null;
+  }
+
   async getAlertSettings(): Promise<AlertSettings> {
     const s = await this.load();
     if (s.script?.alertsUnavailable) throw new Error("settings store down");
     return s.alerts ?? { quietHours: null, wakeFor: [], morningSummary: null };
   }
+  /** AccountEscalationApi, same rules as AccountDO. */
+  async claimEscalation(
+    problemId: string,
+    runId: string,
+    level: "wake" | "tell",
+    leaseMs: number,
+  ): Promise<EscalationClaim> {
+    const s = await this.load();
+    const claims = s.claims ?? {};
+    const held = claims[problemId];
+    const now = Date.now();
+    const takes = !held || held.runId === runId || held.until <= now || (level === "wake" && held.level === "tell");
+    if (!takes) return { go: false, holder: held.runId };
+    claims[problemId] = { runId, level, until: now + leaseMs };
+    s.claims = claims;
+    await this.save(s);
+    const upgrade = held && held.runId !== runId && level === "wake" && held.level === "tell";
+    return { go: true, holder: runId, ...(upgrade ? { alreadyReached: s.script?.alreadyReached ?? [] } : {}) };
+  }
+  async releaseEscalation(problemId: string, runId: string): Promise<void> {
+    const s = await this.load();
+    if (s.claims?.[problemId]?.runId === runId) {
+      delete s.claims[problemId];
+      await this.save(s);
+    }
+  }
+
   /** AccountProblemsApi.recordDelivery: idempotent by key, like AccountDO. */
   async recordDelivery(problemId: string, d: DeliveryRecord): Promise<void> {
     const s = await this.load();

@@ -7,7 +7,7 @@ import (
 	"unicode/utf8"
 )
 
-// Wire contract: packages/schema/src/wire.ts (IngestEvent, IngestBatch). Field names, limits and
+// Wire contract: the ingest API's event batch (IngestEvent, IngestBatch). Field names, limits and
 // optionality here must match that file exactly; the golden test pins the JSON shape.
 
 // Event types (wire EventType).

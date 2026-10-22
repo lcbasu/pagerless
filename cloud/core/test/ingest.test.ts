@@ -95,7 +95,7 @@ describe("ingest: floor signals", () => {
     expect(out.started.map((s) => s.binding)).toEqual(["ESCALATE"]);
   });
 
-  it("payments below threshold opens a tell problem, then upgrades to wake when it crosses", async () => {
+  it("C5: the first payment failure wakes at once (one escalation); more failures don't start another", async () => {
     const acc = uid("acc");
     const out = await inDO(acc, async (o, { started }) => {
       const first = await o.ingest([msg(acc, event({ route: "/api/pay", tags: { provider: "stripe" } }))]);
@@ -104,11 +104,11 @@ describe("ingest: floor signals", () => {
       const after = await o.getProblem(first.opened[0] ?? "");
       return { before, after, started };
     });
-    expect(out.before?.decision.level).toBe("tell");
+    // Walkthrough cycle 3: a tell first, then the floor 17 s later, paged Maya twice.
+    expect(out.before?.decision).toMatchObject({ level: "wake", decidedBy: "floor", floor: "payments_failing" });
     expect(out.after?.decision).toMatchObject({ level: "wake", floor: "payments_failing" });
     const id = out.after?.id ?? "";
-    // One run for the tell, a distinct one for the wake (the first may already have finished).
-    expect(out.started.map((s) => s.id)).toEqual([WorkflowIds.escalate(id), `${WorkflowIds.escalate(id)}_wake`]);
+    expect(out.started.map((s) => s.id)).toEqual([WorkflowIds.escalate(id)]);
   });
 
   it("payments: request metrics give a rate; a tiny failure share stays below the floor", async () => {
@@ -407,5 +407,51 @@ describe("rates and stats", () => {
     );
     expect(rate.count).toBe(0);
     expect(rate.perMinute).toBe(0);
+  });
+});
+
+describe("ingest: resolve events", () => {
+  const alarm = (over: Partial<Parameters<typeof event>[0]> = {}) =>
+    event({
+      type: "custom",
+      fingerprint: "cw:checkout-5xx",
+      title: "AWS alarm: checkout-5xx",
+      severity: "wake",
+      route: undefined,
+      ...over,
+    });
+
+  it("closes the open problem for the fingerprint, and a later alarm opens a fresh one", async () => {
+    const acc = uid("acc");
+    const out = await inDO(acc, async (o) => {
+      const opened = await o.ingest([msg(acc, alarm())]);
+      const resolved = await o.ingest([
+        msg(
+          acc,
+          event({ type: "resolve", fingerprint: "cw:checkout-5xx", title: "Alarm is back to OK", error: undefined }),
+        ),
+      ]);
+      const after = await o.listProblems({});
+      const again = await o.ingest([msg(acc, alarm())]);
+      return { opened, resolved, after, again };
+    });
+    const id = out.opened.opened[0] ?? "";
+    expect(out.resolved).toEqual({ opened: [], updated: [id], ignored: 0 });
+    expect(out.after[0]).toMatchObject({ id, state: "resolved", summary: "Alarm is back to OK" });
+    expect(out.again.opened).toHaveLength(1);
+    expect(out.again.opened[0]).not.toBe(id);
+  });
+
+  it("ignores a resolve with no fingerprint or nothing open, and never closes a floor", async () => {
+    const acc = uid("acc");
+    const r = await inDO(acc, async (o) => {
+      await o.ingest([msg(acc, event({ route: "/api/checkout/pay" }))]);
+      return o.ingest([
+        msg(acc, event({ type: "resolve", error: undefined, route: undefined })),
+        msg(acc, event({ type: "resolve", fingerprint: "cw:nothing-open", error: undefined })),
+        msg(acc, event({ type: "resolve", fingerprint: "payments_failing", error: undefined })),
+      ]);
+    });
+    expect(r).toEqual({ opened: [], updated: [], ignored: 3 });
   });
 });

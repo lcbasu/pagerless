@@ -1,4 +1,4 @@
-import type { Action, HomeView, Problem, WeekStats } from "@pagerless/schema";
+import { type Action, type HomeView, type Problem, Timing, type WeekStats } from "@pagerless/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openWeb, type WebSession } from "../src/browser.js";
 import { browserAlertFailures, greetingFor, repeatedSentences, saysCouldNotConfirm } from "../src/checks.js";
@@ -18,6 +18,7 @@ import {
 } from "../src/clients/dev.js";
 import { fakeHostProjectId, people, timing, urls } from "../src/config.js";
 import { HttpFailure } from "../src/http.js";
+import { newPasskey, readTestPasskeys, testPasskeysToRemove, writeTestPasskeys } from "../src/passkeys.js";
 import { waitFor } from "../src/poll.js";
 import { readSeededEnv, runSeed, type SeededEnv } from "../src/seed.js";
 import { signIn } from "../src/session.js";
@@ -115,7 +116,7 @@ describe("Maya's night", () => {
     ).toBe(true);
 
     const mine = (await api.channels()).filter((c) => c.personId === maya?.id);
-    expect(mine.map((c) => c.kind)).toEqual(expect.arrayContaining(["web", "push_ios", "email", "call"]));
+    expect(mine.map((c) => c.kind)).toEqual(expect.arrayContaining(["push_ios", "email", "call"]));
     night.iosTokens = mine.filter((c) => c.kind === "push_ios").map((c) => c.config.deviceToken ?? "");
 
     const live = await host.live();
@@ -302,13 +303,21 @@ describe("Maya's night", () => {
     const action = need(night.action, "step 4");
     const { page } = web;
 
-    // A fresh virtual authenticator per run: remove passkeys earlier runs registered (as Maya would
-    // remove an old phone), so the web app offers "Save a passkey".
-    for (const pk of (await api.me()).passkeys) await api.removePasskey(pk.id);
+    // A fresh virtual authenticator per run: remove only the passkeys earlier runs saved (as Maya
+    // would remove an old phone). Her own passkeys on this local account (Touch ID) stay.
+    const onAccount = (await api.me()).passkeys.map((pk) => pk.id);
+    for (const id of testPasskeysToRemove(onAccount, readTestPasskeys())) await api.removePasskey(id);
+    const before = (await api.me()).passkeys.map((pk) => pk.id);
     await page.goto("/setup/people");
-    await page.getByRole("button", { name: "Save a passkey" }).click();
-    await page.getByText("passkey saved").waitFor({ timeout: 15_000 });
-    expect((await api.me()).passkeys, "the api stored Maya's passkey").toHaveLength(1);
+    await page.getByRole("button", { name: /save a passkey|add a passkey for this device/i }).click();
+    const afterIds = await waitFor(
+      async () => (await api.me()).passkeys.map((pk) => pk.id),
+      (ids) => ids.length === before.length + 1,
+      { what: "the api to store the new passkey", timeoutMs: 15_000 },
+    );
+    const saved = newPasskey(before, afterIds);
+    expect(saved, "the api stored exactly one new passkey for Maya").not.toBeNull();
+    if (saved) writeTestPasskeys([...readTestPasskeys().filter((id) => afterIds.includes(id)), saved]);
 
     // Approve on the problem page; keep the exact approve request body to replay it afterwards.
     await page.goto(`/problems/${encodeURIComponent(problem.id)}`);
@@ -334,11 +343,12 @@ describe("Maya's night", () => {
     expect(approved.approval?.personId).toBe(need(night.seeded, "step 1").mayaPersonId);
     expect(["approved", "running", "verifying", "done"]).toContain(approved.state);
 
-    // The same signed proof again: the server must refuse it (single-use challenge).
+    // The same signed proof again: the server must refuse it (single-use challenge). Once the fix has
+    // started, cloud/api answers with where it is (already_running / already_done, bug #13).
     const replay = await api.approveRaw(action.id, night.approveBody);
     expect(replay.status, replay.text).toBe(409);
     const code = new HttpFailure("POST", replay.url, replay.status, replay.text, "cloud/api").apiError.code;
-    expect(["challenge_used", "invalid_state"], replay.text).toContain(code);
+    expect(["challenge_used", "invalid_state", "already_running", "already_done"], replay.text).toContain(code);
     const after = await api.action(action.id);
     expect(after.approval?.at, "the replay changed nothing").toBe(approved.approval?.at);
   });
@@ -511,7 +521,8 @@ describe("Maya's night", () => {
       (v) => v.problem.state === "resolved" || saysCouldNotConfirm(v.timeline),
       {
         what: "the verify step to finish (resolved or 'couldn't confirm')",
-        timeoutMs: (timing.verifyWindowS + 60) * 1000,
+        // With no traffic, verify keeps watching for up to verifyMaxWindows windows before saying so (#11).
+        timeoutMs: (timing.verifyWindowS * Timing.verifyMaxWindows + 60) * 1000,
         intervalMs: 1000,
       },
     );

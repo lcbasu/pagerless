@@ -125,6 +125,7 @@ describe("per-problem reads", () => {
       await o.recordDelivery(pid, { personId: "per_maya", channelKind: "push_ios", ok: true, at: clock.t, key: "k1" });
       await o.recordDelivery(pid, { personId: "per_maya", channelKind: "slack", ok: false, at: clock.t });
       await o.recordDelivery(pid, { personId: "per_maya", channelKind: "call", ok: true, at: clock.t + MIN });
+      clock.t += 2 * MIN; // the approval comes after the call
       await o.addPasskey({
         id: auth.credentialId,
         personId: "per_maya",
@@ -149,7 +150,7 @@ describe("per-problem reads", () => {
       "Problem opened: Payments are failing",
       "Payments are failing: this always wakes someone",
       "Grouped 10 errors into this problem",
-      "Likely cause: 4 in 10 people who try to pay see an error.",
+      "Likely cause: The 3:08 update broke the price lookup.",
       "Fix proposed: Undo the 3:08 update (waiting for a yes)",
       "Paged Maya by iPhone push",
       "Couldn't reach Maya by Slack",

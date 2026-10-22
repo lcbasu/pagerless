@@ -1,0 +1,9 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	objectVersion = 77;
+	objects = {
+		/* trimmed fixture: only what detection reads */
+		SDKROOT = iphoneos;
+	};
+}

@@ -71,6 +71,48 @@ describe("ClaudeHelper.diagnose", () => {
     expect(b.plan[0]?.title).toBe("Undo the 5:05 update");
   });
 
+  it("demo bug: an account in IST hears 10:02, not the UTC 4:32", async () => {
+    const deployAt = Date.UTC(2026, 9, 22, 4, 32);
+    const input: DiagnoseInput = {
+      ...MAYA_DIAGNOSE_INPUT,
+      recentDeploy: { release: "v2", at: deployAt },
+      deploys: [MAYA_DIAGNOSE_INPUT.deploys[0] as DiagnoseInput["deploys"][number], { release: "v2", at: deployAt }],
+    };
+    const helper = new ClaudeHelper({
+      caller: new ReplayCaller(bundledReplayStore()),
+      meter: new MemoryMeter(100),
+      now: () => deployAt + 60_000,
+      log: () => {},
+      timeZone: "Asia/Kolkata",
+    });
+    const d = await helper.diagnose(input);
+    expect(d.plan[0]?.title).toBe("Undo the 10:02 update");
+    expect(JSON.stringify(d)).not.toContain("4:32");
+  });
+
+  it("no known time zone: no clock time in the prompt or the answer, even if the model writes one", async () => {
+    const caller = new FakeCaller(() =>
+      reply({
+        ...goodPlan,
+        why: "It started right after the 4:32 update.",
+        plan: [
+          {
+            kind: "undo_update",
+            title: "Undo the 4:32 update",
+            params: { fromRelease: "v2", toRelease: "v1", factor: null },
+          },
+        ],
+      }),
+    );
+    const helper = new ClaudeHelper({ caller, meter: new MemoryMeter(100), now: () => MAYA_NOW, log: () => {} });
+    const d = await helper.diagnose(MAYA_DIAGNOSE_INPUT);
+    expect(d.why).toBe("It started right after the latest update.");
+    expect(d.plan[0]?.title).toBe("Undo the latest update");
+    const user = caller.requests[0]?.user ?? "";
+    expect(user).toContain('"localTime": null');
+    expect(user).not.toMatch(/\d:\d\d/);
+  });
+
   it("asks Opus 5.5 at high effort with a schema narrowed to allowedKinds", async () => {
     const caller = new FakeCaller(() => reply(goodPlan));
     const { helper } = setup(caller);

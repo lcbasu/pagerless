@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./cli": "./src/cli.ts",
+    "./hooks": "./src/hooks.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p .",

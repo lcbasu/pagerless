@@ -1,13 +1,13 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, type ReactNode, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { Lcd } from "../components/Lcd";
 import { ErrorNote } from "../components/Shell";
-import { useDeps } from "../context";
+import { useDeps, useResource } from "../context";
 import { PasskeyCancelled } from "../lib/passkey";
 import { TopBar } from "./Landing";
 
 /** "Send me a sign-in link": the same email flow on sign-up and log-in. */
-function EmailLinkForm({ next }: { next?: string }) {
+function EmailLinkForm({ next, hot }: { next?: string; hot?: boolean }) {
   const { api } = useDeps();
   const [email, setEmail] = useState("");
   const [state, setState] = useState<{ s: "idle" | "sending" | "sent" } | { s: "error"; error: Error }>({
@@ -42,11 +42,11 @@ function EmailLinkForm({ next }: { next?: string }) {
         type="email"
         autoComplete="email"
         required
-        placeholder="maya@mayasshop.com"
+        placeholder="you@yourapp.com"
         value={email}
         onChange={(e) => setEmail(e.target.value)}
       />
-      <button type="submit" className="btn wide" disabled={state.s === "sending"}>
+      <button type="submit" className={hot ? "btn hot wide" : "btn wide"} disabled={state.s === "sending"}>
         {state.s === "sending" ? "Sending…" : "Send me a sign-in link"}
       </button>
       {state.s === "error" && <ErrorNote error={state.error} />}
@@ -54,27 +54,83 @@ function EmailLinkForm({ next }: { next?: string }) {
   );
 }
 
-export function Signup() {
+const PROVIDER_LABEL = { google: "Google", github: "GitHub" } as const;
+
+/**
+ * "Continue with Google / GitHub", only for providers this server is set up for. While loading or if
+ * the list can't be read, nothing: a button that can only fail is worse than none.
+ */
+function ProviderButtons({ divider }: { divider?: boolean }) {
   const { api, redirect } = useDeps();
+  const providers = useResource((a) => a.oauthProviders());
+  const list = providers.status === "ok" ? providers.data : [];
+  if (list.length === 0) return null;
+  return (
+    <>
+      {list.map((p) => (
+        <button key={p} type="button" className="btn alt wide" onClick={() => redirect(api.oauthStartUrl(p))}>
+          Continue with {PROVIDER_LABEL[p]}
+        </button>
+      ))}
+      {divider && <div className="or">or</div>}
+    </>
+  );
+}
+
+/** What happens after "Start free", in order. Shown beside the form so sign-up isn't a leap in the dark. */
+const SIGNUP_STEPS: { title: string; text: ReactNode }[] = [
+  { title: "Open the link we email you", text: "No password. Then save a passkey: Face ID or fingerprint." },
+  {
+    title: "Connect your app",
+    text: (
+      <>
+        Run <code>npx pagerless connect</code> in your repo, or ask your AI to add Pagerless.
+      </>
+    ),
+  },
+  { title: "Pick your backup", text: "One person we call if you don't answer within 5 minutes." },
+];
+
+export function Signup() {
   return (
     <>
       <title>Create your account · Pagerless</title>
       <TopBar minimal />
       <main id="main" className="center">
-        <div className="win auth">
-          <h1 className="h2">Create your account</h1>
-          <button type="button" className="btn alt wide" onClick={() => redirect(api.oauthStartUrl("google"))}>
-            Continue with Google
-          </button>
-          <button type="button" className="btn alt wide" onClick={() => redirect(api.oauthStartUrl("github"))}>
-            Continue with GitHub
-          </button>
-          <div className="or">or</div>
-          <EmailLinkForm />
-          <p className="note">We'll ask you to save a passkey after this.</p>
-          <p className="note">
-            Already have an account? <Link to="/login">Log in</Link>
-          </p>
+        <div className="signup">
+          <div className="win auth">
+            <h1 className="sr-only">Create your account</h1>
+            <Lcd size="sm" lines={["START FREE"]} />
+            <p className="note" style={{ marginTop: 12 }}>
+              You + one backup. No card, no password.
+            </p>
+            <ProviderButtons divider />
+            <EmailLinkForm hot />
+            <p className="note">
+              Already have an account? <Link to="/login">Log in</Link>
+            </p>
+          </div>
+          <section className="signup-next" aria-labelledby="signup-next-h">
+            <h2 id="signup-next-h" className="h2">
+              Five minutes, then sleep
+            </h2>
+            <ol>
+              {SIGNUP_STEPS.map((s, i) => (
+                <li key={s.title}>
+                  <span className="num" aria-hidden="true">
+                    {i + 1}
+                  </span>
+                  <div>
+                    <b>{s.title}</b>
+                    <p>{s.text}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+            <p className="note">
+              Free covers you, one backup and 3 apps. Calls go through your own Twilio, never marked up.
+            </p>
+          </section>
         </div>
       </main>
     </>
@@ -82,7 +138,7 @@ export function Signup() {
 }
 
 export function Login() {
-  const { api, passkey, redirect } = useDeps();
+  const { api, passkey } = useDeps();
   const navigate = useNavigate();
   const location = useLocation();
   const from = (location.state as { from?: string } | null)?.from ?? "/home";
@@ -120,14 +176,12 @@ export function Login() {
           {error &&
             (error instanceof PasskeyCancelled ? (
               <p className="err" role="alert">
-                Face ID was cancelled. Try again, or use Google or an email link.
+                Face ID was cancelled. Try again, or use an email link.
               </p>
             ) : (
               <ErrorNote error={error} />
             ))}
-          <button type="button" className="btn alt wide" onClick={() => redirect(api.oauthStartUrl("google"))}>
-            Continue with Google
-          </button>
+          <ProviderButtons />
           {byEmail ? (
             <EmailLinkForm next={from} />
           ) : (
@@ -135,7 +189,7 @@ export function Login() {
               Email me a sign-in link
             </button>
           )}
-          <p className="note">No passkey on this device? Use Google or an email link. No passwords to forget.</p>
+          <p className="note">No passkey on this device? Use an email link. No passwords to forget.</p>
           <p className="note">
             New here? <Link to="/signup">Create an account</Link>
           </p>

@@ -1,12 +1,18 @@
 import {
+  AccountSettings,
   Action,
   AlertSettingsView,
   type ApprovalChallenge,
   type ApprovalProof,
   Channel,
   ChannelTestView,
+  CheckInEdit,
+  CheckInView,
+  CliGrantView,
+  CliReportView,
   FeedItem as FeedItemSchema,
   HomeView,
+  HookSource,
   MeView,
   Person,
   PlanView,
@@ -40,6 +46,10 @@ import { z } from "zod";
  *   GET  /v1/projects                        → { projects }
  *   POST /v1/setup/connect                   → { project, key }
  *   GET  /v1/projects/:id/status             → ProjectStatus
+ *   GET  /v1/projects/:id/checkins           → { checkins } (scheduled jobs)
+ *   PUT  /v1/projects/:id/checkins/:slug     CheckInEdit → { checkin } (owner only)
+ *   POST /v1/projects/:id/keys               → { key, id } (owner only; key shown once)
+ *   PUT  /v1/projects/:id/keys/:keyId/hook-secrets/:tool  { secret } → { source, saved } (owner only)
  *   GET  /v1/problems?state=                 → { problems }
  *   GET  /v1/problems/:id                    → ProblemView
  *   POST /v1/problems/:id/ack                → { problem }
@@ -57,6 +67,8 @@ import { z } from "zod";
  *   GET  /v1/alerts                          → AlertSettings
  *   GET  /v1/plan                            → PlanInfo
  *   POST /v1/plan/checkout                   → { url }
+ *   GET  /v1/settings                        → { timeZone }
+ *   PUT  /v1/settings                        { timeZone } → { timeZone } (owner only)
  * Errors: non-2xx with { error: { code, message } }; message is plain words safe to show.
  */
 
@@ -169,6 +181,11 @@ export function createApi({ fetch: doFetch, base = "" }: ApiOptions) {
         next: safePath(r.next),
       })),
     oauthStartUrl: (provider: "google" | "github") => `${base}/v1/auth/oauth/${provider}/start`,
+    /** Sign-in providers this server is set up for; the pages show only those buttons. */
+    oauthProviders: () =>
+      call("GET", "/v1/auth/oauth/providers", z.object({ providers: z.array(z.enum(["google", "github"])) })).then(
+        (r) => r.providers,
+      ),
     passkeyLoginOptions: () => call("POST", "/v1/auth/passkey/login/options", WebAuthnOptions, {}),
     passkeyLoginVerify: (response: unknown) =>
       call("POST", "/v1/auth/passkey/login/verify", z.object({ ok: z.boolean() }), { response }),
@@ -183,6 +200,28 @@ export function createApi({ fetch: doFetch, base = "" }: ApiOptions) {
     projects: () => call("GET", "/v1/projects", z.object({ projects: z.array(Project) })).then((r) => r.projects),
     connect: () => call("POST", "/v1/setup/connect", z.object({ project: Project, key: z.string().min(8) }), {}),
     projectStatus: (id: string) => call("GET", `/v1/projects/${enc(id)}/status`, ProjectStatus),
+    checkIns: (projectId: string) =>
+      call("GET", `/v1/projects/${enc(projectId)}/checkins`, z.object({ checkins: z.array(CheckInView) })).then(
+        (r) => r.checkins,
+      ),
+    saveCheckIn: async (projectId: string, slug: string, edit: CheckInEdit) =>
+      call(
+        "PUT",
+        `/v1/projects/${enc(projectId)}/checkins/${enc(slug)}`,
+        z.object({ checkin: CheckInView }),
+        CheckInEdit.parse(edit),
+      ).then((r) => r.checkin),
+    /** A new ingest key for an app; the raw key is returned once. */
+    createKey: (projectId: string) =>
+      call("POST", `/v1/projects/${enc(projectId)}/keys`, z.object({ key: z.string().min(8), id: z.string() }), {}),
+    /** Saves a tool's webhook signing secret on a key (write-only). */
+    saveHookSecret: (projectId: string, keyId: string, source: HookSource, secret: string) =>
+      call(
+        "PUT",
+        `/v1/projects/${enc(projectId)}/keys/${enc(keyId)}/hook-secrets/${enc(source)}`,
+        z.object({ source: HookSource, saved: z.boolean() }),
+        { secret },
+      ),
     hostConnectUrl: (host: string, projectId: string) =>
       `${base}/v1/connections/${enc(host)}/start?project=${enc(projectId)}`,
 
@@ -226,6 +265,19 @@ export function createApi({ fetch: doFetch, base = "" }: ApiOptions) {
     alerts: () => call("GET", "/v1/alerts", AlertSettings),
     plan: () => call("GET", "/v1/plan", PlanInfo),
     checkout: () => call("POST", "/v1/plan/checkout", z.object({ url: z.string().url() }), {}),
+
+    /** `npx pagerless connect`: the terminal waiting behind a code, and the owner's answer. */
+    cliGrant: (code: string) => call("GET", `/v1/cli/authorize/${enc(code)}`, CliGrantView),
+    cliOptions: (code: string) => call("POST", `/v1/cli/authorize/${enc(code)}/options`, WebAuthnOptions, {}),
+    cliApprove: (code: string, response: unknown) =>
+      call("POST", `/v1/cli/authorize/${enc(code)}/approve`, z.object({ ok: z.boolean() }), { response }),
+    cliDeny: (code: string) => call("POST", `/v1/cli/authorize/${enc(code)}/deny`, z.object({ ok: z.boolean() }), {}),
+    /** What the terminal last connected (the setup screen shows it). */
+    cliReport: () =>
+      call("GET", "/v1/cli/report", z.object({ report: CliReportView.nullable() })).then((r) => r.report),
+
+    settings: () => call("GET", "/v1/settings", AccountSettings),
+    setTimeZone: (timeZone: string) => call("PUT", "/v1/settings", AccountSettings, { timeZone }),
   };
 }
 

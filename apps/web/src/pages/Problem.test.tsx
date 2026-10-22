@@ -50,8 +50,14 @@ describe("Problem page", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Yes, undo it" }));
 
     expect(
-      await screen.findByText("FIXED IN 6 MIN 29 SEC YOU SPENT 9 SEC", { selector: ".sr-only" }),
+      await screen.findByText("FIXED IN 6 MIN 29 SEC YOU TAPPED IN 9 SEC", { selector: ".sr-only" }),
     ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Payments fixed" })).toBeInTheDocument();
+    // D2: the browser tab says the same as the headline.
+    await waitFor(() => expect(document.title).toBe("Payments fixed · Pagerless"));
+    // C4: one column, and "Back to home" sits in the head under the title, not floating in a side column.
+    expect(document.querySelector("main .two")).toBeNull();
+    expect(screen.getByRole("link", { name: "Back to home" }).closest(".head")).not.toBeNull();
     expect(approve).toHaveBeenCalledTimes(1);
     // The top-bar pager goes back to all good once the problem is fixed.
     await waitFor(() => expect(screen.getByRole("link", { name: "Status: all good" })).toBeInTheDocument());
@@ -77,7 +83,9 @@ describe("Problem page", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Yes, undo it" }));
     await userEvent.click(await screen.findByRole("button", { name: "Yes, do it alone next time" }));
     expect(await screen.findByText(/Next time your helper will undo a bad update alone/)).toBeInTheDocument();
-    const put = fetchSpy.mock.calls.find(([, i]) => (i as RequestInit | undefined)?.method === "PUT");
+    const put = fetchSpy.mock.calls.find(
+      ([u, i]) => String(u) === "/v1/rules" && (i as RequestInit | undefined)?.method === "PUT",
+    );
     expect(JSON.parse(String(put?.[1]?.body))).toEqual({
       rule: { kind: "undo_update", mode: "alone", when: { floor: ["payments_failing"] } },
     });
@@ -104,11 +112,8 @@ describe("Problem page", () => {
     const { fetchSpy } = renderApp("/problems/prb_payments", { deps: { passkey: passkeyWith(approve) } });
     await userEvent.click(await screen.findByRole("button", { name: "Yes, undo it" }));
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(
-      "This browser doesn't have your passkey yet. Add one in People, or approve from your phone.",
-    );
+    expect(alert).toHaveTextContent("This browser can't use a passkey. Approve from your phone.");
     expect(alert).not.toHaveTextContent(/cancelled/);
-    expect(within(alert).getByRole("link", { name: "Add one in People" })).toHaveAttribute("href", "/setup/people");
     expect(calls(fetchSpy)).not.toContain("POST /v1/actions/act_undo/approve");
     expect(screen.getByRole("button", { name: "Yes, undo it" })).toBeEnabled();
   });
@@ -121,7 +126,99 @@ describe("Problem page", () => {
     });
     renderApp("/problems/prb_payments", { deps: { passkey: passkeyWith(approve) }, mock: { state } });
     await userEvent.click(await screen.findByRole("button", { name: "Yes, undo it" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("This browser doesn't have your passkey yet.");
+    expect(await screen.findByRole("alert")).toHaveTextContent(/has no passkey for you\./);
+  });
+
+  it("d: a passkey the server can't match is not a dead end: save one here, then the yes goes through", async () => {
+    // Regression (live demo, 22 Oct): "The passkey check failed. Please try again." — retrying never works.
+    const server = createMockServer({ now: () => SEED_NOW });
+    let firstApprove = true;
+    const fetchSpy = vi.fn<typeof fetch>(async (input, init) => {
+      if (String(input).endsWith("/approve") && firstApprove) {
+        firstApprove = false;
+        return new Response(
+          JSON.stringify({ error: { code: "proof_invalid", message: "The passkey check failed. Please try again." } }),
+          { status: 403 },
+        );
+      }
+      return server.fetch(input, init);
+    });
+    const register = vi.fn<Passkey["register"]>(async () => ({
+      id: "new-cred",
+      rawId: "new-cred",
+      type: "public-key",
+      clientExtensionResults: {},
+      response: { clientDataJSON: "cd", attestationObject: "ao" },
+    }));
+    const approve = vi.fn<Passkey["approve"]>(async () => proof);
+    renderApp("/problems/prb_payments", {
+      deps: { api: createApi({ fetch: fetchSpy }), passkey: { approve, login: vi.fn(), register } },
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Yes, undo it" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/has no passkey for you\./);
+    expect(alert).not.toHaveTextContent(/Please try again/);
+    await userEvent.click(within(alert).getByRole("button", { name: "Save one now" }));
+    expect(await screen.findByText(/FIXED IN/, { selector: ".sr-only" })).toBeInTheDocument();
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(approve).toHaveBeenCalledTimes(2);
+    expect(calls(fetchSpy).filter((c) => c.includes("/passkey/register/"))).toEqual([
+      "POST /v1/auth/passkey/register/options",
+      "POST /v1/auth/passkey/register/verify",
+    ]);
+  });
+
+  it("12: the api's passkey_unknown is the same: names the device and offers to save one", async () => {
+    const server = createMockServer({ now: () => SEED_NOW });
+    const fetchSpy = vi.fn<typeof fetch>(async (input, init) =>
+      String(input).endsWith("/approve")
+        ? new Response(JSON.stringify({ error: { code: "passkey_unknown", message: "We don't know that passkey." } }), {
+            status: 403,
+          })
+        : server.fetch(input, init),
+    );
+    renderApp("/problems/prb_payments", { deps: { api: createApi({ fetch: fetchSpy }) } });
+    await userEvent.click(await screen.findByRole("button", { name: "Yes, undo it" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/^This (Mac|iPhone|iPad|phone|PC|device) has no passkey for you\./);
+    expect(within(alert).getByRole("button", { name: "Save one now" })).toBeInTheDocument();
+  });
+
+  it("11: after a failed fix the page says it needs you (red), never 'helper is watching'", async () => {
+    const state = seed();
+    state.actions = state.actions.map((a) => (a.id === "act_undo" ? { ...a, state: "failed" as const } : a));
+    const { fetchSpy } = renderApp("/problems/prb_payments", { mock: { state } });
+    expect(
+      await screen.findByText("FIX FAILED, NEEDS YOU PAYMENTS FAILING", { selector: ".sr-only" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/helper is watching|Nothing needs you yet/)).not.toBeInTheDocument();
+    expect(screen.getByText(/waiting for you/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "I'll handle it" }));
+    expect(await screen.findByText("YOU TOOK IT PAYMENTS FAILING", { selector: ".sr-only" })).toBeInTheDocument();
+    expect(calls(fetchSpy)).toContain("POST /v1/problems/prb_payments/ack");
+  });
+
+  it("13: the timeline doesn't repeat the diagnosis already shown above it", async () => {
+    const state = seed();
+    const why = state.problems[0]?.diagnosis?.why ?? "";
+    state.timelines.prb_payments = [
+      ...(state.timelines.prb_payments ?? []),
+      { at: SEED_NOW, text: `Likely cause: ${why}`, hot: false },
+    ];
+    renderApp("/problems/prb_payments", { mock: { state } });
+    const tl = await screen.findByRole("region", { name: "What happened" });
+    expect(within(tl).queryByText(/Likely cause/)).not.toBeInTheDocument();
+    expect(screen.getByText(why)).toBeInTheDocument();
+  });
+
+  it("d: a cancelled Face ID also offers to save a passkey here", async () => {
+    const approve = vi.fn<Passkey["approve"]>(async () => {
+      throw new PasskeyCancelled();
+    });
+    renderApp("/problems/prb_payments", { deps: { passkey: passkeyWith(approve) } });
+    await userEvent.click(await screen.findByRole("button", { name: "Yes, undo it" }));
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByRole("button", { name: "Save one now" })).toBeInTheDocument();
   });
 
   it("after a yes goes through, the button stays off so it can't send again (bug #13)", async () => {
@@ -177,7 +274,8 @@ describe("Problem page", () => {
   it("I'll handle it: rejects the fix, takes the problem over", async () => {
     const { fetchSpy } = renderApp("/problems/prb_payments");
     await userEvent.click(await screen.findByRole("button", { name: "I'll handle it" }));
-    expect(await screen.findByText("You're handling this.")).toBeInTheDocument();
+    expect(await screen.findByText("YOU TOOK IT PAYMENTS FAILING", { selector: ".sr-only" })).toBeInTheDocument();
+    expect(screen.getByText(/Calls stopped; helper won't act alone/)).toBeInTheDocument();
     expect(calls(fetchSpy).filter((c) => c.startsWith("POST"))).toEqual([
       "POST /v1/actions/act_undo/reject",
       "POST /v1/problems/prb_payments/ack",
@@ -193,8 +291,9 @@ describe("Problem page", () => {
 
   it("shows a fixed problem from history", async () => {
     renderApp("/problems/prb_email");
-    expect(await screen.findByRole("heading", { name: "Order emails stuck" })).toBeInTheDocument();
-    expect(screen.getByText("FIXED IN 3 MIN", { selector: ".sr-only" })).toBeInTheDocument();
+    // g: once fixed, the headline says fixed, never the problem's alarm title.
+    expect(await screen.findByRole("heading", { name: "Fixed: Order emails stuck" })).toBeInTheDocument();
+    expect(screen.getByText("FIXED IN 3 MIN HELPER DID IT ALONE", { selector: ".sr-only" })).toBeInTheDocument();
     // No human approval on this one, so no teach prompt.
     expect(screen.queryByText(/Next time, can your helper/)).not.toBeInTheDocument();
   });

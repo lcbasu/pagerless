@@ -15,7 +15,7 @@ export interface PagerlessOptions {
   /** Ingest key (write-only). Default: env PAGERLESS_KEY. No key means the SDK stays off. */
   key?: string;
   /**
-   * Full events URL. Default: env PAGERLESS_ENDPOINT, else https://in.pagerless.dev/v1/events.
+   * Full events URL. Default: env PAGERLESS_ENDPOINT, else https://events.pagerless.dev/v1/events.
    * Local dev: http://localhost:8787/ingest/v1/events. A bare origin gets `/v1/events` appended.
    */
   endpoint?: string;
@@ -31,6 +31,11 @@ export interface PagerlessOptions {
   windowMs?: number;
   /** Heartbeat interval. Default 60 000 ms. */
   heartbeatMs?: number;
+  /**
+   * Send heartbeats, so Pagerless notices when the app goes quiet. Default true; the browser
+   * entry turns it off (a closed tab is not an outage).
+   */
+  heartbeat?: boolean;
   /** Most distinct error patterns kept in memory (LRU). Default 1000. */
   maxPatterns?: number;
   /** Most route+status buckets per window; the rest fold into "(other)". Default 200. */
@@ -83,7 +88,7 @@ export interface EventInput {
 export interface OutgoingEvent {
   v: 1;
   id: string;
-  type: "error" | "metric" | "heartbeat" | "deploy" | "custom";
+  type: "error" | "metric" | "heartbeat" | "deploy" | "custom" | "resolve" | "checkin";
   ts: number;
   service: string;
   env: string;
@@ -98,4 +103,32 @@ export interface OutgoingEvent {
   tags?: Record<string, string> | undefined;
   severity?: Severity | undefined;
   title?: string | undefined;
+  checkin?:
+    | {
+        slug: string;
+        status: CheckInStatus;
+        durationMs?: number | undefined;
+        message?: string | undefined;
+        schedule?: CheckInSchedule | undefined;
+      }
+    | undefined;
+}
+
+export type CheckInStatus = "ok" | "failed";
+
+/**
+ * When a scheduled job should report. Give exactly one of `expectEverySeconds` (time since the last run)
+ * or `cron` ("30 3 * * *", in `tz`; default your account's time zone, else UTC).
+ */
+export interface CheckInSchedule {
+  /** Plain-words name for alerts ("Nightly backup"). Default: from the slug. */
+  name?: string | undefined;
+  expectEverySeconds?: number | undefined;
+  cron?: string | undefined;
+  /** IANA time zone for `cron`, e.g. "Europe/London". */
+  tz?: string | undefined;
+  /** How late a run may be before it counts as missed. Default: a tenth of the gap, 5 min to 1 h. */
+  graceSeconds?: number | undefined;
+  /** "tell" (default) or "wake" when a run is missed or fails. */
+  level?: "tell" | "wake" | undefined;
 }

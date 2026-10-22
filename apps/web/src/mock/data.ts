@@ -1,6 +1,8 @@
 import {
+  type AccountSettings,
   type Action,
   type Channel,
+  type CheckInView,
   type OutcomeCounts,
   type Person,
   type PolicyRule,
@@ -18,11 +20,37 @@ const at = (day: number, h: number, m: number, s = 0) => new Date(2026, 9, day, 
 
 export const SEED_NOW = at(22, 3, 10, 19);
 
+/** A scheduled job on Maya's Shop that last ran fine. */
+function job(slug: string, name: string, over: Partial<CheckInView>): CheckInView {
+  return {
+    projectId: "prj_shop",
+    slug,
+    name,
+    expectEverySeconds: null,
+    cron: null,
+    tz: null,
+    graceSeconds: 900,
+    level: "tell",
+    editedInApp: false,
+    paused: false,
+    createdAt: at(1, 0, 0),
+    lastAt: null,
+    lastStatus: "ok",
+    lastDurationMs: 95_000,
+    nextDueAt: null,
+    state: "ok",
+    problemId: null,
+    ...over,
+  };
+}
+
 export type MockState = {
   me: Me;
   people: Person[];
   channels: Channel[];
   projects: Project[];
+  /** Scheduled jobs per app. */
+  checkIns: CheckInView[];
   rules: PolicyRule[];
   problems: Problem[];
   actions: Action[];
@@ -36,6 +64,7 @@ export type MockState = {
   alerts: AlertSettings;
   plan: PlanInfo;
   ingestKey: string;
+  settings: AccountSettings;
 };
 
 const maya: Person = {
@@ -104,6 +133,24 @@ const undo: Action = {
   updatedAt: at(22, 3, 10),
 };
 
+/** A fix the helper ran alone (no one's yes): what makes a closed problem "handled alone". */
+function helperFix(id: string, problemId: string, kind: Action["kind"], title: string, doneAt: number): Action {
+  return {
+    ...undo,
+    id,
+    problemId,
+    kind,
+    title,
+    params: {},
+    target: null,
+    policy: "alone",
+    state: "done",
+    approval: null,
+    createdAt: doneAt,
+    updatedAt: doneAt,
+  };
+}
+
 function resolvedProblem(id: string, title: string, openedAt: number, minutes: number, summary: string): Problem {
   return {
     id,
@@ -161,6 +208,14 @@ export function seed(): MockState {
       { id: "prj_gift", name: "Gift card site", host: "railway", state: "up", since: at(22, 3, 0) - 30 * 86_400_000 },
       { id: "prj_blog", name: "Old blog", host: null, state: "paused", since: null },
     ],
+    checkIns: [
+      job("nightly-backup", "Nightly backup", { cron: "30 3 * * *", lastAt: at(22, 3, 31), nextDueAt: at(23, 3, 30) }),
+      job("weekly-report", "Weekly report", {
+        expectEverySeconds: 7 * 86_400,
+        lastAt: at(19, 9, 0),
+        nextDueAt: at(26, 9, 0),
+      }),
+    ],
     rules: PRESETS.balanced.map((r) => ({ ...r })),
     problems: [
       payments,
@@ -179,7 +234,11 @@ export function seed(): MockState {
         "Helper restarted the email sender. 31 emails went out.",
       ),
     ],
-    actions: [undo],
+    actions: [
+      undo,
+      helperFix("act_slow", "prb_slow", "add_capacity", "Add capacity for 2 hours", at(21, 19, 41)),
+      helperFix("act_email_restart", "prb_email", "restart", "Restart the email sender", at(20, 11, 3)),
+    ],
     timelines: {
       prb_payments: [
         { at: at(22, 3, 8), text: "You (via your AI) updated the shop", hot: false },
@@ -228,5 +287,6 @@ export function seed(): MockState {
     },
     plan: { plan: "free", people: { used: 2, limit: 2 }, apps: 3, limits: { people: 2, apps: 3 } },
     ingestKey: "pl_live_8f2c4e7d1b9a0c3e5f6a7b8c9d0e1a91",
+    settings: { timeZone: null },
   };
 }

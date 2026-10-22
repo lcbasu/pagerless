@@ -1,5 +1,7 @@
+import type { CheckInView } from "./checkin.js";
 import type { TimelineItem } from "./views.js";
 import type {
+  AccountSettings,
   Action,
   ActionKind,
   ActionTarget,
@@ -7,6 +9,7 @@ import type {
   AuditEntry,
   Channel,
   ChannelKind,
+  CheckInEdit,
   Decision,
   Diagnosis,
   HeartbeatStatus,
@@ -210,6 +213,65 @@ export interface AccountProblemsApi {
 export interface AccountAlertsApi {
   getAlertSettings(): Promise<AlertSettings>;
   setAlertSettings(s: AlertSettings, personId: string): Promise<AlertSettings>;
+}
+
+/**
+ * One escalation at a time per problem. Every Escalate run claims the problem before it pages and
+ * keeps the claim alive (a lease) while it runs. A second run for the same problem stands down
+ * (`go: false`) while the holder is alive, so nobody is paged twice. A "wake" run takes over from a
+ * "tell" run (an upgrade must page now). An expired lease (holder died) can be taken: louder, never
+ * quieter.
+ */
+export type EscalationClaim = {
+  go: boolean;
+  /** The run holding the problem after this call. */
+  holder: string;
+  /**
+   * Additive. When a "wake" run takes over from a "tell" run (or one that just finished), who that
+   * run already reached and how. Wake skips those channels and goes on to the call, so nobody gets
+   * the same alert twice (the escalation is upgraded in place).
+   */
+  alreadyReached?: Array<{ personId: string; channelKind: ChannelKind }>;
+};
+
+export interface AccountEscalationApi {
+  /** Claim or refresh. Idempotent for the holder (Workflow step retries). */
+  claimEscalation(problemId: string, runId: string, level: "wake" | "tell", leaseMs: number): Promise<EscalationClaim>;
+  /** Drop the claim if `runId` holds it. Idempotent. */
+  releaseEscalation(problemId: string, runId: string): Promise<void>;
+}
+
+/** Account-wide settings: the time zone people see times in. */
+export interface AccountSettingsApi {
+  getSettings(): Promise<AccountSettings>;
+  /** Owner only (the route checks). Throws AccountError invalid_input for an unknown zone. */
+  setTimeZone(timeZone: string, personId: string): Promise<AccountSettings>;
+}
+
+/**
+ * The app's display name per project ("Maya's Shop"), so alerts can say which app broke. The name is
+ * owned by cloud/api (DirectoryDO); api copies it here on create and rename. Separate from AccountApi so
+ * existing fakes stay valid. Unknown project: null, and alerts leave the name out.
+ */
+export interface AccountProjectNamesApi {
+  setProjectName(projectId: string, name: string): Promise<void>;
+  projectName(projectId: string): Promise<string | null>;
+}
+
+/**
+ * Scheduled-job check-ins, beside AccountApi so existing fakes still compile. Runs arrive through
+ * `ingest` (IngestEvent type "checkin"); the first one creates the check-in. api reads and edits them.
+ */
+export interface AccountCheckInsApi {
+  /** Every check-in, or one project's, by project then name. */
+  listCheckIns(projectId?: string): Promise<CheckInView[]>;
+  /**
+   * Creates or edits a check-in from the web app. From then on the SDK's schedule no longer changes it.
+   * Throws AccountError invalid_input when the edit doesn't match CheckInEdit.
+   */
+  setCheckIn(projectId: string, slug: string, edit: CheckInEdit, personId: string): Promise<CheckInView>;
+  /** Stops watching a job (and closes its open problem). Throws AccountError not_found. */
+  removeCheckIn(projectId: string, slug: string, personId: string): Promise<void>;
 }
 
 /** App liveness from heartbeats. */
@@ -418,14 +480,22 @@ export const WorkflowIds = {
 
 /**
  * Canonical ingest address. SDKs default to `${baseUrl}${eventsPath}` with `Authorization: Bearer <key>`;
- * PAGERLESS_ENDPOINT overrides the full events URL. Codename domain until the final name (task 12).
+ * PAGERLESS_ENDPOINT overrides the full events URL. events.pagerless.dev is pl-prod-ingest's custom domain.
  */
 export const Ingest = {
-  baseUrl: "https://in.pagerless.dev",
+  baseUrl: "https://events.pagerless.dev",
   eventsPath: "/v1/events",
   heartbeatPath: "/v1/heartbeat",
+  /** POST `${checkinsPath}/:slug` with an optional CheckInBody: a scheduled job reporting a run. */
+  checkinsPath: "/v1/checkins",
   otlpLogsPath: "/v1/otlp/v1/logs",
   otlpTracesPath: "/v1/otlp/v1/traces",
+  /** AWS SNS HTTPS subscription (CloudWatch alarms, EventBridge). Key via basic auth or ?key=. */
+  awsSnsPath: "/v1/aws/sns",
+  /** Alert webhooks from other tools: POST `${hooksPath}/<HookSource>/<key>` (see hooks.ts). */
+  hooksPath: "/v1/hooks",
+  /** OTLP/HTTP metrics (JSON or protobuf): delta HTTP server histograms become request counts. */
+  otlpMetricsPath: "/v1/otlp/v1/metrics",
   /** Local dev: ingest runs inside the api dev session on :8787 under /ingest. */
   localEventsUrl: "http://localhost:8787/ingest/v1/events",
 } as const;

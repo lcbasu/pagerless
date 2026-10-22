@@ -1,3 +1,3 @@
-module github.com/lcbasu/pagerless/sdk/go
+module github.com/lcbasu/pagerless-go
 
 go 1.24

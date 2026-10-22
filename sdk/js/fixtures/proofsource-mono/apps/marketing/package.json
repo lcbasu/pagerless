@@ -1,0 +1,8 @@
+{
+  "name": "@proofsource/marketing",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "vite build" },
+  "dependencies": { "react": "^19.1.0" },
+  "devDependencies": { "vite": "^7.0.0", "wrangler": "^4.20.0" }
+}

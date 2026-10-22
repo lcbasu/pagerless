@@ -57,8 +57,8 @@ export type DeciderDeps = {
   meter: Meter;
   now: () => number;
   log: (entry: DecisionLog) => void;
-  /** Used to show update times in plain words to the model. Default UTC. */
-  timeZone?: string;
+  /** Used to show update times in plain words to the model. Unknown (null): no clock times. */
+  timeZone?: string | null;
 };
 
 export class CascadeDecider implements Decider {
@@ -120,7 +120,7 @@ export class CascadeDecider implements Decider {
     }
 
     const now = this.deps.now();
-    const tz = this.deps.timeZone ?? "UTC";
+    const tz = this.deps.timeZone ?? null;
     const highImpact = isHighImpact(input, now);
 
     // 4. Jev.

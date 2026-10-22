@@ -21,6 +21,25 @@ export function parseBearer(header: string | null): string | null {
   return match?.[1] ?? null;
 }
 
+/**
+ * The key from `Authorization: Basic base64(user:key)`, as SNS sends when the subscription URL is
+ * https://user:key@host/…. The password is the key; with no password, the user name is.
+ */
+export function parseBasicKey(header: string | null): string | null {
+  if (header === null) return null;
+  const match = /^\s*basic\s+([A-Za-z0-9+/=]+)\s*$/i.exec(header);
+  if (!match?.[1]) return null;
+  let decoded: string;
+  try {
+    decoded = atob(match[1]);
+  } catch {
+    return null;
+  }
+  const i = decoded.indexOf(":");
+  const key = i < 0 ? decoded : decoded.slice(i + 1) || decoded.slice(0, i);
+  return key === "" ? null : key;
+}
+
 export type KeyResolver = (rawKey: string) => Promise<AuthResult>;
 
 /**

@@ -1,11 +1,13 @@
-import type { Action, ActionKind, FloorKind } from "@pagerless/schema";
+import { type Action, type ActionKind, type FloorKind, type Problem, problemNeedsYou } from "@pagerless/schema";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { ApiError, type ProblemView } from "../api";
-import { Lcd } from "../components/Lcd";
+import { ScreenHead } from "../components/ScreenHead";
 import { ErrorNote, Loading, useShell } from "../components/Shell";
 import { useDeps, useResource } from "../context";
-import { clock, KIND_VERB, lcdDuration, problemPhase, shortClock } from "../lib/format";
+import { deviceLabel, savePasskeyHere } from "../lib/devicePasskey";
+import { clock, KIND_VERB, problemPhase, shortClock } from "../lib/format";
+import { type FixedBy, problemPager } from "../lib/pager";
 import { PasskeyCancelled, PasskeyUnavailable } from "../lib/passkey";
 
 const FLOOR_PHRASE: Record<FloorKind, string> = {
@@ -41,9 +43,12 @@ type ApproveState =
   | { s: "sending" }
   /** The yes went through (or the fix was already under way): the button stays off for good. */
   | { s: "sent"; note: string | null }
-  | { s: "error"; message: string }
-  /** This browser has no passkey for this person: point to People or the phone. */
-  | { s: "no_passkey" };
+  | { s: "error"; message: string; offerSave?: boolean }
+  /** No passkey for this account on this device: offer to save one here, then retry (bug d). */
+  | { s: "no_passkey" }
+  /** This browser can't do passkeys at all: only the phone can approve. */
+  | { s: "unsupported" }
+  | { s: "saving" };
 
 const ACTIVE: Action["state"][] = ["approved", "running", "verifying"];
 
@@ -61,65 +66,139 @@ export function ProblemPage() {
   return <ProblemBody view={view.data} reload={reload} />;
 }
 
+const PHASE_WORDS = {
+  needs_you: "waiting for you",
+  on_it: "you're on it",
+  fixing: "being fixed",
+  watching: "helper is watching",
+  fixed: "fixed",
+} as const;
+
 function ProblemBody({ view, reload }: { view: ProblemView; reload: () => void }) {
   const { problem, actions, timeline, appName } = view;
   const waiting = actions.find((a) => a.state === "awaiting_approval") ?? null;
-  const phase = problemPhase(problem, waiting !== null);
+  const running = actions.find((a) => ACTIVE.includes(a.state)) ?? null;
+  const fixFailed = actions.some((a) => a.state === "failed");
+  const phase = problemPhase(problem, waiting !== null, needsPerson(view));
+  const humanApproved = actions.find((a) => a.approval !== null && a.state === "done");
+  const fixedBy = whoFixed(view);
+  const sub = `${appName} · ${clock(problem.openedAt)} · ${PHASE_WORDS[phase]}${
+    phase === "fixed" && problem.resolvedAt ? ` ${clock(problem.resolvedAt)}` : ""
+  }`;
 
   return (
     <>
-      <title>{`${problem.title} · Pagerless`}</title>
-      {phase === "fixed" ? (
-        <FixedView view={view} />
-      ) : (
-        <>
-          <p className="crumb">
-            {appName} · started {clock(problem.openedAt)} ·{" "}
-            {phase === "needs_you"
-              ? "waiting for you"
-              : phase === "on_it"
-                ? "you're on it"
-                : phase === "fixing"
-                  ? "being fixed"
-                  : "helper is watching"}
+      {/* The tab says what the headline says (D2). */}
+      <title>{`${phase === "fixed" ? fixedTitle(problem) : problem.title} · Pagerless`}</title>
+      <ScreenHead
+        pager={problemPager({ problem, phase, waiting, running, fixedBy, fixFailed })}
+        title={phase === "fixed" ? fixedTitle(problem) : problem.title}
+        sub={sub}
+        live
+      >
+        {phase === "needs_you" && waiting && <AskBox action={waiting} problemId={problem.id} onDone={reload} />}
+        {phase === "needs_you" && !waiting && <TakeOver problemId={problem.id} fixFailed={fixFailed} onDone={reload} />}
+        {phase === "on_it" && (
+          <p className="muted" role="status" style={{ margin: 0 }}>
+            You took it{problem.ackedAt ? ` at ${clock(problem.ackedAt)}` : ""}. Calls stopped; helper won't act alone.
           </p>
-          <h1 className="h2" style={{ marginTop: 2 }}>
-            {problem.title}
-          </h1>
-          <div className="two wide-left">
-            <div>
-              <Explain view={view} />
-              {phase === "needs_you" && waiting && <AskBox action={waiting} problemId={problem.id} onDone={reload} />}
-              {phase === "on_it" && (
-                <div className="ask" role="status">
-                  <p>
-                    <b>You're handling this.</b>
-                  </p>
-                  <p className="muted">
-                    You took it over{problem.ackedAt ? ` at ${clock(problem.ackedAt)}` : ""}. We stopped the calls and
-                    your helper won't act on its own.
-                  </p>
-                </div>
-              )}
-              {phase === "fixing" && <Fixing actions={actions} />}
-              {phase === "watching" && (
-                <div className="box plain pad" style={{ marginTop: 14 }} role="status">
-                  <p className="muted" style={{ margin: 0 }}>
-                    {actions.some((a) => a.state === "rejected")
-                      ? "You said not now. We'll keep watching and ask again if it gets worse."
-                      : actions.some((a) => ACTIVE.includes(a.state))
-                        ? "Your helper is fixing this now."
-                        : "Your helper is looking into this. Nothing needs you yet."}
-                  </p>
-                </div>
-              )}
-            </div>
-            <Timeline items={timeline} />
+        )}
+        {phase === "fixing" && <Fixing running={running} />}
+        {phase === "fixed" && <Link to="/home">Back to home</Link>}
+        {phase === "watching" && (
+          <p className="muted" role="status" style={{ margin: 0 }}>
+            {actions.some((a) => a.state === "rejected")
+              ? "You said not now. We'll ask again if it gets worse."
+              : running
+                ? "Your helper is fixing this now."
+                : "Nothing needs you yet."}
+          </p>
+        )}
+      </ScreenHead>
+      {phase === "fixed" ? (
+        <FixedView view={view} humanApproved={humanApproved ?? null} />
+      ) : (
+        // One column: what/why/fix, then the timeline. No half-empty card beside a long one (bug 13).
+        <>
+          <Explain view={view} />
+          <div style={{ marginTop: "var(--s4)" }}>
+            <Timeline items={withoutRepeats(timeline, problem.diagnosis?.why ?? null)} />
           </div>
         </>
       )}
     </>
   );
+}
+
+/**
+ * Open with no yes/no to give, but someone has to act: a fix the helper ran failed, or we paged a person
+ * (and they haven't said "not now"). Then the page says it needs you, never "helper is watching" (bug 11).
+ */
+export function needsPerson(view: ProblemView): boolean {
+  // The api sends needsYou; an older one doesn't, so compute it the same way (shared rule in the schema).
+  return view.needsYou || problemNeedsYou(view);
+}
+
+/** The timeline repeats the diagnosis as "Likely cause: …"; the card above already says why (bug 13). */
+export function withoutRepeats(items: ProblemView["timeline"], why: string | null): ProblemView["timeline"] {
+  return why === null ? items : items.filter((i) => !(i.text.startsWith("Likely cause") || i.text === why));
+}
+
+function TakeOver({ problemId, fixFailed, onDone }: { problemId: string; fixFailed: boolean; onDone: () => void }) {
+  const { api } = useDeps();
+  const [st, setSt] = useState<"idle" | "busy" | { error: string }>("idle");
+  async function take() {
+    setSt("busy");
+    try {
+      await api.ack(problemId);
+      onDone();
+    } catch (e) {
+      setSt({ error: e instanceof ApiError ? e.message : "That didn't go through. Try again." });
+    }
+  }
+  return (
+    <section className="ask" aria-labelledby="take-h">
+      <p id="take-h">
+        <b>{fixFailed ? "Your helper's fix didn't work." : "We paged you."}</b> Nothing to approve: someone needs to
+        look.
+      </p>
+      <div className="btn-row" style={{ marginBottom: 0 }}>
+        <button type="button" className="btn hot" onClick={() => void take()} disabled={st === "busy"}>
+          {st === "busy" ? "Telling your helper…" : "I'll handle it"}
+        </button>
+      </div>
+      {typeof st === "object" && (
+        <p className="err" role="alert">
+          {st.error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+const FIXED_TITLE: Record<FloorKind, string> = {
+  payments_failing: "Payments fixed",
+  app_silent: "Your app is back",
+  crash_loop: "Your app stopped crashing",
+  http_5xx: "Pages working again",
+};
+
+/** Once fixed, the headline says so, so it never contradicts the pager (bug g). */
+export function fixedTitle(problem: Problem): string {
+  return problem.decision.floor ? FIXED_TITLE[problem.decision.floor] : `Fixed: ${problem.title}`;
+}
+
+/**
+ * Who closed it. A person's effort is one tap; the number is how long after the page they tapped
+ * (from when we first reached them, else when it opened). Otherwise the helper's own fix, or a hand close.
+ */
+export function whoFixed(view: ProblemView): FixedBy {
+  const yes = view.actions.find((a) => a.approval !== null && a.state === "done");
+  if (yes?.approval) {
+    const pagedAt = view.pagedAt ?? view.timeline.find((t) => t.hot)?.at ?? view.problem.openedAt;
+    return { by: "you", answeredMs: yes.approval.at - pagedAt };
+  }
+  return view.actions.some((a) => a.state === "done" && a.approval === null) ? { by: "helper" } : { by: "hand" };
 }
 
 function Explain({ view }: { view: ProblemView }) {
@@ -130,15 +209,15 @@ function Explain({ view }: { view: ProblemView }) {
   return (
     <div className="box plain pad">
       <p>
-        <b>What's happening.</b> {d?.what ?? `${problem.eventCount.toLocaleString("en-US")} errors so far.`}
+        <b>What:</b> {d?.what ?? `${problem.eventCount.toLocaleString("en-US")} errors so far.`}
       </p>
       <p>
-        <b>Why.</b> {d?.why ?? "Your helper is still working out why."}
+        <b>Why:</b> {d?.why ?? "Still working it out."}
       </p>
       {proposed && (
         <p>
-          <b>What your helper wants to do.</b> {proposed.title}.{effect ? ` ${effect}` : ""}
-          {proposed.reversible ? " Can be redone later." : " This can't be undone."}
+          <b>Fix:</b> {proposed.title}.{effect ? ` ${effect}` : ""}
+          {proposed.reversible ? " Can be reversed." : " Can't be undone."}
         </p>
       )}
     </div>
@@ -150,10 +229,38 @@ export function AskBox({ action, problemId, onDone }: { action: Action; problemI
   const me = useResource((a) => a.me());
   const [st, setSt] = useState<ApproveState>({ s: "idle" });
   const [other, setOther] = useState<null | "handle" | "notnow">(null);
-  const busy = st.s === "asking" || st.s === "signing" || st.s === "sending" || st.s === "sent" || other !== null;
+  const busy =
+    st.s === "asking" ||
+    st.s === "signing" ||
+    st.s === "sending" ||
+    st.s === "sent" ||
+    st.s === "saving" ||
+    other !== null;
 
-  async function yes() {
-    if (busy) return;
+  async function saveThenRetry() {
+    if (me.status !== "ok") return;
+    setSt({ s: "saving" });
+    try {
+      await savePasskeyHere(api, passkey, me.data.person.id);
+      me.reload();
+    } catch (e) {
+      setSt({
+        s: "error",
+        message:
+          e instanceof PasskeyCancelled
+            ? "Saving the passkey was cancelled. Nothing was changed."
+            : e instanceof ApiError
+              ? e.message
+              : "We couldn't save a passkey here. Approve from your phone.",
+        offerSave: true,
+      });
+      return;
+    }
+    await yes(true);
+  }
+
+  async function yes(force = false) {
+    if (busy && !force) return;
     setSt({ s: "asking" });
     try {
       const challenge = await api.requestApproval(action.id);
@@ -171,21 +278,30 @@ export function AskBox({ action, problemId, onDone }: { action: Action; problemI
         onDone();
         return;
       }
-      // "Cancelled" for a person with no passkey at all means the browser had nothing to offer.
+      if (e instanceof PasskeyUnavailable) {
+        setSt({ s: "unsupported" });
+        return;
+      }
+      // "Cancelled" for a person with no passkey at all means the browser had nothing to offer; a
+      // signature the server can't match means this device's passkey isn't one for this account.
+      // Retrying can never work in either case, so offer to save one here (bug d).
       const hasPasskey = me.status === "ok" ? me.data.hasPasskey : true;
-      if (e instanceof PasskeyUnavailable || (e instanceof PasskeyCancelled && !hasPasskey)) {
+      if (
+        (e instanceof PasskeyCancelled && !hasPasskey) ||
+        (e instanceof ApiError && (e.code === "passkey_unknown" || e.code === "proof_invalid"))
+      ) {
         setSt({ s: "no_passkey" });
         return;
       }
-      setSt({
-        s: "error",
-        message:
-          e instanceof PasskeyCancelled
-            ? "Face ID was cancelled. Nothing was changed."
-            : e instanceof ApiError
-              ? e.message
-              : "We couldn't send your yes. Nothing was changed. Try again.",
-      });
+      setSt(
+        e instanceof PasskeyCancelled
+          ? // The browser can't tell a cancel from "no passkey here", so offer both ways forward.
+            { s: "error", message: "Face ID was cancelled. Nothing was changed.", offerSave: true }
+          : {
+              s: "error",
+              message: e instanceof ApiError ? e.message : "We couldn't send your yes. Nothing was changed. Try again.",
+            },
+      );
     }
   }
 
@@ -219,7 +335,7 @@ export function AskBox({ action, problemId, onDone }: { action: Action; problemI
         <b>{title}</b>
       </p>
       <div className="btn-row" style={{ margin: "8px 0" }}>
-        <button type="button" className="btn hot" onClick={yes} disabled={busy}>
+        <button type="button" className="btn hot" onClick={() => void yes()} disabled={busy}>
           {st.s === "asking"
             ? "Getting ready…"
             : st.s === "signing"
@@ -228,7 +344,9 @@ export function AskBox({ action, problemId, onDone }: { action: Action; problemI
                 ? "Sending…"
                 : st.s === "sent"
                   ? "Sent. Fixing now…"
-                  : YES_LABEL[action.kind]}
+                  : st.s === "saving"
+                    ? "Saving a passkey…"
+                    : YES_LABEL[action.kind]}
         </button>
         <button type="button" className="btn alt" onClick={handleIt} disabled={busy}>
           {other === "handle" ? "Telling your helper…" : "I'll handle it"}
@@ -240,6 +358,15 @@ export function AskBox({ action, problemId, onDone }: { action: Action; problemI
       {st.s === "error" && (
         <p className="err" role="alert">
           {st.message}
+          {st.offerSave && (
+            <>
+              {" "}
+              No passkey on this device?{" "}
+              <button type="button" className="link-btn" onClick={() => void saveThenRetry()}>
+                Save one now
+              </button>
+            </>
+          )}
         </p>
       )}
       {st.s === "sent" && st.note && (
@@ -248,32 +375,32 @@ export function AskBox({ action, problemId, onDone }: { action: Action; problemI
         </p>
       )}
       {st.s === "no_passkey" && (
+        <div className="err" role="alert">
+          <b>{deviceLabel(typeof navigator === "undefined" ? "" : navigator.userAgent)} has no passkey for you.</b>{" "}
+          <button type="button" className="btn sm" onClick={() => void saveThenRetry()}>
+            Save one now
+          </button>{" "}
+          or approve from your phone.
+        </div>
+      )}
+      {st.s === "unsupported" && (
         <p className="err" role="alert">
-          This browser doesn't have your passkey yet. <Link to="/setup/people">Add one in People</Link>, or approve from
-          your phone.
+          This browser can't use a passkey. Approve from your phone.
         </p>
       )}
       <p className="note" style={{ margin: 0 }}>
-        {action.policy === "ask" ? `Your rule: ask before ${KIND_VERB[action.kind]}.` : "This fix needs your yes."}{" "}
-        You'll confirm with Face ID.
+        {action.policy === "ask" ? `Your rule: ask before ${KIND_VERB[action.kind]}` : "Needs your yes"} · Face ID
       </p>
     </section>
   );
 }
 
-function Fixing({ actions }: { actions: Action[] }) {
-  const running = actions.find((a) => ACTIVE.includes(a.state));
+function Fixing({ running }: { running: Action | null }) {
   return (
-    <div className="ask" role="status">
-      <p>
-        <b>{running ? `${running.title}: in progress.` : "Fixing now."}</b>
-      </p>
-      <p className="muted">
-        {running?.state === "verifying"
-          ? "Done. Checking it worked for a few minutes before we close this."
-          : "Your helper is on it. We'll tell you when it's checked."}
-      </p>
-    </div>
+    <p className="muted" role="status" style={{ margin: 0 }}>
+      <b>{running ? running.title : "Fixing now"}</b>
+      {running?.state === "verifying" ? " · done, checking it holds" : " · in progress"}
+    </p>
   );
 }
 
@@ -297,63 +424,39 @@ function Timeline({ items }: { items: ProblemView["timeline"] }) {
   );
 }
 
-/** Screen 9: fixed. LCD summary, what's still waiting, and the teach-the-rule prompt. */
-function FixedView({ view }: { view: ProblemView }) {
+/** Screen 9: fixed. The pager has the summary; then what's still waiting, and the teach-the-rule prompt. */
+/** Screen 9: fixed. One column like the open state: what happened, the teach prompt, follow-ups, timeline (C4). */
+function FixedView({ view, humanApproved }: { view: ProblemView; humanApproved: Action | null }) {
   const { problem, actions, timeline } = view;
-  const humanApproved = actions.find((a) => a.approval !== null && a.state === "done");
-  // "You spent" runs from the moment we reached a person (the hot timeline entry) to their yes.
-  const pagedAt = timeline.find((t) => t.hot)?.at ?? problem.openedAt;
-  const fixedIn = (problem.resolvedAt ?? problem.lastSeenAt) - problem.openedAt;
-  const lines = [`FIXED IN ${lcdDuration(fixedIn)}`];
-  if (humanApproved?.approval) lines.push(`YOU SPENT ${lcdDuration(humanApproved.approval.at - pagedAt)}`);
   const followUps = actions.filter((a) => a.state === "proposed" || a.state === "awaiting_approval");
 
   return (
-    <>
-      <p className="crumb">
-        {view.appName} · started {clock(problem.openedAt)} · fixed
-        {problem.resolvedAt ? ` ${clock(problem.resolvedAt)}` : ""}
-      </p>
-      <h1 className="h2" style={{ marginTop: 2 }}>
-        {problem.title}
-      </h1>
-      <div className="two">
-        <div>
-          <Lcd lines={lines} />
-          {problem.summary && (
-            <p className="muted" style={{ margin: "12px 0 0" }}>
-              {problem.summary}
-            </p>
-          )}
-          {followUps.length > 0 && (
-            <div className="box plain pad" style={{ marginTop: 14 }}>
-              <p>
-                <b>Waiting for you</b>
-              </p>
-              <ul style={{ margin: 0, paddingLeft: 18 }}>
-                {followUps.map((a) => (
-                  <li key={a.id}>
-                    {a.title}
-                    {a.kind === "email_customers" ? " (not sent)" : ""}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <div style={{ marginTop: 14 }}>
-            <Timeline items={timeline} />
-          </div>
-        </div>
-        <div>
-          {humanApproved && humanApproved.policy === "ask" && problem.decision.floor && (
-            <TeachRule action={humanApproved} floor={problem.decision.floor} />
-          )}
-          <p style={{ marginTop: 14 }}>
-            <Link to="/home">Back to home</Link>
+    <div className="stack">
+      {problem.summary && (
+        <p className="muted" style={{ margin: 0 }}>
+          {problem.summary}
+        </p>
+      )}
+      {humanApproved && humanApproved.policy === "ask" && problem.decision.floor && (
+        <TeachRule action={humanApproved} floor={problem.decision.floor} />
+      )}
+      {followUps.length > 0 && (
+        <div className="box plain pad">
+          <p>
+            <b>Waiting for you</b>
           </p>
+          <ul style={{ margin: 0, paddingLeft: 18 }}>
+            {followUps.map((a) => (
+              <li key={a.id}>
+                {a.title}
+                {a.kind === "email_customers" ? " (not sent)" : ""}
+              </li>
+            ))}
+          </ul>
         </div>
-      </div>
-    </>
+      )}
+      <Timeline items={timeline} />
+    </div>
   );
 }
 
@@ -381,7 +484,7 @@ function TeachRule({ action, floor }: { action: Action; floor: FloorKind }) {
           </b>
         </p>
         <p className="muted">
-          You'll get a message instead of a call. Change it any time in <Link to="/rules">Helper rules</Link>.
+          A message, not a call. Change it in <Link to="/rules">Helper rules</Link>.
         </p>
       </div>
     );
@@ -400,7 +503,7 @@ function TeachRule({ action, floor }: { action: Action; floor: FloorKind }) {
       </p>
       <p className="muted">
         Only when {FLOOR_PHRASE[floor]}
-        {action.kind === "undo_update" ? " right after an update" : ""}. You'll get a message instead of a call.
+        {action.kind === "undo_update" ? " right after an update" : ""}. A message, not a call.
       </p>
       <div className="btn-row">
         <button type="button" className="btn" onClick={learn} disabled={st === "saving"}>

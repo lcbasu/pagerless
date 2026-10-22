@@ -6,6 +6,7 @@ import {
   HumanAnswer,
   ProblemState,
   type ProblemView,
+  problemNeedsYou,
 } from "@pagerless/schema";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -50,7 +51,7 @@ problems.get("/:id", async (c) => {
   const detail = await upstream(c, "load this problem", () => deps.account(a.accountId).problemDetail(id, q.limit));
   if (!detail) throw notFound("We couldn't find this problem.");
   const project = await deps.directory.getProject(a.accountId, detail.problem.projectId);
-  const view: ProblemView = { ...detail, appName: project?.name ?? "Your app" };
+  const view: ProblemView = { ...detail, appName: project?.name ?? "Your app", needsYou: problemNeedsYou(detail) };
   return c.json(view);
 });
 
@@ -145,6 +146,20 @@ export function notAwaitingYes(state: Action["state"]): ApiError {
     default:
       return conflict("invalid_state", "This fix isn't waiting for a yes any more. Refresh to see where it is.");
   }
+}
+
+/**
+ * A passkey AccountDO doesn't have for this person (another device, removed, never copied): a typed
+ * 403 the clients can show as is, checked here so AccountDO never throws (workerd logs that as
+ * uncaught).
+ */
+export function passkeyUnknown(): ApiError {
+  return new ApiError(
+    "forbidden",
+    "This device's passkey isn't saved for you. Save one, then try again.",
+    {},
+    { code: "passkey_unknown", status: 403 },
+  );
 }
 
 /**
@@ -248,9 +263,14 @@ actions.post("/:id/approve", async (c) => {
       signature: body.signature,
     };
   }
-  // No pre-check here: AccountDO's replay and challenge checks answer a repeated proof precisely.
+  // No state pre-check here: AccountDO's replay and challenge checks answer a repeated proof precisely.
   const acc = c.var.deps.account(a.accountId);
   const actionId = c.req.param("id");
+  if (proof.method === "passkey") {
+    const credentialId = proof.credentialId;
+    const saved = await upstream(c, "check your passkey", () => acc.listPasskeys(personOf(a)));
+    if (!saved.some((k) => k.id === credentialId)) throw passkeyUnknown();
+  }
   const action = await explainInvalidState(acc, actionId, () =>
     upstream(c, "approve this fix", () => acc.approve(actionId, personOf(a), proof)),
   );

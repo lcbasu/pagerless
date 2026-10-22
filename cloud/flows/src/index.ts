@@ -2,7 +2,7 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloud
 import type { ChannelCheckParams, DigestParams, EscalateParams, FixParams } from "@pagerless/schema";
 import { type ChannelCheckResult, runChannelCheck } from "./channel-check.js";
 import { type DigestResult, runDigest } from "./digest.js";
-import { defaultDeps, type FlowDeps, type FlowsEnv } from "./env.js";
+import { defaultDeps, type FlowDeps, type FlowsEnv, withRetryDelay } from "./env.js";
 import { type EscalateResult, runEscalate } from "./escalate.js";
 import { type FixResult, runFix } from "./fix.js";
 
@@ -28,25 +28,25 @@ export function createFlows(input: DepsInput = {}) {
 
   class EscalateWorkflow extends WorkflowEntrypoint<FlowsEnv, EscalateParams> {
     override run(event: Readonly<WorkflowEvent<EscalateParams>>, step: WorkflowStep): Promise<EscalateResult> {
-      return runEscalate(this.env, resolve(this.env), event, step);
+      return runEscalate(this.env, resolve(this.env), event, withRetryDelay(this.env, step));
     }
   }
 
   class FixWorkflow extends WorkflowEntrypoint<FlowsEnv, FixParams> {
     override run(event: Readonly<WorkflowEvent<FixParams>>, step: WorkflowStep): Promise<FixResult> {
-      return runFix(this.env, resolve(this.env), event, step);
+      return runFix(this.env, resolve(this.env), event, withRetryDelay(this.env, step));
     }
   }
 
   class DigestWorkflow extends WorkflowEntrypoint<FlowsEnv, DigestParams> {
     override run(event: Readonly<WorkflowEvent<DigestParams>>, step: WorkflowStep): Promise<DigestResult> {
-      return runDigest(this.env, resolve(this.env), event, step);
+      return runDigest(this.env, resolve(this.env), event, withRetryDelay(this.env, step));
     }
   }
 
   class ChannelCheckWorkflow extends WorkflowEntrypoint<FlowsEnv, ChannelCheckParams> {
     override run(event: Readonly<WorkflowEvent<ChannelCheckParams>>, step: WorkflowStep): Promise<ChannelCheckResult> {
-      return runChannelCheck(this.env, resolve(this.env), event, step);
+      return runChannelCheck(this.env, resolve(this.env), event, withRetryDelay(this.env, step));
     }
   }
 

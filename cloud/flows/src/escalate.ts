@@ -7,6 +7,7 @@ import {
   isHandled,
   type Message,
   messages,
+  type PendingFix,
   type ProblemView,
   quietConfig,
   quietUntil,
@@ -26,11 +27,18 @@ export type EscalateOutcome =
   /** Level "log": nothing to send. */
   | "logged"
   /** Nobody to escalate to. */
-  | "no_people";
+  | "no_people"
+  /** Another run already holds this problem's escalation; this one sent nothing (B1: no double pages). */
+  | "duplicate"
+  /** A newer "wake" run took the problem over (a tell upgraded to wake); this one stopped. */
+  | "superseded";
 
 export type EscalateResult = { outcome: EscalateOutcome; sends: SendRecord[] };
 
 type Loaded = { problem: ProblemView | null; people: Person[]; channels: Channel[] };
+
+/** Lease slack on top of the next planned wait: sends and retries between checks. */
+const LEASE_SLACK_MS = 5 * 60_000;
 
 /** Reads are idempotent: retry fast. */
 const READ: WorkflowStepConfig = {
@@ -66,7 +74,7 @@ export function failureReason(e: unknown): string {
   return text.replace(/^DeliveryFailed:\s*/, "");
 }
 
-export function viewOf(p: Problem): ProblemView {
+export function viewOf(p: Problem, app: string | null = null): ProblemView {
   return {
     id: p.id,
     state: p.state,
@@ -75,6 +83,7 @@ export function viewOf(p: Problem): ProblemView {
     // The helper's "couldn't diagnose" placeholder (model "none") is never alert copy (#19).
     what: p.diagnosis && p.diagnosis.model !== "none" ? p.diagnosis.what : null,
     floor: p.decision.floor,
+    app,
   };
 }
 
@@ -92,7 +101,9 @@ export async function runEscalate(
   const loaded = await step.do<Loaded>("load", READ, async () => {
     const a = account();
     const [p, people, channels] = await Promise.all([a.getProblem(problemId), a.listPeople(), a.listChannels()]);
-    return { problem: p ? viewOf(p) : null, people, channels };
+    // The app's name only makes the alert clearer: if it can't be read, page without it.
+    const app = p ? await a.projectName(p.projectId).catch(() => null) : null;
+    return { problem: p ? viewOf(p, app) : null, people, channels };
   });
   if (isHandled(loaded.problem)) return { outcome: "handled", sends };
   // Safe: isHandled(null) is true, so problem is non-null here.
@@ -109,37 +120,61 @@ export async function runEscalate(
   const check = (name: string) =>
     step.do<ProblemView | null>(`check:${name}`, READ, async () => {
       const p = await account().getProblem(problemId);
-      return p ? viewOf(p) : null;
+      return p ? viewOf(p, loadedProblem.app ?? null) : null;
     });
 
+  // One escalation at a time per problem: claim it before paging, renew at every check, release at
+  // the end. The lease covers the next planned wait, so a run that died frees the problem.
+  const claimLevel = problem.level === "tell" ? "tell" : "wake";
+  const hold = (name: string, waitMs: number) =>
+    step.do<boolean>(`hold:${name}`, READ, async () => {
+      const c = await account().claimEscalation(problemId, event.instanceId, claimLevel, waitMs + LEASE_SLACK_MS);
+      return c.go;
+    });
+  const release = async () => {
+    try {
+      await step.do("release", SIDE, async () => {
+        await account().releaseEscalation(problemId, event.instanceId);
+        return true;
+      });
+    } catch (e) {
+      // The lease runs out on its own; a stuck claim delays nothing beyond it.
+      console.error(JSON.stringify({ msg: "could not release the escalation", problemId, error: errorText(e) }));
+    }
+  };
+  /** null: keep going. Otherwise why this run stops. */
+  const stop = async (name: string, waitMs: number): Promise<EscalateOutcome | null> => {
+    if (isHandled(await check(name))) return "handled";
+    return (await hold(name, waitMs)) ? null : "superseded";
+  };
+
   /**
-   * The fix waiting for a yes, if any. Looked up per send (its own step), because the helper usually
-   * proposes the fix seconds after the problem opens, between escalation steps.
+   * The fix waiting for a yes, else one the helper is already doing alone, if any. Looked up per send
+   * (its own step), because the helper usually proposes the fix seconds after the problem opens,
+   * between escalation steps.
    */
-  const pendingAction = async (name: string): Promise<{ id: string; title: string } | null> => {
-    // Older runs cached just the id (a string) for this step; read both shapes.
-    const r = await step.do<{ id: string; title: string } | string | null>(`pending:${name}`, READ, async () => {
+  const pendingAction = async (name: string): Promise<(PendingFix & { id: string }) | null> => {
+    // Older runs cached just the id (a string), or { id, title }, for this step; read every shape.
+    const r = await step.do<(PendingFix & { id: string }) | string | null>(`pending:${name}`, READ, async () => {
       const actions = await account().listActions(problemId);
       const a = actions.find((x) => x.state === "awaiting_approval");
-      return a ? { id: a.id, title: a.title } : null;
+      if (a) return { id: a.id, title: a.title, kind: a.kind, mode: "ask" as const };
+      // Regression (Chrome walkthrough, 22 Oct): an undo already running alone still paged 'Tap "I'm on it"'.
+      const h = actions.find((x) => x.policy === "alone" && HELPER_AT_WORK.has(x.state));
+      return h ? { id: h.id, title: h.title, kind: h.kind, mode: "helper" as const } : null;
     });
     return typeof r === "string" ? { id: r, title: "" } : r;
   };
 
-  const sendOne = async (
-    name: string,
-    person: Person,
-    channel: Channel,
-    msg: Message,
-    level: Level,
-    missed: Person[],
-  ) => {
+  const sendOne = async (name: string, person: Person, channel: Channel, msg: Compose, level: Level) => {
     // Regression (walkthrough, 22 Oct): pushes never offered Approve, so a fix could only be approved by
-    // opening the dashboard. A pending fix now rides on every non-call alert as Approve / Take over.
-    const pending = channel.kind === "call" ? null : await pendingAction(`${name}:${channel.id}`);
-    const actionId = pending?.id ?? null;
-    // The body must match the buttons (#21): with a pending fix, name it and the two choices.
-    const copy = pending ? messages.pendingFix(problem, pending.title, missed) : msg;
+    // opening the dashboard. A pending fix now rides on every non-call alert as Approve / Take over,
+    // and a call says a yes is waiting (it can't carry the buttons, so no action id).
+    const pending = await pendingAction(`${name}:${channel.id}`);
+    const helperFixing = pending?.mode === "helper";
+    const actionId = channel.kind === "call" || helperFixing ? null : (pending?.id ?? null);
+    // The body must match the buttons (#21): with a pending fix, it asks about the fix.
+    const copy = msg(pending);
     const req: DeliveryRequest = {
       accountId,
       problemId,
@@ -148,7 +183,8 @@ export async function runEscalate(
       channel,
       title: copy.title,
       body: copy.body,
-      buttons: channel.kind === "call" ? [] : actionId ? ["approve", "take_over"] : ["ack", "open"],
+      buttons:
+        channel.kind === "call" ? [] : actionId ? ["approve", "take_over"] : helperFixing ? ["open"] : ["ack", "open"],
       ...(actionId ? { actionId } : {}),
       deepLink: `${appUrl(env)}/problems/${encodeURIComponent(problemId)}`,
     };
@@ -191,70 +227,109 @@ export async function runEscalate(
   };
 
   /** Sends on every channel; true if at least one delivered. */
-  const sendAll = async (
-    name: string,
-    person: Person,
-    chans: Channel[],
-    msg: Message,
-    level: Level,
-    missed: Person[] = [],
-  ) => {
+  const sendAll = async (name: string, person: Person, chans: Channel[], msg: Compose, level: Level) => {
     let any = false;
     for (const c of chans) {
-      if (await sendOne(name, person, c, msg, level, missed)) any = true;
+      if (await sendOne(name, person, c, msg, level)) any = true;
     }
     return any;
   };
 
-  if (problem.level === "tell") {
-    // Account quiet hours. If they can't be read, send now: louder, never quieter.
-    let quiet: QuietHours | null = null;
-    try {
-      quiet = await step.do("quiet-hours", SIDE, async () => (await account().getAlertSettings()).quietHours);
-    } catch (e) {
-      console.error(JSON.stringify({ msg: "alert settings unavailable; no quiet hours", error: errorText(e) }));
-    }
-    const msg = note ? { title: problem.title, body: note } : messages.tell(problem);
-    return runTell(msg, people, loaded.channels, quiet, step, deps, check, sendAll, sends);
+  const claim = await step.do<{ go: boolean; reached: Array<{ personId: string; channelKind: Channel["kind"] }> }>(
+    "claim",
+    READ,
+    async () => {
+      const c = await account().claimEscalation(
+        problemId,
+        event.instanceId,
+        claimLevel,
+        2 * stepS * 1000 + LEASE_SLACK_MS,
+      );
+      return { go: c.go, reached: c.alreadyReached ?? [] };
+    },
+  );
+  if (!claim.go) return { outcome: "duplicate", sends };
+  /** Already reached by the tell this wake upgrades (C5): not sent the same alert again. */
+  const heardIt = (person: Person, c: Channel) =>
+    claim.reached.some((r) => r.personId === person.id && r.channelKind === c.kind);
+  try {
+    return await ladder();
+  } finally {
+    await release();
   }
 
-  // Wake: for each person in order, push, wait, call, wait, then the next person.
-  const missed: Person[] = [];
-  for (const [i, person] of people.entries()) {
-    const first = i === 0;
-    if (!first && isHandled(await check(`${i}:push`))) return { outcome: "handled", sends };
-    const pushMsg = first ? messages.wakePush(problem, stepS) : messages.backupPush(problem, missed);
-    const pushChans = channelsFor(loaded.channels, person, "wake", { includeShared: first, calls: false });
-    const pushed = await sendAll(`${i}:push`, person, pushChans, pushMsg, "wake", [...missed]);
-
-    // Louder, never quieter: if the push reached nobody, call now instead of waiting.
-    if (pushed) {
-      await step.sleep(`wait:${i}:push`, stepS * 1000);
-      if (isHandled(await check(`${i}:call`))) return { outcome: "handled", sends };
+  async function ladder(): Promise<EscalateResult> {
+    if (problem.level === "tell") {
+      // Account quiet hours. If they can't be read, send now: louder, never quieter.
+      let quiet: QuietHours | null = null;
+      try {
+        quiet = await step.do("quiet-hours", SIDE, async () => (await account().getAlertSettings()).quietHours);
+      } catch (e) {
+        console.error(JSON.stringify({ msg: "alert settings unavailable; no quiet hours", error: errorText(e) }));
+      }
+      const told = note ? messages.tellNote(problem, note) : messages.tell(problem);
+      const msg: Compose = (fix) => (fix ? messages.pendingFix(problem, fix, []) : told);
+      return runTell(msg, people, loaded.channels, quiet, step, deps, stop, sendAll, sends);
     }
-    const callMsg = first ? messages.wakeCall(problem) : messages.backupCall(problem, missed);
-    const callChans = channelsFor(loaded.channels, person, "wake", { includeShared: false, calls: true });
-    const called = await sendAll(`${i}:call`, person, callChans, callMsg, "wake");
-    missed.push(person);
 
-    // If the call failed too, the next person hears now. Otherwise give this person one step to answer.
-    if (called && i < people.length - 1) {
-      await step.sleep(`wait:${i}:call`, stepS * 1000);
+    // Wake: for each person in order, push, wait, call, wait, then the next person.
+    const missed: Person[] = [];
+    for (const [i, person] of people.entries()) {
+      const first = i === 0;
+      if (!first) {
+        const why = await stop(`${i}:push`, 2 * stepS * 1000);
+        if (why) return { outcome: why, sends };
+      }
+      const before = [...missed];
+      const pushMsg: Compose = (fix) =>
+        fix
+          ? messages.pendingFix(problem, fix, before)
+          : first
+            ? messages.wakePush(problem, stepS)
+            : messages.backupPush(problem, before);
+      const allPush = channelsFor(loaded.channels, person, "wake", { includeShared: first, calls: false });
+      const pushChans = allPush.filter((c) => !heardIt(person, c));
+      // Upgraded in place: the tell already reached them on these channels, so the next step is the call.
+      const alreadyHeard = pushChans.length < allPush.length;
+      const pushed = (await sendAll(`${i}:push`, person, pushChans, pushMsg, "wake")) || alreadyHeard;
+
+      // Louder, never quieter: if the push reached nobody, call now instead of waiting.
+      if (pushed) {
+        await step.sleep(`wait:${i}:push`, stepS * 1000);
+        const why = await stop(`${i}:call`, 2 * stepS * 1000);
+        if (why) return { outcome: why, sends };
+      }
+      const callMsg: Compose = (fix) =>
+        first ? messages.wakeCall(problem, fix) : messages.backupCall(problem, before, fix);
+      const callChans = channelsFor(loaded.channels, person, "wake", { includeShared: false, calls: true });
+      const called = await sendAll(`${i}:call`, person, callChans, callMsg, "wake");
+      missed.push(person);
+
+      // If the call failed too, the next person hears now. Otherwise give this person one step to answer.
+      if (called && i < people.length - 1) {
+        await step.sleep(`wait:${i}:call`, stepS * 1000);
+      }
     }
+    if (!sends.some((s) => s.ok)) return { outcome: "unreachable", sends };
+    return { outcome: isHandled(await check("final")) ? "handled" : "exhausted", sends };
   }
-  if (!sends.some((s) => s.ok)) return { outcome: "unreachable", sends };
-  return { outcome: isHandled(await check("final")) ? "handled" : "exhausted", sends };
 }
 
+/** Action states in which the helper's own fix is under way (or about to be). */
+const HELPER_AT_WORK: ReadonlySet<string> = new Set(["approved", "running", "verifying"]);
+
+/** The copy for one send, given the fix waiting for a yes (if any). */
+type Compose = (fix: PendingFix | null) => Message;
+
 async function runTell(
-  msg: Message,
+  msg: Compose,
   people: Person[],
   channels: Channel[],
   quiet: QuietHours | null,
   step: WorkflowStep,
   deps: FlowDeps,
-  check: (name: string) => Promise<ProblemView | null>,
-  sendAll: (name: string, person: Person, chans: Channel[], msg: Message, level: Level) => Promise<boolean>,
+  stop: (name: string, waitMs: number) => Promise<EscalateOutcome | null>,
+  sendAll: (name: string, person: Person, chans: Channel[], msg: Compose, level: Level) => Promise<boolean>,
   sends: SendRecord[],
 ): Promise<EscalateResult> {
   for (const [i, person] of people.entries()) {
@@ -270,8 +345,12 @@ async function runTell(
     }
     let delivered = nowChans.length > 0 && (await sendAll(`${i}:tell`, person, nowChans, msg, "tell"));
     for (const until of [...deferred.keys()].sort((a, b) => a - b)) {
+      // Hold the problem through the quiet hours, then make sure it is still ours to tell.
+      const held = await stop(`${i}:before-quiet:${until}`, Math.max(0, until - now));
+      if (held) return { outcome: held, sends };
       await step.sleepUntil(`quiet:${i}:${until}`, until);
-      if (isHandled(await check(`${i}:quiet:${until}`))) return { outcome: "handled", sends };
+      const why = await stop(`${i}:quiet:${until}`, 0);
+      if (why) return { outcome: why, sends };
       if (await sendAll(`${i}:tell:${until}`, person, deferred.get(until) ?? [], msg, "tell")) delivered = true;
     }
     // Every channel for this person failed: the next person hears instead.

@@ -1,11 +1,20 @@
-// Pagerless web app: static assets only, served by Workers Static Assets.
-// Unknown paths fall back to index.html so React Router handles them.
+// Pagerless web app, deployed: Workers Static Assets for the app, and src/edge/worker.ts in front so
+// /v1, /mcp, /ingest and /health reach pl-<env>-api over a service binding (one public origin).
+// Unknown app paths fall back to index.html so React Router handles them. Local dev uses Vite, not
+// this file; deploys use the config infra/scripts/deploy.mjs generates from it (names from Terraform).
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "pl-web",
+  "main": "src/edge/worker.ts",
   "compatibility_date": "2026-10-01",
+  "observability": { "enabled": true },
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "single-page-application"
-  }
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    // The Worker runs first on every request: it forwards api paths and moves any other host to the
+    // app address. The bare domain (pagerless.dev) is the marketing site, apps/site.
+    "run_worker_first": true
+  },
+  "services": [{ "binding": "API", "service": "pl-api" }]
 }

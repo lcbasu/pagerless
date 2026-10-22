@@ -75,7 +75,7 @@ describe("FixWorkflow", () => {
     const sent = (await account(acc).state()).deliveries;
     expect(sent.length).toBeGreaterThan(0);
     expect(sent.every((d) => d.level === "tell" && d.kind !== "call")).toBe(true);
-    expect(sent[0]?.body).toContain("Couldn't confirm: no traffic since the fix.");
+    expect(sent[0]?.body).toContain("No traffic yet to confirm. Check your app.");
   });
 
   it("#11: traffic with no errors: resolved, even when the traffic only comes after the first window", async () => {
@@ -333,6 +333,32 @@ describe("FixWorkflow", () => {
     const out = await runFix(acc, prb, act);
     expect(out.outcome).toBe("done");
     expect((await hostState(a.target?.resource ?? "")).calls).toEqual(["undo:v1"]);
+  });
+
+  it("B2: the blamed update was already undone: says so plainly and checks the errors, no failure", async () => {
+    // Walkthrough, 22 Oct: live was already the older update; the undo failed with "There is no
+    // earlier update to go back to." and paged everyone.
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const first = action(uid("act"), prb, { params: { toVersionId: "v1" } });
+    await seed(acc, { problem: problem(prb), ...team(), action: first, script: { rates: [0] } });
+    await runFix(acc, prb, first.id); // v1 is live now
+
+    const act = uid("act");
+    const a = action(act, prb, {
+      title: "Undo the 10:29 update",
+      params: { fromRelease: "v2", toRelease: "v1" },
+      target: first.target,
+    });
+    await seed(acc, { problem: problem(prb, "wake", "acked"), ...team(), action: a, script: { rates: [0] } });
+    const out = await runFix(acc, prb, act);
+
+    expect(out.outcome).toBe("done");
+    const st = await account(acc).state();
+    expect(st.actionStates).toEqual(["running", "verifying", "done"]);
+    expect(st.action?.result?.detail).toContain("The 10:29 update isn't live any more.");
+    expect(st.reopened).toEqual([]);
+    expect((await hostState(a.target?.resource ?? "")).calls).toEqual(["undo:v1"]); // nothing new ran
   });
 });
 

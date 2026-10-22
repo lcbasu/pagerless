@@ -55,6 +55,66 @@ describe("ingest keys", () => {
     expect(after.revoked).toBe(true);
   });
 
+  it("mints a client key for apps on people's devices", async () => {
+    const h = harness();
+    const me = await h.signIn(email());
+    const prj = await project(h);
+    const r = await h.req("POST", `/v1/projects/${prj}/keys`, { json: { kind: "client" } });
+    expect(r.status).toBe(201);
+    const created = await json<{ key: string; id: string; kind: string }>(r);
+    expect(created.key).toMatch(/^pl_pub_[0-9a-f]{32}$/);
+    expect(created.kind).toBe("client");
+    const stored = IngestKeyRecord.parse(
+      JSON.parse((await h.env.KEYS.get(await hashIngestKey(created.key))) ?? "null"),
+    );
+    expect(stored).toEqual({
+      accountId: me.accountId,
+      projectId: prj,
+      revoked: false,
+      keyId: created.id,
+      kind: "client",
+    });
+
+    expect((await h.req("POST", `/v1/projects/${prj}/keys`, { json: { kind: "admin" } })).status).toBe(400);
+  });
+
+  it("saves and removes a tool's signing secret on the key's record, never echoing it", async () => {
+    const h = harness();
+    await h.signIn(email());
+    const prj = await project(h);
+    const created = await json<{ key: string; id: string }>(
+      await h.req("POST", `/v1/projects/${prj}/keys`, { json: {} }),
+    );
+    const path = `/v1/projects/${prj}/keys/${created.id}/hook-secrets`;
+    const record = async () =>
+      IngestKeyRecord.parse(JSON.parse((await h.env.KEYS.get(await hashIngestKey(created.key))) ?? "null"));
+
+    const put = await h.req("PUT", `${path}/stripe`, { json: { secret: "whsec_abcdefgh" } });
+    expect(put.status).toBe(200);
+    const body = await put.text();
+    expect(body).not.toContain("whsec_abcdefgh");
+    expect(JSON.parse(body)).toMatchObject({ source: "stripe", saved: true });
+    await h.req("PUT", `${path}/sentry`, { json: { secret: "sentry-secret-1" } });
+    expect((await record()).hookSecrets).toEqual({ stripe: "whsec_abcdefgh", sentry: "sentry-secret-1" });
+
+    expect((await h.req("DELETE", `${path}/stripe`)).status).toBe(200);
+    expect((await record()).hookSecrets).toEqual({ sentry: "sentry-secret-1" });
+    await h.req("DELETE", `${path}/sentry`);
+    expect((await record()).hookSecrets).toBeUndefined();
+
+    expect((await h.req("PUT", `${path}/nagios`, { json: { secret: "12345678" } })).status).toBe(404);
+    expect((await h.req("PUT", `${path}/stripe`, { json: { secret: "short" } })).status).toBe(400);
+    expect(
+      (
+        await h.req("PUT", `/v1/projects/prj_other/keys/${created.id}/hook-secrets/stripe`, {
+          json: { secret: "12345678" },
+        })
+      ).status,
+    ).toBe(404);
+    await h.req("DELETE", `/v1/projects/${prj}/keys/${created.id}`);
+    expect((await h.req("PUT", `${path}/stripe`, { json: { secret: "whsec_abcdefgh" } })).status).toBe(409);
+  });
+
   it("is owner-only and checks the project belongs to the account", async () => {
     const h = harness();
     await h.signIn(email());
@@ -108,6 +168,30 @@ describe("ingest keys", () => {
     const later = await json<{ projects: Array<{ state: string }> }>(await h.req("GET", "/v1/projects"));
     expect(later.projects[0]?.state).toBe("down");
     expect(HomeView.parse(await json(await h.req("GET", "/v1/home"))).upDays).toBe(0);
+  });
+
+  it("lists, edits and removes an app's scheduled-job check-ins", async () => {
+    const h = harness();
+    const me = await h.signIn(email());
+    const prj = await project(h);
+    expect(await json(await h.req("GET", `/v1/projects/${prj}/checkins`))).toEqual({ checkins: [] });
+    const bad = await h.req("PUT", `/v1/projects/${prj}/checkins/backup`, { json: { cron: "nope" } });
+    expect(bad.status).toBe(400);
+    const both = await h.req("PUT", `/v1/projects/${prj}/checkins/backup`, {
+      json: { cron: "@daily", expectEverySeconds: 3600 },
+    });
+    expect(both.status).toBe(400);
+    const ok = await h.req("PUT", `/v1/projects/${prj}/checkins/Backup`, {
+      json: { name: "Nightly backup", cron: "30 3 * * *", level: "wake" },
+    });
+    expect(ok.status).toBe(200);
+    expect((await json<{ checkin: { slug: string } }>(ok)).checkin.slug).toBe("backup");
+    const list = await json<{ checkins: Array<{ name: string }> }>(await h.req("GET", `/v1/projects/${prj}/checkins`));
+    expect(list.checkins.map((x) => x.name)).toEqual(["Nightly backup"]);
+    expect(me.acc.checkIns[0]).toMatchObject({ cron: "30 3 * * *", level: "wake" });
+    expect((await h.req("DELETE", `/v1/projects/${prj}/checkins/backup`)).status).toBe(200);
+    expect((await h.req("DELETE", `/v1/projects/${prj}/checkins/backup`)).status).toBe(404);
+    expect((await h.req("GET", "/v1/projects/prj_nope/checkins")).status).toBe(404);
   });
 
   it("setup/connect makes the first app and a key in one step", async () => {
@@ -500,6 +584,57 @@ describe("dashboard views (apps/web shapes)", () => {
       json: { wakeFor: [], quietHours: { from: "25:00", to: "07:00", tz: "UTC" }, summary: null },
     });
     expect(bad.status).toBe(400);
+  });
+});
+
+describe("problem detail", () => {
+  it("B3: after the helper's fix fails and people are paged, the problem says it needs you", async () => {
+    // Walkthrough, 22 Oct: the screen still read "the helper is watching / nothing needs you".
+    const h = harness();
+    const me = await h.signIn(email());
+    me.acc.addProblem({ id: "prb_pay", title: "Payments stopped working" });
+    const view = async () => json<{ needsYou: boolean }>(await h.req("GET", "/v1/problems/prb_pay"));
+    expect((await view()).needsYou).toBe(false); // the helper is still on it
+    me.acc.actions.set("act_1", {
+      id: "act_1",
+      problemId: "prb_pay",
+      kind: "undo_update",
+      title: "Undo the 10:29 update",
+      params: {},
+      target: null,
+      proposedBy: "helper",
+      policy: "alone",
+      state: "failed",
+      reversible: true,
+      approval: null,
+      result: { ok: false, detail: "There is no earlier update to go back to." },
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    expect((await view()).needsYou).toBe(true);
+  });
+});
+
+describe("account settings", () => {
+  it("the owner sets the account time zone; typos are refused; members can't change it", async () => {
+    const h = harness();
+    const maya = await h.signIn(email("maya"));
+    expect(await json(await h.req("GET", "/v1/settings"))).toEqual({ timeZone: null });
+    const put = await h.req("PUT", "/v1/settings", { json: { timeZone: "Asia/Kolkata" } });
+    expect(put.status).toBe(200);
+    expect(await json(put)).toEqual({ timeZone: "Asia/Kolkata" });
+    expect(maya.acc.timeZone).toBe("Asia/Kolkata");
+    expect(await json(await h.req("GET", "/v1/settings"))).toEqual({ timeZone: "Asia/Kolkata" });
+    expect((await h.req("PUT", "/v1/settings", { json: { timeZone: "Asia/Kolkatta" } })).status).toBe(400);
+    expect((await h.req("PUT", "/v1/settings", { json: {} })).status).toBe(400);
+    expect(maya.acc.timeZone).toBe("Asia/Kolkata");
+
+    const samEmail = email("sam");
+    await h.req("POST", "/v1/people/invite", { json: { name: "Sam", email: samEmail, order: 1 } });
+    h.jar.clear();
+    await h.signIn(samEmail);
+    expect((await h.req("PUT", "/v1/settings", { json: { timeZone: "UTC" } })).status).toBe(403);
+    expect(maya.acc.timeZone).toBe("Asia/Kolkata");
   });
 });
 

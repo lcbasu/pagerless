@@ -1,7 +1,7 @@
 import type { DeliveryRequest } from "@pagerless/schema";
 import type { Adapter, AdapterContext, HttpRequest, SendOk } from "../adapter.js";
 import { DeliveryError, execute, parseJson, readText } from "../adapter.js";
-import { ButtonLabel, buttonLink, clip, Limits, levelLabel } from "../copy.js";
+import { ButtonLabel, buttonLink, clip, Limits } from "../copy.js";
 import { emailMode } from "../env.js";
 
 /**
@@ -32,7 +32,8 @@ export function buildEmailContent(req: DeliveryRequest): EmailContent {
     label: ButtonLabel[b],
     url: buttonLink(req.deepLink, b),
   }));
-  const text = [body, "", ...links.map((l) => `${l.label}: ${l.url}`), "", levelLabel(req.level)].join("\n");
+  // The subject says what broke and where; the body is one line and the buttons, nothing else.
+  const text = [body, "", ...links.map((l) => `${l.label}: ${l.url}`)].join("\n");
   const html = [
     `<p style="font:16px/1.5 -apple-system,Segoe UI,sans-serif;white-space:pre-wrap">${escapeHtml(body)}</p>`,
     `<p>${links
@@ -41,7 +42,6 @@ export function buildEmailContent(req: DeliveryRequest): EmailContent {
           `<a href="${escapeHtml(l.url)}" style="display:inline-block;margin-right:8px;padding:8px 14px;border-radius:6px;background:#111;color:#fff;text-decoration:none">${escapeHtml(l.label)}</a>`,
       )
       .join("")}</p>`,
-    `<p style="color:#666;font-size:13px">${escapeHtml(levelLabel(req.level))}</p>`,
   ].join("\n");
   return { to, toName: req.person.name, subject, text, html };
 }

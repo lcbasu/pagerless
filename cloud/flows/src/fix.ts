@@ -28,6 +28,8 @@ export type ActionView = {
   reversible: boolean;
   target: ActionTarget | null;
   toVersionId: string | null;
+  /** The update the diagnosis blames (`params.fromRelease`, a version id or label), if it said. */
+  fromRelease?: string | null;
   factor: number | null;
   /** What the actor said it did, when the change was made elsewhere (action_report). */
   reported: string | null;
@@ -111,6 +113,7 @@ const MAX_FACTOR = 10;
 
 export function actionView(a: Action, problemOpenedAt: number | null = null): ActionView {
   const to = a.params.toVersionId;
+  const from = a.params.fromRelease;
   const f = a.params.factor;
   return {
     id: a.id,
@@ -122,6 +125,7 @@ export function actionView(a: Action, problemOpenedAt: number | null = null): Ac
     reversible: a.reversible,
     target: a.target,
     toVersionId: typeof to === "string" && to !== "" ? to : null,
+    fromRelease: typeof from === "string" && from.trim() !== "" ? from.trim().slice(0, 200) : null,
     factor: typeof f === "number" && Number.isFinite(f) ? f : null,
     reported: a.result?.detail ?? null,
     problemOpenedAt,
@@ -136,13 +140,27 @@ export function gate(a: ActionView): "run" | "refuse" | "skip" {
   return "skip";
 }
 
-/** The version to go back to: the explicit one, else the newest version older than the live one. */
+/** True when `release` (a version id or label the diagnosis named) is this version. */
+export function isRelease(v: Version, release: string): boolean {
+  const r = release.trim().toLowerCase();
+  const label = v.label.trim().toLowerCase();
+  return v.id.toLowerCase() === r || label === r || (label.startsWith(r) && !/[a-z0-9]/.test(label.charAt(r.length)));
+}
+
+/**
+ * The version to go back to: the explicit one, else the newest version older than the live one.
+ * `gone`: the update the diagnosis blames (`fromRelease`) is no longer live and the live one is
+ * older, so it was already undone: nothing to do but check the errors (B2).
+ */
 export function pickUndoTarget(
   versions: Version[],
   toVersionId: string | null,
-): { from: Version; to: Version } | { error: string } {
+  fromRelease: string | null = null,
+): { from: Version; to: Version } | { gone: Version } | { error: string } {
   const live = versions.find((v) => v.live);
   if (!live) return { error: "We couldn't tell which update is live right now." };
+  const blamed = fromRelease ? versions.find((v) => isRelease(v, fromRelease)) : undefined;
+  if (blamed && !blamed.live && live.createdAt < blamed.createdAt) return { gone: blamed };
   if (toVersionId) {
     const to = versions.find((v) => v.id === toVersionId);
     if (!to) return { error: "The update to go back to no longer exists on your host." };
@@ -352,7 +370,10 @@ export async function runFix(
     const watched = plainDuration(sliceS * rates.length);
     const detail = `${exec.detail} ${NO_TRAFFIC} No errors, but nothing reached your app in ${watched}, so we can't tell yet whether it worked.`;
     await setState("done", { ok: false, detail });
-    await escalate(detail, { level: "tell", note: `${action.title}: done. ${NO_TRAFFIC} Check that your app works.` });
+    await escalate(detail, {
+      level: "tell",
+      note: `${action.title}: done. No traffic yet to confirm. Check your app.`,
+    });
     return { outcome: "unconfirmed", detail, rates };
   }
   if (lastCount === 0) {
@@ -411,12 +432,20 @@ async function undoPointInTime(
   return { ok: true, detail: `Put the database back to ${t.plain}. ${r.detail}`.trim() };
 }
 
+/** "Undo the 10:29 update" → "The 10:29 update"; "That update" when the title doesn't say. */
+export function updateName(title: string): string {
+  const m = /\bthe ([^.]{1,40}?) update\b/i.exec(title);
+  return m ? `The ${m[1]} update` : "That update";
+}
+
 async function execute(c: Connector, ctx: ConnectorContext, resource: string, a: ActionView): Promise<ExecResult> {
   switch (a.kind) {
     case "undo_update": {
       if (POINT_IN_TIME_HOSTS.has(c.hostId)) return undoPointInTime(c, ctx, resource, a);
-      const picked = pickUndoTarget(await c.listVersions(ctx, resource), a.toVersionId);
+      const picked = pickUndoTarget(await c.listVersions(ctx, resource), a.toVersionId, a.fromRelease ?? null);
       if ("error" in picked) return { ok: false, notSupported: false, detail: picked.error };
+      // Already undone (by a person, or an earlier fix): say so and go on to check the errors.
+      if ("gone" in picked) return { ok: true, detail: `${updateName(a.title)} isn't live any more.` };
       const r = await c.undo(ctx, resource, picked.to.id);
       if (!r.ok) return { ok: false, notSupported: false, detail: `Your host refused the undo: ${r.detail}` };
       return { ok: true, detail: `Went back to "${picked.to.label}".` };

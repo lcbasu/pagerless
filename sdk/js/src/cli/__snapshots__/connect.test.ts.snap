@@ -1,0 +1,514 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`npx pagerless connect --dry-run (proofsource-shaped repo) > prints the short plan and an insert-only diff, sends nothing, writes nothing 1`] = `
+"pagerless connect · proofsource · v0.2.0
+
+12 services in proofsource
+  service           runs on                                  change          key
+  dashboard         Node · browser app (vite) · ECS          +3 lines        — VITE_PAGERLESS_KEY at build
+  try-proofsource   Cloudflare · Pages (static)              no code change  — static files
+  proofsource-site  Cloudflare · Pages Functions             +16 −1 lines    Pages secret · proofsource-site
+  shopify           Node · React Router (Shopify app) · ECS  +3 lines        SSM SecureString → task secret
+  api               Go · Gin · ECS                           +11 lines       SSM SecureString → task secret
+  migrate           Go · ECS                                 +12 lines       SSM SecureString → task secret
+  worker            Go · Temporal · ECS                      +12 −1 lines    SSM SecureString → task secret
+  edge_probe        Python · Lambda                          no code change  — errors via its CloudWatch alarms
+  fleet_compactor   Python · Lambda                          no code change  — errors via its CloudWatch alarms
+  ops_slack         Python · Lambda                          no code change  — errors via its CloudWatch alarms
+  security_digest   Python · Lambda                          no code change  — errors via its CloudWatch alarms
+  status_page       Python · Lambda                          no code change  — errors via its CloudWatch alarms
+  Skipped 4 not deployed (tools, backfills): bedrock-smoke, citations-backfill, emailpreview, gosecscan
+
+Alarms
+  9 CloudWatch alarms on 3 SNS topics (proofsource-api-ops-alerts, proofsource-api-page, aws_sns_topic.security)
+  → subscribes each topic to Pagerless (aws sns subscribe; the key goes in on stdin, never into a file)
+  ! aws_sns_topic.security: name built at apply time; subscribe it by hand
+
+Scheduled jobs
+  proofsource-api-edge-probe       rate(1 minute)        EventBridge rule
+  proofsource-api-fleet-compactor  cron(15 3 * * ? *)    EventBridge rule
+  proofsource-api-status-page      rate(5 minutes)       EventBridge rule
+  proofsource-api-security-digest  cron(0 8 ? * MON *)   EventBridge rule
+  nightly-digest                   0 6 * * *             Temporal schedule
+  → each is watched from its first ping (then a missed or failed run pages you). Add to each job:
+    AWS schedule:  at the end of its target: POST https://events.pagerless.dev/v1/checkins/<job> with Authorization: Bearer $PAGERLESS_KEY
+    Temporal:      nothing: the worker's Pagerless interceptor checks in every scheduled run
+
+Undo access
+  Cloudflare: opens a token page with only Workers/Pages edit filled in; you paste the token
+  AWS: a one-click CloudFormation link that creates a role Pagerless can assume (if set up on your server)
+
+By hand (couldn't do these safely)
+  ECS: let the task execution role read the key: ssm:GetParameters on /pagerless/proofsource/key (its role isn't a plain aws_iam_role here)
+
+Then runs
+  (apps/dashboard) npm install
+  (apps/marketing) npm install
+  (apps/shopify) npm install
+  (cloud/api) go get github.com/lcbasu/pagerless-go@latest github.com/lcbasu/pagerless-go/gin@latest
+  (cloud/migrate) go get github.com/lcbasu/pagerless-go@latest
+  (cloud/worker) go get github.com/lcbasu/pagerless-go@latest github.com/lcbasu/pagerless-go/temporal@latest
+
+Changes (12 files)
+--- a/apps/dashboard/package.json
++++ b/apps/dashboard/package.json
+@@ -3,6 +3,6 @@
+   "private": true,
+   "type": "module",
+   "scripts": { "dev": "vite", "build": "tsc -b && vite build", "build:demo": "VITE_DEMO=1 vite build --outDir dist-demo" },
+-  "dependencies": { "react": "^19.1.0", "react-dom": "^19.1.0" },
++  "dependencies": { "pagerless": "^0.2.0", "react": "^19.1.0", "react-dom": "^19.1.0" },
+   "devDependencies": { "vite": "^7.0.0" }
+ }
+--- a/apps/dashboard/src/main.tsx
++++ b/apps/dashboard/src/main.tsx
+@@ -1,4 +1,7 @@
+ import { createRoot } from "react-dom/client";
+ import { App } from "./App";
++import { init as initPagerless } from "pagerless/browser";
++
++initPagerless({ key: import.meta.env.VITE_PAGERLESS_KEY });
+ 
+ createRoot(document.getElementById("root") as HTMLElement).render(<App />);
+--- a/apps/marketing/package.json
++++ b/apps/marketing/package.json
+@@ -3,6 +3,6 @@
+   "private": true,
+   "type": "module",
+   "scripts": { "build": "vite build" },
+-  "dependencies": { "react": "^19.1.0" },
++  "dependencies": { "pagerless": "^0.2.0", "react": "^19.1.0" },
+   "devDependencies": { "vite": "^7.0.0", "wrangler": "^4.20.0" }
+ }
+--- a/apps/marketing/functions/_middleware.ts
++++ b/apps/marketing/functions/_middleware.ts
+@@ -1,3 +1,15 @@
++import { withPagerless } from "pagerless";
++
++// Reports errors and 5xx from every Pages Function (added by \`npx pagerless connect\`).
++const pagerless = withPagerless({
++  fetch: (_request: Request, _env: unknown, ctx: { next(): Promise<Response> }) => ctx.next(),
++});
++const pagerlessOnRequest = (context: EventContext<unknown, string, unknown>) =>
++  pagerless.fetch(context.request, context.env, {
++    next: () => context.next(),
++    waitUntil: (p: Promise<unknown>) => context.waitUntil(p),
++  });
++
+ interface Env {
+   API_ORIGIN: string;
+ }
+@@ -7,9 +19,12 @@
+   return url.pathname.startsWith("/check/") ? "noindex" : null;
+ }
+ 
+-export const onRequest: PagesFunction<Env> = async (context) => {
++const appOnRequest: PagesFunction<Env> = async (context) => {
+   const res = await context.next();
+   const robots = robotsHeaderFor(new URL(context.request.url));
+   if (robots) res.headers.set("x-robots-tag", robots);
+   return res;
+ };
++
++// Pagerless first, then this file's own middleware.
++export const onRequest = [pagerlessOnRequest, appOnRequest];
+--- a/apps/shopify/package.json
++++ b/apps/shopify/package.json
+@@ -7,6 +7,7 @@
+     "@react-router/node": "^7.6.0",
+     "@react-router/serve": "^7.6.0",
+     "@shopify/shopify-app-react-router": "^1.0.0",
++    "pagerless": "^0.2.0",
+     "react": "^19.1.0",
+     "react-router": "^7.6.0"
+   },
+--- a/apps/shopify/app/entry.server.tsx
++++ b/apps/shopify/app/entry.server.tsx
+@@ -1,5 +1,8 @@
++import "pagerless/auto";
+ import { ServerRouter } from "react-router";
+ 
+ export default function handleRequest() {
+   return ServerRouter;
+ }
++
++export { handleError } from "pagerless/react-router";
+--- a/cloud/api/main.go
++++ b/cloud/api/main.go
+@@ -1,11 +1,15 @@
+ package main
+ 
+ import (
++	"context"
+ 	"log"
+ 	"net/http"
+ 	"os"
++	"time"
+ 
+ 	"github.com/gin-gonic/gin"
++	pagerless "github.com/lcbasu/pagerless-go"
++	pagerlessgin "github.com/lcbasu/pagerless-go/gin"
+ )
+ 
+ // Environment variables the api reads. Handler: see router.go (not this one).
+@@ -443,10 +447,17 @@
+ func newRouter() *gin.Engine {
+ 	r := gin.New()
+ 	r.Use(gin.Recovery())
++	r.Use(pagerlessgin.Middleware()) // panics and per-route health to Pagerless
+ 	return r
+ }
+ 
+ func main() {
++	_ = pagerless.Init("") // reads PAGERLESS_KEY; without one, reporting is off
++	defer func() {
++		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
++		defer cancel()
++		_ = pagerless.Close(ctx) // send what's left before exiting
++	}()
+ 	router := newRouter()
+ 	port := os.Getenv("PORT")
+ 	srv := &http.Server{
+--- a/cloud/migrate/main.go
++++ b/cloud/migrate/main.go
+@@ -1,7 +1,19 @@
+ package main
+ 
+ import "log"
++import (
++	"context"
++	"time"
+ 
++	pagerless "github.com/lcbasu/pagerless-go"
++)
++
+ func main() {
++	_ = pagerless.Init("") // reads PAGERLESS_KEY; without one, reporting is off
++	defer func() {
++		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
++		defer cancel()
++		_ = pagerless.Close(ctx) // send what's left before exiting
++	}()
+ 	log.Println("migrating")
+ }
+--- a/cloud/worker/main.go
++++ b/cloud/worker/main.go
+@@ -1,13 +1,24 @@
+ package main
+ 
+ import (
++	"context"
+ 	"log"
++	"time"
+ 
++	pagerless "github.com/lcbasu/pagerless-go"
++	pagerlesstemporal "github.com/lcbasu/pagerless-go/temporal"
+ 	"go.temporal.io/sdk/client"
++	"go.temporal.io/sdk/interceptor"
+ 	"go.temporal.io/sdk/worker"
+ )
+ 
+ func main() {
++	_ = pagerless.Init("") // reads PAGERLESS_KEY; without one, reporting is off
++	defer func() {
++		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
++		defer cancel()
++		_ = pagerless.Close(ctx) // send what's left before exiting
++	}()
+ 	c, err := client.Dial(client.Options{})
+ 	if err != nil {
+ 		log.Fatalln("unable to create Temporal client", err)
+@@ -17,7 +28,7 @@
+ 		ID:   "nightly-digest",
+ 		Spec: client.ScheduleSpec{CronExpressions: []string{"0 6 * * *"}},
+ 	})
+-	w := worker.New(c, "proofs", worker.Options{})
++	w := worker.New(c, "proofs", worker.Options{Interceptors: []interceptor.WorkerInterceptor{pagerlesstemporal.New(c)}})
+ 	if err := w.Run(worker.InterruptCh()); err != nil {
+ 		log.Fatalln("worker stopped", err)
+ 	}
+--- a/infra/prod/shopify-app.tf
++++ b/infra/prod/shopify-app.tf
+@@ -5,6 +5,9 @@
+     {
+       name  = "shopify"
+       image = local.images.shopify
++      secrets = [
++        { name = "PAGERLESS_KEY", valueFrom = data.aws_ssm_parameter.pagerless_key.arn },
++      ]
+     }
+   ])
+ }
+--- a/infra/prod/ecs-services.tf
++++ b/infra/prod/ecs-services.tf
+@@ -22,6 +22,7 @@
+       name  = "api"
+       image = local.images.api
+       secrets = [
++        { name = "PAGERLESS_KEY", valueFrom = data.aws_ssm_parameter.pagerless_key.arn },
+         { name = "DATABASE_URL", valueFrom = "\${local.shared}:DATABASE_URL::" },
+       ]
+     }
+@@ -41,6 +42,7 @@
+       name  = "worker"
+       image = local.images.worker
+       secrets = [
++        { name = "PAGERLESS_KEY", valueFrom = data.aws_ssm_parameter.pagerless_key.arn },
+         { name = "DATABASE_URL", valueFrom = "\${local.shared}:DATABASE_URL::" },
+       ]
+     }
+@@ -59,6 +61,9 @@
+     {
+       name  = "migrate"
+       image = local.images.migrate
++      secrets = [
++        { name = "PAGERLESS_KEY", valueFrom = data.aws_ssm_parameter.pagerless_key.arn },
++      ]
+     }
+   ])
+ }
+--- /dev/null
++++ b/infra/prod/pagerless.tf
+@@ -0,0 +1,6 @@
++# Added by \`npx pagerless connect\`. Safe to re-run: it rewrites this file the same way.
++
++# The Pagerless key, stored by \`npx pagerless connect\` as an SSM SecureString (never in this repo).
++data "aws_ssm_parameter" "pagerless_key" {
++  name = "/pagerless/proofsource/key"
++}
+
+Dry run: nothing was changed and nothing was sent. Run without --dry-run to sign in and apply.
+"
+`;
+
+exports[`npx pagerless connect --dry-run > prints the plan and the diff against the fixture, sends nothing, writes nothing 1`] = `
+"pagerless connect · proofsource · v0.2.0
+
+7 services in proofsource
+  service          runs on                            change          key
+  api              Go · Gin · ECS                     +11 lines       SSM SecureString → task secret
+  worker           Go · Temporal · ECS                +12 −1 lines    SSM SecureString → task secret
+  edge             Cloudflare · Workers               +4 −2 lines     wrangler secret · proofsource-edge
+  ingest_orders    Python · Lambda                    no code change  — errors via its CloudWatch alarms
+  nightly_report   Python · Lambda                    no code change  — errors via its CloudWatch alarms
+  shopify-app      Node · React Router (Shopify app)  +3 lines        shopify-app/.env.local
+  proofsource-web  Cloudflare · Pages Functions       new file        Pages secret · proofsource-web
+
+Alarms
+  4 CloudWatch alarms on 2 SNS topics (proofsource-alerts, proofsource-critical)
+  → subscribes each topic to Pagerless (aws sns subscribe; the key goes in on stdin, never into a file)
+
+Scheduled jobs
+  proofsource-nightly-report  cron(0 2 * * ? *)     EventBridge Scheduler
+  proofsource-sync-catalog    rate(1 hour)          EventBridge Scheduler
+  proofsource-weekly-cleanup  cron(0 4 ? * SUN *)   EventBridge rule
+  proofsource-edge-cron-1     */15 * * * *          Workers cron
+  proofsource-edge-cron-2     0 3 * * *             Workers cron
+  reconcile-payouts           0 */6 * * *           Temporal schedule
+  expire-drafts               every 30 minutes      Temporal schedule
+  → each is watched from its first ping (then a missed or failed run pages you). Add to each job:
+    AWS schedule:  at the end of its target: POST https://events.pagerless.dev/v1/checkins/<job> with Authorization: Bearer $PAGERLESS_KEY
+    Workers cron:  in scheduled(): await checkIn("<job>", { schedule: { cron: "*/15 * * * *" } }) (from "pagerless")
+    Temporal:      nothing: the worker's Pagerless interceptor checks in every scheduled run
+
+Undo access
+  Cloudflare: opens a token page with only Workers/Pages edit filled in; you paste the token
+  AWS: a one-click CloudFormation link that creates a role Pagerless can assume (if set up on your server)
+
+Then runs
+  (edge) npm install
+  (shopify-app) npm install
+  (web) npm install
+  go get github.com/lcbasu/pagerless-go@latest github.com/lcbasu/pagerless-go/gin@latest github.com/lcbasu/pagerless-go/temporal@latest
+
+Changes (11 files)
+--- a/cmd/api/main.go
++++ b/cmd/api/main.go
+@@ -1,14 +1,25 @@
+ package main
+ 
+ import (
++	"context"
+ 	"log"
+ 	"net/http"
++	"time"
+ 
+ 	"github.com/gin-gonic/gin"
++	pagerless "github.com/lcbasu/pagerless-go"
++	pagerlessgin "github.com/lcbasu/pagerless-go/gin"
+ )
+ 
+ func main() {
++	_ = pagerless.Init("") // reads PAGERLESS_KEY; without one, reporting is off
++	defer func() {
++		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
++		defer cancel()
++		_ = pagerless.Close(ctx) // send what's left before exiting
++	}()
+ 	r := gin.Default()
++	r.Use(pagerlessgin.Middleware()) // panics and per-route health to Pagerless
+ 	r.GET("/health", func(c *gin.Context) { c.String(http.StatusOK, "ok") })
+ 	r.POST("/v1/proofs", createProof)
+ 
+--- a/cmd/worker/main.go
++++ b/cmd/worker/main.go
+@@ -1,14 +1,25 @@
+ package main
+ 
+ import (
++	"context"
+ 	"log"
++	"time"
+ 
+ 	"github.com/acme/proofsource/internal/schedules"
++	pagerless "github.com/lcbasu/pagerless-go"
++	pagerlesstemporal "github.com/lcbasu/pagerless-go/temporal"
+ 	"go.temporal.io/sdk/client"
++	"go.temporal.io/sdk/interceptor"
+ 	"go.temporal.io/sdk/worker"
+ )
+ 
+ func main() {
++	_ = pagerless.Init("") // reads PAGERLESS_KEY; without one, reporting is off
++	defer func() {
++		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
++		defer cancel()
++		_ = pagerless.Close(ctx) // send what's left before exiting
++	}()
+ 	c, err := client.Dial(client.Options{})
+ 	if err != nil {
+ 		log.Fatalln("unable to create Temporal client", err)
+@@ -17,7 +28,7 @@
+ 
+ 	schedules.Ensure(c)
+ 
+-	w := worker.New(c, "proofs", worker.Options{})
++	w := worker.New(c, "proofs", worker.Options{Interceptors: []interceptor.WorkerInterceptor{pagerlesstemporal.New(c)}})
+ 	if err := w.Run(worker.InterruptCh()); err != nil {
+ 		log.Fatalln("worker stopped", err)
+ 	}
+--- a/edge/package.json
++++ b/edge/package.json
+@@ -2,5 +2,6 @@
+   "name": "proofsource-edge",
+   "private": true,
+   "scripts": { "deploy": "wrangler deploy" },
+-  "devDependencies": { "wrangler": "^4.20.0" }
++  "devDependencies": { "wrangler": "^4.20.0" },
++  "dependencies": { "pagerless": "^0.2.0" }
+ }
+--- a/edge/src/index.ts
++++ b/edge/src/index.ts
+@@ -1,8 +1,10 @@
++import { withPagerless } from "pagerless";
++
+ interface Env {
+   ORIGIN: string;
+ }
+ 
+-export default {
++export default withPagerless({
+   async fetch(request: Request, env: Env): Promise<Response> {
+     const url = new URL(request.url);
+     return fetch(\`\${env.ORIGIN}\${url.pathname}\`);
+@@ -10,4 +12,4 @@
+   async scheduled(_event: ScheduledEvent, env: Env): Promise<void> {
+     await fetch(\`\${env.ORIGIN}/warm\`);
+   },
+-} satisfies ExportedHandler<Env>;
++} satisfies ExportedHandler<Env>);
+--- a/shopify-app/package.json
++++ b/shopify-app/package.json
+@@ -10,6 +10,7 @@
+     "@react-router/node": "^7.6.0",
+     "@react-router/serve": "^7.6.0",
+     "@shopify/shopify-app-react-router": "^1.0.0",
++    "pagerless": "^0.2.0",
+     "react": "^19.1.0",
+     "react-router": "^7.6.0"
+   },
+--- a/shopify-app/app/entry.server.tsx
++++ b/shopify-app/app/entry.server.tsx
+@@ -1,3 +1,4 @@
++import "pagerless/auto";
+ import { PassThrough } from "node:stream";
+ import { createReadableStreamFromReadable } from "@react-router/node";
+ import { renderToPipeableStream } from "react-dom/server";
+@@ -23,3 +24,5 @@
+     });
+   });
+ }
++
++export { handleError } from "pagerless/react-router";
+--- a/web/package.json
++++ b/web/package.json
+@@ -2,5 +2,6 @@
+   "name": "proofsource-web",
+   "private": true,
+   "scripts": { "build": "vite build", "deploy": "wrangler pages deploy" },
+-  "devDependencies": { "vite": "^7.0.0", "wrangler": "^4.20.0" }
++  "devDependencies": { "vite": "^7.0.0", "wrangler": "^4.20.0" },
++  "dependencies": { "pagerless": "^0.2.0" }
+ }
+--- /dev/null
++++ b/web/functions/_middleware.ts
+@@ -0,0 +1,12 @@
++import { withPagerless } from "pagerless";
++
++// Reports errors and 5xx from every Pages Function (added by \`npx pagerless connect\`).
++const pagerless = withPagerless({
++  fetch: (_request: Request, _env: unknown, ctx: { next(): Promise<Response> }) => ctx.next(),
++});
++
++export const onRequest = (context: EventContext<unknown, string, unknown>) =>
++  pagerless.fetch(context.request, context.env, {
++    next: () => context.next(),
++    waitUntil: (p: Promise<unknown>) => context.waitUntil(p),
++  });
+--- a/infra/ecs.tf
++++ b/infra/ecs.tf
+@@ -13,6 +13,9 @@
+       environment = [
+         { name = "PORT", value = "8080" },
+       ]
++      secrets = [
++        { name = "PAGERLESS_KEY", valueFrom = data.aws_ssm_parameter.pagerless_key.arn },
++      ]
+     }
+   ])
+ }
+@@ -25,6 +28,7 @@
+       name  = "worker"
+       image = "\${aws_ecr_repository.worker.repository_url}:latest"
+       secrets = [
++        { name = "PAGERLESS_KEY", valueFrom = data.aws_ssm_parameter.pagerless_key.arn },
+         { name = "TEMPORAL_API_KEY", valueFrom = aws_ssm_parameter.temporal.arn },
+       ]
+     }
+--- /dev/null
++++ b/infra/pagerless.tf
+@@ -0,0 +1,16 @@
++# Added by \`npx pagerless connect\`. Safe to re-run: it rewrites this file the same way.
++
++# The Pagerless key, stored by \`npx pagerless connect\` as an SSM SecureString (never in this repo).
++data "aws_ssm_parameter" "pagerless_key" {
++  name = "/pagerless/proofsource/key"
++}
++
++# Lets ECS read the key into PAGERLESS_KEY when tasks start.
++resource "aws_iam_role_policy" "pagerless_key_ecs_execution" {
++  name = "pagerless-key"
++  role = aws_iam_role.ecs_execution.name
++  policy = jsonencode({
++    Version   = "2012-10-17"
++    Statement = [{ Effect = "Allow", Action = ["ssm:GetParameters"], Resource = [data.aws_ssm_parameter.pagerless_key.arn] }]
++  })
++}
+--- /dev/null
++++ b/shopify-app/.gitignore
+@@ -0,0 +1,1 @@
++.env.local
+
+Dry run: nothing was changed and nothing was sent. Run without --dry-run to sign in and apply.
+"
+`;

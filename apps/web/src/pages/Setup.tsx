@@ -1,13 +1,40 @@
-import { type Channel, type ChannelKind, type PolicyPreset, PRESETS } from "@pagerless/schema";
+import {
+  type Channel,
+  type ChannelKind,
+  type CliReportView,
+  connectedLine,
+  Ingest,
+  type PolicyPreset,
+  PRESETS,
+} from "@pagerless/schema";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import type { Project, ProjectStatus } from "../api";
-import { Lcd } from "../components/Lcd";
+import { ScreenHead } from "../components/ScreenHead";
 import { ErrorNote, Loading } from "../components/Shell";
+import { Wordmark } from "../components/Wordmark";
 import { useDeps, useResource } from "../context";
-import { lcdSlug } from "../lib/format";
+import { passkeyHere, savePasskeyHere } from "../lib/devicePasskey";
+import {
+  cliSetupPager,
+  connectPager,
+  LOADING_PAGER,
+  type PagerView,
+  peoplePager,
+  setupHelperPager,
+} from "../lib/pager";
 
-function SetupFrame({ step, title, children }: { step: 1 | 2 | 3; title: string; children: ReactNode }) {
+function SetupFrame({
+  step,
+  title,
+  pager,
+  children,
+}: {
+  step: 1 | 2 | 3;
+  title: string;
+  pager: PagerView;
+  children: ReactNode;
+}) {
   return (
     <>
       <title>{`${title} · Setup · Pagerless`}</title>
@@ -15,7 +42,7 @@ function SetupFrame({ step, title, children }: { step: 1 | 2 | 3; title: string;
         <div className="win">
           <div className="setup-bar">
             <Link to="/" className="logo" style={{ fontSize: 24 }}>
-              pagerless
+              <Wordmark />
             </Link>
             <ol className="prog" aria-hidden="true">
               {[1, 2, 3].map((i) => (
@@ -26,8 +53,8 @@ function SetupFrame({ step, title, children }: { step: 1 | 2 | 3; title: string;
               Step {step} of 3
             </span>
           </div>
-          <main id="main" className="pad" style={{ padding: "22px 24px" }}>
-            <h1 className="h2">{title}</h1>
+          <main id="main" className="pad" style={{ padding: "var(--s5)" }}>
+            <ScreenHead pager={pager} title={title} live />
             {children}
           </main>
         </div>
@@ -36,8 +63,32 @@ function SetupFrame({ step, title, children }: { step: 1 | 2 | 3; title: string;
   );
 }
 
-export function aiPrompt(key: string): string {
-  return `Add Pagerless to my app.\nMy key is ${key}`;
+/**
+ * Where an app should send its events when this server is not the package's built-in address
+ * (Ingest.baseUrl): any self-hosted or workers.dev deploy. Null when the default already points here.
+ * Regression (prod, 22 Oct): setup never mentioned it, so a connected app sent to a host that didn't exist.
+ */
+export function ingestEndpoint(origin: string): string | null {
+  const host = new URL(origin).host;
+  const product = new URL(Ingest.baseUrl).host.replace(/^[^.]+\./, ""); // events.pagerless.dev → pagerless.dev
+  return host === product || host.endsWith(`.${product}`) ? null : `${origin}/ingest${Ingest.eventsPath}`;
+}
+
+/**
+ * What to tell your AI (or type yourself): one command that signs in, finds every service and asks
+ * before changing anything. No key in the prompt: the command puts keys where they belong.
+ */
+export function connectCommand(origin: string): string {
+  return `npx pagerless connect${ingestEndpoint(origin) ? ` --api ${origin}` : ""}`;
+}
+
+export function aiPrompt(origin: string): string {
+  return `Run ${connectCommand(origin)} in this repo and follow what it asks.`;
+}
+
+/** The environment lines to paste into the app's settings. */
+export function envLines(key: string, endpoint: string | null): string {
+  return `PAGERLESS_KEY=${key}${endpoint ? `\nPAGERLESS_ENDPOINT=${endpoint}` : ""}`;
 }
 
 /** Shows the key masked like the mock ("pl_live_8f2c…a91") until the person copies it. */
@@ -74,6 +125,41 @@ function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) 
 }
 
 /** Polls until the app sends its first event. Stops on unmount and once online. */
+/**
+ * "Found Maya's Shop. Nothing to set up." The app's display name, never its service slug (D3); what we can
+ * see inside it (checkout, payments…) when the api says, without repeating the slug.
+ */
+export function foundLine(name: string | null, status: ProjectStatus | null): string {
+  const parts = (status?.found ?? []).filter((f) => f !== status?.service);
+  return `Found ${name ?? "your app"}${parts.length > 0 ? `: ${parts.join(", ")}` : ""}. Nothing to set up.`;
+}
+
+/** What `npx pagerless connect` set up, polled until the app is online. */
+function useCliReport(online: boolean): CliReportView | null {
+  const { api, pollMs } = useDeps();
+  const [report, setReport] = useState<CliReportView | null>(null);
+  useEffect(() => {
+    if (online) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      try {
+        const r = await api.cliReport();
+        if (live) setReport(r);
+      } catch {
+        // The first-event poll already shows connection trouble; this one stays quiet.
+      }
+      if (live) timer = setTimeout(tick, pollMs * 4);
+    };
+    void tick();
+    return () => {
+      live = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [api, pollMs, online]);
+  return report;
+}
+
 function useFirstEvent(projectId: string | null): { status: ProjectStatus | null; error: Error | null } {
   const { api, pollMs } = useDeps();
   const [status, setStatus] = useState<ProjectStatus | null>(null);
@@ -113,20 +199,22 @@ export function SetupConnect() {
   const project: Project | null = conn.status === "ok" ? conn.data.project : null;
   const { status, error } = useFirstEvent(project?.id ?? null);
   const online = status?.online === true;
+  const cli = useCliReport(online);
 
   if (conn.status === "loading")
     return (
-      <SetupFrame step={1} title="Connect your app">
+      <SetupFrame step={1} title="Connect your app" pager={LOADING_PAGER}>
         <Loading what="Making your key" />
       </SetupFrame>
     );
   if (conn.status === "error")
     return (
-      <SetupFrame step={1} title="Connect your app">
+      <SetupFrame step={1} title="Connect your app" pager={connectPager({ online: false, name: null })}>
         <ErrorNote error={conn.error} retry={conn.reload} />
       </SetupFrame>
     );
   const key = conn.data.key;
+  const endpoint = ingestEndpoint(window.location.origin);
 
   const choices: Array<{ id: typeof how; title: string; body: ReactNode }> = [
     {
@@ -134,9 +222,9 @@ export function SetupConnect() {
       title: "Ask your AI to do it",
       body: (
         <>
-          <p>Copy this into Cursor, Lovable, Bolt, Claude or whatever you used.</p>
-          <pre className="code">{`Add Pagerless to my app.\nMy key is ${maskKey(key)}`}</pre>
-          <CopyButton text={aiPrompt(key)} />
+          <p>Paste into Claude, Cursor or your terminal. It finds every service and asks before changing anything.</p>
+          <pre className="code">{aiPrompt(window.location.origin)}</pre>
+          <CopyButton text={aiPrompt(window.location.origin)} />
         </>
       ),
     },
@@ -145,12 +233,14 @@ export function SetupConnect() {
       title: "Paste one line",
       body: (
         <>
-          <p>For people who like to do it themselves.</p>
+          <p>Do it yourself.</p>
           <pre className="code">{`npm i pagerless\nimport 'pagerless/auto'`}</pre>
           <p className="note" style={{ margin: "0 0 8px" }}>
-            Then set <code>PAGERLESS_KEY</code> to your key.
+            Then set {endpoint ? "these in your app's settings" : <code>PAGERLESS_KEY</code>}
+            {endpoint ? ":" : " to your key."}
           </p>
-          <CopyButton text={key} label="Copy key" />
+          {endpoint && <pre className="code">{envLines(maskKey(key), endpoint)}</pre>}
+          <CopyButton text={endpoint ? envLines(key, endpoint) : key} label={endpoint ? "Copy settings" : "Copy key"} />
         </>
       ),
     },
@@ -159,7 +249,7 @@ export function SetupConnect() {
       title: "One click",
       body: (
         <>
-          <p>If your app lives on Vercel or Railway.</p>
+          <p>Apps on Vercel or Railway.</p>
           <div className="btn-row" style={{ margin: 0 }}>
             {(["vercel", "railway"] as const).map((h) => (
               <button
@@ -178,44 +268,49 @@ export function SetupConnect() {
   ];
 
   return (
-    <SetupFrame step={1} title="Connect your app">
-      <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
-        <legend className="sr-only">How do you want to connect?</legend>
-        <div className="picks">
-          {choices.map((c) => (
-            // Each card is a region the person can work in; clicking anywhere marks it as their choice.
-            // biome-ignore lint/a11y/noStaticElementInteractions: the inner buttons carry keyboard access.
-            // biome-ignore lint/a11y/useKeyWithClickEvents: same as above.
-            <div key={c.id} className={`box pick${how === c.id ? " on" : ""}`} onClick={() => setHow(c.id)}>
-              <b>{c.title}</b>
-              {c.body}
-            </div>
-          ))}
-        </div>
-      </fieldset>
+    <SetupFrame
+      step={1}
+      title={online ? `${project?.name ?? "Your app"} is connected` : "Connect your app"}
+      pager={
+        !online && cli ? cliSetupPager(cli) : connectPager({ online, name: project?.name ?? status?.service ?? null })
+      }
+    >
+      {/* Once the app is found, the ways to connect are done with: only the confirmation and Next remain (bug 10). */}
+      {!online && (
+        <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
+          <legend className="sr-only">How do you want to connect?</legend>
+          <div className="picks">
+            {choices.map((c) => (
+              // Each card is a region the person can work in; clicking anywhere marks it as their choice.
+              // biome-ignore lint/a11y/noStaticElementInteractions: the inner buttons carry keyboard access.
+              // biome-ignore lint/a11y/useKeyWithClickEvents: same as above.
+              <div key={c.id} className={`box pick${how === c.id ? " on" : ""}`} onClick={() => setHow(c.id)}>
+                <b>{c.title}</b>
+                {c.body}
+              </div>
+            ))}
+          </div>
+        </fieldset>
+      )}
 
       <div className="live">
-        <Lcd
-          size="sm"
-          live
-          lines={
-            online
-              ? [lcdSlug(status?.service ?? project?.name ?? "YOUR APP"), "IS ONLINE"]
-              : ["WAITING FOR", "YOUR APP"]
-          }
-        />
         <div>
           {online ? (
-            <>
-              <b>We can see your app.</b>
-              <p className="muted">
-                {status && status.found.length > 0 ? `Found: ${status.found.join(", ")}. ` : ""}Nothing to set up.
-              </p>
-            </>
+            <p className="muted" style={{ margin: 0 }}>
+              {foundLine(project?.name ?? null, status)}
+            </p>
           ) : (
             <>
-              <b>Waiting for your app to say hello.</b>
-              <p className="muted">This updates by itself as soon as your app sends its first signal.</p>
+              {cli ? (
+                <p className="muted" style={{ margin: 0 }}>
+                  {connectedLine(cli)}
+                  {cli.repo ? ` from ${cli.repo}` : ""}. Deploy as usual; this updates when the first one checks in.
+                </p>
+              ) : (
+                <p className="muted" style={{ margin: 0 }}>
+                  Updates by itself when your app sends its first signal.
+                </p>
+              )}
               {error && <ErrorNote error={error} />}
             </>
           )}
@@ -237,9 +332,14 @@ export function SetupConnect() {
 
 const CHANNEL_CHOICES: Array<{ kinds: ChannelKind[]; title: string; detail: string }> = [
   { kinds: ["push_ios", "push_android"], title: "Pagerless phone app", detail: "Rings even on silent" },
-  { kinds: ["call"], title: "Phone call", detail: "If you don't tap within 5 minutes · uses your Twilio" },
+  { kinds: ["call"], title: "Phone call", detail: "If no tap in 5 min · your Twilio" },
   { kinds: ["slack", "telegram"], title: "Slack or Telegram", detail: "For things that can wait" },
 ];
+
+/** What a channel gets when turned on: calls only wake, the phone app wakes and tells, the rest tell. */
+export function defaultLevels(kind: ChannelKind): Channel["levels"] {
+  return kind === "call" ? ["wake"] : kind.startsWith("push") ? ["wake", "tell"] : ["tell"];
+}
 
 function channelOn(c: Channel): boolean {
   return c.levels.length > 0;
@@ -247,18 +347,15 @@ function channelOn(c: Channel): boolean {
 
 export function SetupPeople() {
   const navigate = useNavigate();
+  const people = useResource((a) => a.people());
   return (
-    <SetupFrame step={2} title="Who should we wake?">
-      <div className="two">
-        <PeopleList />
-        <div>
-          <h2 className="h3" style={{ marginTop: 0 }}>
-            How should we reach you?
-          </h2>
-          <ChannelList />
-        </div>
-      </div>
-      <div className="btn-row" style={{ marginTop: 20 }}>
+    <SetupFrame
+      step={2}
+      title="Who should we wake?"
+      pager={people.status === "ok" ? peoplePager(people.data) : LOADING_PAGER}
+    >
+      <PeopleAndChannels />
+      <div className="btn-row" style={{ marginTop: "var(--s5)" }}>
         <button type="button" className="btn alt" onClick={() => navigate("/setup")}>
           Back
         </button>
@@ -267,6 +364,26 @@ export function SetupPeople() {
         </button>
       </div>
     </SetupFrame>
+  );
+}
+
+/** People in call order beside how we reach them: two columns, same headings, same top edge. */
+export function PeopleAndChannels() {
+  return (
+    <div className="two">
+      <section aria-labelledby="who-h">
+        <h2 id="who-h" className="h3" style={{ marginTop: 0 }}>
+          In this order
+        </h2>
+        <PeopleList />
+      </section>
+      <section aria-labelledby="how-h">
+        <h2 id="how-h" className="h3" style={{ marginTop: 0 }}>
+          How we reach you
+        </h2>
+        <ChannelList />
+      </section>
+    </div>
   );
 }
 
@@ -279,6 +396,8 @@ export function PeopleList() {
   const [email, setEmail] = useState("");
   const [err, setErr] = useState<Error | null>(null);
   const [savingKey, setSavingKey] = useState(false);
+  // Re-read after saving, so the row updates without a reload.
+  const [savedHere, setSavedHere] = useState(0);
 
   async function invite(e: FormEvent) {
     e.preventDefault();
@@ -298,8 +417,9 @@ export function PeopleList() {
     setSavingKey(true);
     setErr(null);
     try {
-      const options = await api.passkeyRegisterOptions();
-      await api.passkeyRegisterVerify(await passkey.register(options));
+      if (me.status !== "ok") return;
+      await savePasskeyHere(api, passkey, me.data.person.id);
+      setSavedHere((n) => n + 1);
       me.reload();
     } catch (x) {
       setErr(x instanceof Error ? x : new Error(String(x)));
@@ -313,10 +433,12 @@ export function PeopleList() {
   const sorted = [...people.data].sort((a, b) => a.order - b.order);
   const myId = me.status === "ok" ? me.data.person.id : null;
   const first = sorted[0];
+  // The server only knows "has a passkey somewhere"; only this browser knows if one is here (bug e).
+  const here = myId !== null && savedHere >= 0 && passkeyHere(myId);
 
   return (
     <div>
-      <ul className="box" style={{ listStyle: "none", padding: 0, margin: 0 }}>
+      <ul className="box list">
         {sorted.map((p, i) => (
           <li key={p.id} className="row">
             <span className="av" aria-hidden="true">
@@ -325,14 +447,25 @@ export function PeopleList() {
             <div>
               <b>{p.name}</b>
               <p className="muted">
-                {i === 0 ? "First" : `If ${first?.name ?? "they"} doesn't answer in 10 minutes`}
-                {p.id === myId && me.status === "ok" && me.data.hasPasskey ? " · passkey saved" : ""}
+                {i === 0 ? "First" : `If ${first?.name ?? "they"} doesn't answer in 10 min`}
+                {p.id === myId && me.status === "ok"
+                  ? here
+                    ? " · passkey on this device"
+                    : me.data.hasPasskey
+                      ? " · passkey on another device"
+                      : " · no passkey yet"
+                  : ""}
               </p>
             </div>
             {p.id === myId && me.status === "ok" ? (
               // Always offered: people approve from several devices, and a passkey lives on one device.
-              <button type="button" className="btn sm" onClick={savePasskey} disabled={savingKey}>
-                {savingKey ? "Waiting…" : me.data.hasPasskey ? "Add a passkey for this device" : "Save a passkey"}
+              <button
+                type="button"
+                className={`btn sm${here ? " alt" : ""}`}
+                onClick={savePasskey}
+                disabled={savingKey}
+              >
+                {savingKey ? "Waiting…" : here ? "Add another device" : "Add one for this device"}
               </button>
             ) : (
               <span className={`st${p.id === myId || p.role === "owner" ? " ok" : ""}`}>
@@ -397,13 +530,7 @@ export function ChannelList() {
     try {
       for (const c of matching) {
         // Turning a channel off keeps its setup; it just stops receiving alerts.
-        const levels: Channel["levels"] = on
-          ? c.kind === "call"
-            ? ["wake"]
-            : c.kind.startsWith("push")
-              ? ["wake", "tell"]
-              : ["tell"]
-          : [];
+        const levels: Channel["levels"] = on ? defaultLevels(c.kind) : [];
         await api.saveChannel({ ...c, levels });
       }
       channels.reload();
@@ -414,7 +541,7 @@ export function ChannelList() {
 
   return (
     <div>
-      <ul className="box" style={{ listStyle: "none", padding: 0, margin: 0 }}>
+      <ul className="box list">
         {CHANNEL_CHOICES.map((choice) => {
           const matching = channels.data.filter((c) => choice.kinds.includes(c.kind));
           const on = matching.some(channelOn);
@@ -450,17 +577,30 @@ const PRESET_CARDS: Array<{ id: PolicyPreset; title: string; body: string; rec?:
   {
     id: "balanced",
     title: "Balanced",
-    body: "Small safe fixes alone (restart, add capacity). Ask me before undoing an update or touching payments.",
+    body: "Restart and add capacity alone. Ask before undoing an update or touching payments.",
     rec: true,
   },
   { id: "handsoff", title: "Hands-off", body: "Fix anything that can be undone. Tell me after." },
 ];
 
-/** Which preset the current rules equal, if any. */
-export function presetOf(rules: ReadonlyArray<{ kind: string; mode: string }>): PolicyPreset | null {
-  const key = (rs: ReadonlyArray<{ kind: string; mode: string }>) =>
-    rs
-      .map((r) => `${r.kind}:${r.mode}`)
+type RuleLike = { kind: string; mode: string; when?: { floor?: readonly string[] } };
+
+/**
+ * Which preset the current rules equal, if any. A rule scoped to a floor signal that says the same as the
+ * kind's general rule (or the default "ask") changes nothing, so it doesn't break the match: switching a
+ * row away and back again still reads as the preset (bug 14).
+ */
+export function presetOf(rules: ReadonlyArray<RuleLike>): PolicyPreset | null {
+  const general = (rs: ReadonlyArray<RuleLike>, kind: string) =>
+    rs.find((r) => r.kind === kind && !r.when?.floor)?.mode ?? "ask";
+  const key = (rs: ReadonlyArray<RuleLike>) =>
+    [
+      ...new Set(
+        rs
+          .filter((r) => !(r.when?.floor && r.mode === general(rs, r.kind)))
+          .map((r) => `${r.kind}:${r.when?.floor ? `${[...r.when.floor].sort().join("+")}:` : ""}${r.mode}`),
+      ),
+    ]
       .sort()
       .join(",");
   const k = key(rules);
@@ -487,7 +627,7 @@ export function SetupHelper() {
   }
 
   return (
-    <SetupFrame step={3} title="How much can your helper do without asking?">
+    <SetupFrame step={3} title="How much can your helper do without asking?" pager={setupHelperPager(choice)}>
       <div className="picks" role="radiogroup" aria-label="How much can your helper do without asking?">
         {PRESET_CARDS.map((p) => (
           // biome-ignore lint/a11y/useSemanticElements: card-style radio; native inputs can't hold this layout.
@@ -527,14 +667,14 @@ export function SetupHelper() {
         ))}
       </div>
       <p className="note" style={{ marginTop: 14 }}>
-        You can change this for each kind of fix later. Your helper can never change it.
+        Change it per fix later. Only you can.
       </p>
       {err && <ErrorNote error={err} />}
       <div className="btn-row">
         <button type="button" className="btn alt" onClick={() => navigate("/setup/people")}>
           Back
         </button>
-        <button type="button" className="btn hot" onClick={finish} disabled={busy}>
+        <button type="button" className="btn" onClick={finish} disabled={busy}>
           {busy ? "Saving…" : "Finish, go to my dashboard"}
         </button>
       </div>

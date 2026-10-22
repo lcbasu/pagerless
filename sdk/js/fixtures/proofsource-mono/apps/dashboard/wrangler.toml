@@ -1,0 +1,4 @@
+# Cloudflare Pages config for the try.proofsource.co demo build (static, no backend).
+name = "try-proofsource"
+compatibility_date = "2024-09-01"
+pages_build_output_dir = "dist-demo"

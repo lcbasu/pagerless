@@ -1,0 +1,4 @@
+[project]
+name = "nightly-report"
+version = "0.1.0"
+dependencies = ["boto3"]

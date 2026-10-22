@@ -31,6 +31,14 @@ async function start(h: ReturnType<typeof harness>, provider: string) {
 }
 
 describe("OAuth sign-in (Google, GitHub) with PKCE and state", () => {
+  it("lists only the providers this server is set up for (regression: prod showed buttons that failed)", async () => {
+    const off = await harness().req("GET", "/v1/auth/oauth/providers");
+    expect(off.status).toBe(200);
+    expect(await off.json()).toEqual({ providers: [] });
+    const on = await harness({ oauth: true }).req("GET", "/v1/auth/oauth/providers");
+    expect(await on.json()).toEqual({ providers: ["google", "github"] });
+  });
+
   it("redirects with S256 PKCE and a state bound to a cookie", async () => {
     const h = harness({ oauth: true });
     const { loc, state } = await start(h, "google");

@@ -1,0 +1,4 @@
+---
+const orders = await getOrders();
+---
+<ul>{orders.map((o) => <li>{o.id}</li>)}</ul>

@@ -2,10 +2,13 @@ import { env } from "cloudflare:workers";
 import { FakeAccount } from "@pagerless/mcp/testing";
 import {
   AccountError,
+  type AccountSettings,
   type Action,
   type ApprovalChallenge,
   type ApprovalProof,
   type Channel,
+  type CheckInEdit,
+  type CheckInView,
   type DeliverApi,
   type DeliveryRequest,
   type DeliveryResult,
@@ -43,6 +46,50 @@ export class ApiFakeAccount extends FakeAccount {
   acks: Array<{ problemId: string; personId: string }> = [];
   stats: WeekStats | null = null;
   rpId = "localhost";
+  timeZone: string | null = null;
+  checkIns: CheckInView[] = [];
+
+  async listCheckIns(projectId?: string): Promise<CheckInView[]> {
+    return this.checkIns.filter((v) => projectId === undefined || v.projectId === projectId);
+  }
+
+  async setCheckIn(projectId: string, slug: string, edit: CheckInEdit, _personId: string): Promise<CheckInView> {
+    const view: CheckInView = {
+      projectId,
+      slug,
+      name: edit.name ?? slug,
+      expectEverySeconds: edit.expectEverySeconds ?? null,
+      cron: edit.cron ?? null,
+      tz: edit.tz ?? null,
+      graceSeconds: edit.graceSeconds ?? 300,
+      level: edit.level ?? "tell",
+      editedInApp: true,
+      paused: edit.paused ?? false,
+      createdAt: 0,
+      lastAt: null,
+      lastStatus: null,
+      lastDurationMs: null,
+      nextDueAt: null,
+      state: edit.paused ? "paused" : "new",
+      problemId: null,
+    };
+    this.checkIns = [...this.checkIns.filter((v) => !(v.projectId === projectId && v.slug === slug)), view];
+    return view;
+  }
+
+  async removeCheckIn(projectId: string, slug: string, _personId: string): Promise<void> {
+    const before = this.checkIns.length;
+    this.checkIns = this.checkIns.filter((v) => !(v.projectId === projectId && v.slug === slug));
+    if (this.checkIns.length === before) throw new AccountError("not_found", `check-in ${slug} not found`);
+  }
+
+  async getSettings(): Promise<AccountSettings> {
+    return { timeZone: this.timeZone };
+  }
+  async setTimeZone(timeZone: string, _personId: string): Promise<AccountSettings> {
+    this.timeZone = timeZone;
+    return { timeZone };
+  }
 
   override async listPeople(): Promise<Person[]> {
     return this.people;

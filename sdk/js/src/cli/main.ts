@@ -1,0 +1,31 @@
+import { hostname } from "node:os";
+import { basename, resolve } from "node:path";
+import { SDK_VERSION } from "../version.js";
+import { connect, parseArgs, USAGE } from "./connect.js";
+import { nodeFiles, nodeRunner, nodeTerm } from "./io.js";
+import { diskRepo } from "./repo.js";
+
+/** `npx pagerless …`. Exits with connect's code; unexpected errors print one line, never a key. */
+export async function main(argv: string[]): Promise<number> {
+  const parsed = parseArgs(argv, process.env);
+  if ("error" in parsed) {
+    process.stderr.write(`${parsed.error}\n`);
+    return 1;
+  }
+  if (parsed.command !== "connect") {
+    process.stdout.write(parsed.command === "help" ? USAGE : `${SDK_VERSION}\n`);
+    return 0;
+  }
+  const root = resolve(process.cwd());
+  return connect(parsed.args, {
+    root,
+    repoName: basename(root),
+    repo: diskRepo(root),
+    files: nodeFiles(root),
+    term: nodeTerm(),
+    run: nodeRunner,
+    fetch: (input, init) => fetch(input, init),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    hostname: hostname(),
+  });
+}

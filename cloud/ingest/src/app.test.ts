@@ -325,6 +325,51 @@ describe("rate limit", () => {
   });
 });
 
+describe("POST /v1/checkins/:slug", () => {
+  it("an empty body is an ok run", async () => {
+    const r = await call(post("/v1/checkins/Nightly-Backup", ""));
+    expect(r.status).toBe(202);
+    expect(queue.messages[0]?.event).toMatchObject({
+      type: "checkin",
+      id: "ci_uuid-1",
+      ts: clock,
+      checkin: { slug: "nightly-backup", status: "ok" },
+    });
+    expect(QueueMessage.safeParse(queue.messages[0]).success).toBe(true);
+  });
+
+  it("carries status, duration, message and the schedule", async () => {
+    const schedule = { cron: "30 3 * * *", tz: "Europe/London", graceSeconds: 900, level: "wake" };
+    const r = await call(
+      post("/v1/checkins/sync", {
+        status: "failed",
+        durationMs: 1234,
+        message: "disk full",
+        schedule,
+        id: "run-000001",
+      }),
+    );
+    expect(r.status).toBe(202);
+    expect(queue.messages[0]?.event).toMatchObject({
+      id: "run-000001",
+      checkin: { slug: "sync", status: "failed", durationMs: 1234, message: "disk full", schedule },
+    });
+    // Same id again: counted once.
+    expect((await call(post("/v1/checkins/sync", { id: "run-000001" }))).body).toMatchObject({ duplicates: 1 });
+  });
+
+  it("rejects a bad name, a bad schedule and a missing key", async () => {
+    expect((await call(post("/v1/checkins/-bad", {}))).status).toBe(400);
+    expect((await call(post("/v1/checkins/a/b", {}))).status).toBe(404);
+    expect((await call(post("/v1/checkins/", {}))).status).toBe(404);
+    const bad = await call(post("/v1/checkins/sync", { schedule: { cron: "every day" } }));
+    expect(bad.status).toBe(400);
+    expect(bad.body.issues).toBeDefined();
+    expect((await call(post("/v1/checkins/sync", {}, { authorization: "" }))).status).toBe(401);
+    expect(queue.messages).toHaveLength(0);
+  });
+});
+
 describe("POST /v1/heartbeat", () => {
   it("accepts a JSON body", async () => {
     const r = await call(post("/v1/heartbeat", { service: "cron-nightly", env: "staging", release: "v7" }));
@@ -450,15 +495,122 @@ describe("OTLP", () => {
     expect(r.status).toBe(400);
   });
 
-  it("415 for protobuf with a hint to switch to http/json", async () => {
+  it("protobuf is read on OTLP paths (empty answer = full success) and refused elsewhere", async () => {
+    const proto = { "content-type": "application/x-protobuf" };
+    const ok = await app.fetch(post("/v1/otlp/v1/traces", new Uint8Array([10, 0]), proto), testEnv);
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get("content-type")).toBe("application/x-protobuf");
+    expect((await ok.arrayBuffer()).byteLength).toBe(0);
+    expect((await call(post("/v1/events", new Uint8Array([10, 0]), proto))).status).toBe(415);
+  });
+
+  it("400 for a protobuf body that is not an OTLP message", async () => {
     const r = await call(
-      post("/v1/otlp/v1/traces", new Uint8Array([10, 0]), { "content-type": "application/x-protobuf" }),
+      post("/v1/otlp/v1/logs", new Uint8Array([10, 9, 1]), { "content-type": "application/x-protobuf" }),
     );
-    expect(r.status).toBe(415);
-    expect(r.body.error).toMatch(/OTEL_EXPORTER_OTLP_PROTOCOL=http\/json/);
+    expect(r.status).toBe(400);
+    expect(r.body.error).toMatch(/Not a valid OTLP logs protobuf/);
   });
 
   it("401 applies to OTLP too", async () => {
     expect((await call(post("/v1/otlp/v1/logs", logs, { authorization: "Bearer nope" }))).status).toBe(401);
+  });
+});
+
+describe("client keys (apps on people's devices)", () => {
+  const CLIENT = "pl_pub_test_client_0001";
+  const fromPhone = (path: string, body: unknown, ip = "203.0.113.7") =>
+    post(path, body, {
+      authorization: `Bearer ${CLIENT}`,
+      "cf-connecting-ip": ip,
+    });
+
+  beforeEach(async () => {
+    await putKey(env.KEYS, CLIENT, { ...RECORD, kind: "client" });
+  });
+
+  it("sends errors, custom events and metrics", async () => {
+    const r = await call(
+      fromPhone("/v1/events", {
+        events: [
+          event(),
+          event({
+            type: "custom",
+            title: "Checkout stuck",
+            severity: "tell",
+            error: undefined,
+          }),
+          event({
+            type: "metric",
+            metric: { name: "cold_start_ms", value: 812 },
+            error: undefined,
+          }),
+        ],
+      }),
+    );
+    expect(r.status).toBe(202);
+    expect(queue.messages).toHaveLength(3);
+  });
+
+  it("can't wake anyone by itself: a custom wake arrives as tell", async () => {
+    const r = await call(
+      fromPhone("/v1/events", {
+        events: [event({ type: "custom", title: "x", severity: "wake" })],
+      }),
+    );
+    expect(r.status).toBe(202);
+    expect(queue.messages[0]?.event.severity).toBe("tell");
+  });
+
+  it("refuses events that steer alerting, and queues nothing from that batch", async () => {
+    for (const type of ["heartbeat", "deploy", "resolve"] as const) {
+      const r = await call(
+        fromPhone("/v1/events", {
+          events: [event(), event({ type, error: undefined })],
+        }),
+      );
+      expect(r.status).toBe(400);
+      expect(JSON.stringify(r.body.issues)).toContain("events.1.type");
+    }
+    expect(queue.messages).toHaveLength(0);
+  });
+
+  it("works only on /v1/events", async () => {
+    for (const path of ["/v1/heartbeat", "/v1/checkins/nightly", "/v1/otlp/v1/logs"]) {
+      const r = await call(fromPhone(path, { service: "web" }));
+      expect(r.status, path).toBe(403);
+      expect(String(r.body.error)).toContain("client key");
+    }
+    expect(queue.messages).toHaveLength(0);
+  });
+
+  it("rate-limits per device, not per key", async () => {
+    app = createIngest({
+      now: () => clock,
+      randomId: () => "x",
+      limiter: () =>
+        tokenBucketLimiter({
+          now: () => clock,
+          capacity: 1,
+          refillPerSecond: 0.001,
+        }),
+    });
+    expect((await call(fromPhone("/v1/events", { events: [event()] }, "198.51.100.1"))).status).toBe(202);
+    expect((await call(fromPhone("/v1/events", { events: [event()] }, "198.51.100.1"))).status).toBe(429);
+    // Another phone with the same app is unaffected.
+    expect((await call(fromPhone("/v1/events", { events: [event()] }, "198.51.100.2"))).status).toBe(202);
+  });
+
+  it("server keys keep every path", async () => {
+    expect((await call(post("/v1/heartbeat", { service: "web" }))).status).toBe(202);
+    expect(
+      (
+        await call(
+          post("/v1/events", {
+            events: [event({ type: "deploy", error: undefined })],
+          }),
+        )
+      ).status,
+    ).toBe(202);
   });
 });

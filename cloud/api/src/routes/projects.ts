@@ -1,8 +1,14 @@
 import {
+  CheckInEdit,
+  CheckInSlug,
+  CLIENT_KEY_PREFIX,
+  CreateIngestKeyBody,
   type HeartbeatStatus,
+  HookSource,
   hashIngestKey,
   IdPrefix,
-  type IngestKeyRecord,
+  type IngestKeyKind,
+  IngestKeyRecord,
   type ProjectStatusView,
   type ProjectView,
   type WeeklyView,
@@ -130,6 +136,41 @@ projects.patch("/:id", async (c) => {
   return c.json({ project: p });
 });
 
+// ------------------------------------------------------------------ scheduled-job check-ins
+
+/** The app's check-ins: name, last run, next due, state. Jobs appear on their first check-in. */
+projects.get("/:id/checkins", async (c) => {
+  const a = await requireAccount(c);
+  const p = await c.var.deps.directory.getProject(a.accountId, c.req.param("id"));
+  if (!p) throw notFound("We couldn't find this app.");
+  const checkins = await upstream(c, "load scheduled jobs", () => c.var.deps.account(a.accountId).listCheckIns(p.id));
+  return c.json({ checkins });
+});
+
+/** Creates or edits a check-in. From then on the schedule the SDK sends no longer changes it. */
+projects.put("/:id/checkins/:slug", async (c) => {
+  const a = await requireAccount(c, { ownerOnly: true });
+  const slug = CheckInSlug.safeParse(c.req.param("slug"));
+  if (!slug.success) throw notFound("We couldn't find this job.");
+  const edit = await readJson(c, CheckInEdit);
+  const p = await c.var.deps.directory.getProject(a.accountId, c.req.param("id"));
+  if (!p) throw notFound("We couldn't find this app.");
+  const checkin = await upstream(c, "save this job", () =>
+    c.var.deps.account(a.accountId).setCheckIn(p.id, slug.data, edit, a.actor),
+  );
+  return c.json({ checkin });
+});
+
+projects.delete("/:id/checkins/:slug", async (c) => {
+  const a = await requireAccount(c, { ownerOnly: true });
+  const p = await c.var.deps.directory.getProject(a.accountId, c.req.param("id"));
+  if (!p) throw notFound("We couldn't find this app.");
+  await upstream(c, "stop watching this job", () =>
+    c.var.deps.account(a.accountId).removeCheckIn(p.id, c.req.param("slug"), a.actor),
+  );
+  return c.json({ removed: true });
+});
+
 // ------------------------------------------------------------------ ingest keys (write-only, per project)
 
 projects.get("/:id/keys", async (c) => {
@@ -142,13 +183,19 @@ projects.get("/:id/keys", async (c) => {
  * Mints an ingest key for a project. KV first: if it fails nothing was shown to anyone, and no
  * listed key is unusable. Only sha256(key) is kept; the raw key is returned once.
  */
-export async function mintIngestKey(c: Ctx, a: AccountCtx, projectId: string) {
+export async function mintIngestKey(c: Ctx, a: AccountCtx, projectId: string, kind: IngestKeyKind = "server") {
   const deps = c.var.deps;
   const at = deps.now();
-  const key = `${INGEST_KEY_PREFIX}${hex(deps.random(16))}`;
+  const key = `${kind === "client" ? CLIENT_KEY_PREFIX : INGEST_KEY_PREFIX}${hex(deps.random(16))}`;
   const keyId = newId(IdPrefix.key, at, deps.random);
   const hash = await hashIngestKey(key);
-  const record: IngestKeyRecord = { accountId: a.accountId, projectId, revoked: false, keyId };
+  const record: IngestKeyRecord = {
+    accountId: a.accountId,
+    projectId,
+    revoked: false,
+    keyId,
+    ...(kind === "client" ? { kind } : {}),
+  };
   await upstream(c, "create the key", () => deps.keys.put(hash, JSON.stringify(record)));
   await deps.directory.createIngestKey({
     id: keyId,
@@ -159,14 +206,17 @@ export async function mintIngestKey(c: Ctx, a: AccountCtx, projectId: string) {
     createdBy: a.actor,
     at,
   });
-  return { key, id: keyId, projectId, last4: key.slice(-4), createdAt: at };
+  return { key, id: keyId, projectId, last4: key.slice(-4), createdAt: at, kind };
 }
 
 projects.post("/:id/keys", async (c) => {
   const a = await requireAccount(c, { ownerOnly: true });
   const projectId = c.req.param("id");
   if (!(await c.var.deps.directory.getProject(a.accountId, projectId))) throw notFound("We couldn't find this app.");
-  return c.json(await mintIngestKey(c, a, projectId), 201);
+  // No body (older clients) is a server key.
+  const { kind } =
+    (await c.req.text()).trim() === "" ? { kind: "server" as const } : await readJson(c, CreateIngestKeyBody);
+  return c.json(await mintIngestKey(c, a, projectId, kind), 201);
 });
 
 projects.delete("/:id/keys/:keyId", async (c) => {
@@ -183,6 +233,41 @@ projects.delete("/:id/keys/:keyId", async (c) => {
   await upstream(c, "turn off the key", () => deps.keys.put(r.hash, JSON.stringify(record)));
   return c.json({ revoked: true, stopsWithinS: REVOKE_PROPAGATION_S });
 });
+
+// ------------------------------------------------------------------ webhook signing secrets, per key and tool
+
+const HookSecretBody = z.object({ secret: z.string().trim().min(8).max(256) });
+
+/**
+ * Saves (or, with null, removes) a tool's signing secret on an ingest key: Stripe's whsec_…,
+ * Sentry's client secret, or one the owner chose for GitHub, Grafana, Checkly or generic. Ingest
+ * then refuses deliveries for that tool that are not signed with it. Write-only: never echoed.
+ */
+async function setHookSecret(c: Ctx, secret: string | null) {
+  const a = await requireAccount(c, { ownerOnly: true });
+  const deps = c.var.deps;
+  const source = HookSource.safeParse(c.req.param("source"));
+  if (!source.success) throw notFound("Pagerless does not know this tool.");
+  const k = await deps.directory.getIngestKey(a.accountId, c.req.param("keyId") ?? "");
+  if (!k || k.projectId !== c.req.param("id")) throw notFound("We couldn't find this key.");
+  if (k.revokedAt !== null) throw new ApiError("conflict", "This key is turned off. Use a current key.");
+  const raw = await upstream(c, "read the key", () => deps.keys.get(k.hash));
+  const current = IngestKeyRecord.safeParse(raw === null ? null : JSON.parse(raw));
+  if (!current.success) throw new ApiError("internal", "This key could not be read. Create a new key.");
+  const hookSecrets = { ...current.data.hookSecrets };
+  if (secret === null) delete hookSecrets[source.data];
+  else hookSecrets[source.data] = secret;
+  const { hookSecrets: _old, ...rest } = current.data;
+  const next: IngestKeyRecord = Object.keys(hookSecrets).length > 0 ? { ...rest, hookSecrets } : rest;
+  await upstream(c, "save the secret", () => deps.keys.put(k.hash, JSON.stringify(next)));
+  return c.json({ source: source.data, saved: secret !== null, takesEffectWithinS: REVOKE_PROPAGATION_S });
+}
+
+projects.put("/:id/keys/:keyId/hook-secrets/:source", async (c) => {
+  const { secret } = await readJson(c, HookSecretBody);
+  return setHookSecret(c, secret);
+});
+projects.delete("/:id/keys/:keyId/hook-secrets/:source", (c) => setHookSecret(c, null));
 
 // ------------------------------------------------------------------ API tokens for agents (MCP + REST)
 

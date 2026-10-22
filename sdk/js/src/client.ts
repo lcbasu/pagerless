@@ -12,6 +12,14 @@ export interface ClientDeps {
   random: () => number;
   /** Event ids. Default: crypto.randomUUID, else hex from `random`. */
   id?: () => string;
+  /** Persisted queues (browser extensions): byte cap and a change hook; see TransportOptions. */
+  maxQueueBytes?: number;
+  onQueueChange?: () => void;
+  /**
+   * Report the drop count as tag `dropped` on the next error or custom event (for clients without
+   * heartbeats, which otherwise carry it). Default false.
+   */
+  droppedOnEvents?: boolean;
 }
 
 export interface HttpRecord {
@@ -189,13 +197,16 @@ export class Client {
       maxQueue: config.maxQueue,
       timeoutMs: config.timeoutMs,
       warn: (m) => this.warn(m),
+      browser: config.runtime === "browser" || config.runtime === "extension",
+      ...(deps.maxQueueBytes !== undefined ? { maxBytes: deps.maxQueueBytes } : {}),
+      ...(deps.onQueueChange ? { onChange: deps.onQueueChange } : {}),
     });
   }
 
   /** First heartbeat, a deploy marker when the release is known, and timers when the runtime allows. */
   start(): void {
     this.guard("start", () => {
-      this.push(this.heartbeat());
+      if (this.config.heartbeat) this.push(this.heartbeat());
       const release = this.config.release;
       if (this.config.deployMarker && release) {
         const deploy = this.build({ type: "deploy", title: `Deployed ${release}` });
@@ -302,7 +313,7 @@ export class Client {
       const counts = this.grouper.tick(now, force);
       for (const c of counts) this.push(this.fromWindow(c));
       for (const s of this.http.tick(now, force)) this.push(this.fromRoute(s));
-      if (now - this.lastHeartbeat >= this.config.heartbeatMs) {
+      if (this.config.heartbeat && now - this.lastHeartbeat >= this.config.heartbeatMs) {
         this.lastHeartbeat = now;
         this.push(this.heartbeat());
       }
@@ -319,6 +330,17 @@ export class Client {
     }
   }
 
+  /**
+   * The page or app is going away (pagehide, app to background): closes the open windows and starts
+   * sending everything now, in requests that outlive the page. Returns at once; never throws.
+   */
+  sendAllNow(): void {
+    this.guard("sendAllNow", () => {
+      this.tick(true);
+      this.transport.sendAllNow();
+    });
+  }
+
   /** Reports the current window and sends it; then stops timers. Safe to call more than once. */
   close(timeoutMs = 2000): Promise<boolean> {
     try {
@@ -332,6 +354,37 @@ export class Client {
     } catch {
       return Promise.resolve(false);
     }
+  }
+
+  /** Everything waiting to send, for a persisted copy. */
+  queueSnapshot(): OutgoingEvent[] {
+    return this.transport.snapshot();
+  }
+
+  /** Puts events saved by an earlier run back in the queue (see Transport.restore). Never throws. */
+  restoreQueue(events: readonly OutgoingEvent[], dropped = 0): void {
+    this.guard("restoreQueue", () => this.transport.restore(events, dropped));
+  }
+
+  /**
+   * Queues events that were already built, scrubbed and checked elsewhere (an extension's content
+   * script hands its events to the background). They skip grouping and beforeSend. Never throws.
+   */
+  forward(events: readonly OutgoingEvent[]): void {
+    this.guard("forward", () => {
+      for (const ev of events) this.transport.enqueue(ev);
+      this.scheduleFlush();
+    });
+  }
+
+  /** Turns this client off without sending anything: timers stop and the queue is emptied. */
+  discard(): void {
+    this.guard("discard", () => {
+      this.closed = true;
+      if (this.interval !== undefined) clearInterval(this.interval);
+      if (this.soon !== undefined) clearTimeout(this.soon);
+      this.transport.clear();
+    });
   }
 
   get stats(): ClientStats {
@@ -447,7 +500,11 @@ export class Client {
         ev = event;
       }
     }
-    if (ev) this.transport.enqueue(ev);
+    if (!ev) return;
+    if (this.deps.droppedOnEvents && (ev.type === "error" || ev.type === "custom") && this.transport.dropped > 0) {
+      ev = { ...ev, tags: { ...ev.tags, dropped: String(this.transport.takeDropped()) } };
+    }
+    this.transport.enqueue(ev);
   }
 
   private scheduleFlush(): void {

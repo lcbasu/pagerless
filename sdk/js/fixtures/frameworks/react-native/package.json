@@ -1,0 +1,11 @@
+{
+  "name": "bare-app",
+  "private": true,
+  "scripts": {
+    "start": "react-native start"
+  },
+  "dependencies": {
+    "react": "19.0.0",
+    "react-native": "0.79.0"
+  }
+}

@@ -1,4 +1,5 @@
 import { lcdText } from "../lib/format";
+import { Wordmark } from "./Wordmark";
 
 type LcdProps = {
   lines: string[];
@@ -36,13 +37,14 @@ export type Tone = "red" | "amber" | "green" | "off";
 
 /** The signature: a pager device around an LCD, with the status light. At most one per screen. */
 export function Pager({
-  brand = "PAGERLESS",
+  brand,
   lines,
   tone = "green",
   size = "md",
   live,
   hotKey,
 }: {
+  /** Another maker's label (the 1996 pager on the landing page); ours is the engraved wordmark. */
   brand?: string;
   lines: string[];
   tone?: Tone;
@@ -55,7 +57,7 @@ export function Pager({
   return (
     <div className={`pager tone-${t}${size === "sm" ? " sm" : ""}`} data-tone={t}>
       <div className="brand" aria-hidden="true">
-        {brand}
+        {brand ?? <Wordmark variant="engraved" />}
       </div>
       <Lcd lines={lines} live={live} />
       <div className="keys" aria-hidden="true">

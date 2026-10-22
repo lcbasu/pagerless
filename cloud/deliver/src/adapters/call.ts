@@ -43,7 +43,7 @@ export function callbackUrl(apiBase: string, path: string, req: DeliveryRequest)
   return u.toString();
 }
 
-const INTRO = "This is Pagerless.";
+const INTRO = "Pagerless.";
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
@@ -52,7 +52,8 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  */
 export function callBody(title: string, body: string): string {
   let b = speakable(body);
-  b = b.replace(new RegExp(`^${escapeRe(INTRO)}\\s*`, "i"), "");
+  // Older callers wrote the long intro ("This is Pagerless."); strip either.
+  b = b.replace(/^(?:This is )?Pagerless\.\s*/i, "");
   const t = speakable(title).replace(/\.+$/, "");
   if (t) b = b.replace(new RegExp(`^${escapeRe(t)}\\.?\\s*`, "i"), "");
   return b.replace(/\s*Press 1\b[^.]*\.?\s*$/i, "").trim();
@@ -64,7 +65,7 @@ export function callBody(title: string, body: string): string {
  */
 export function buildTwiml(req: DeliveryRequest, gatherUrl: string): string {
   const isTest = req.problemId === TEST_PROBLEM_ID;
-  const prompt = isTest ? "Press 1 to confirm you heard this." : "Press 1 if you are on it.";
+  const prompt = isTest ? "Press 1 to confirm you heard this." : "Press 1 if you're on it.";
   const title = speakable(req.title).replace(/\.+$/, "");
   const body = callBody(req.title, req.body);
   const spoken = clip(speakable(`${INTRO} ${title}. ${body}`), Limits.callSpoken);

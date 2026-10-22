@@ -3,11 +3,16 @@ import { createDecide } from "@pagerless/decide";
 import {
   type AccountAlertsApi,
   type AccountApi,
+  type AccountCheckInsApi,
   type AccountConnectionsApi,
   AccountError,
+  type AccountEscalationApi,
   type AccountPasskeysApi,
   type AccountProblemsApi,
+  type AccountProjectNamesApi,
   type AccountSecretsApi,
+  type AccountSettings,
+  type AccountSettingsApi,
   type AccountStatusApi,
   type AccountTrafficApi,
   type Action,
@@ -23,14 +28,20 @@ import {
   type AuditEntry,
   Channel,
   ChannelKind,
+  CheckInEdit,
+  CheckInSlug,
+  type CheckInView,
+  checkInName,
   type DecideInput,
   type Decider,
   type Decision,
   type DeliveryRecord,
   type DiagnoseInput,
   Diagnosis,
+  type EscalationClaim,
   evaluatePolicy,
   type FloorKind,
+  followingCheckInDue,
   type HeartbeatStatus,
   type Helper,
   HostConnection,
@@ -38,6 +49,7 @@ import {
   type HumanQuestion,
   type IngestEvent,
   type IngestResult,
+  nextCheckInDue,
   PasskeyCredential,
   Person,
   PolicyPreset,
@@ -54,12 +66,26 @@ import {
   QueueMessage,
   SECRET_REF_RE,
   type TimelineItem,
+  TimeZone,
   Timing,
   type WeekStats,
   WorkflowIds,
   whyNotReportable,
 } from "@pagerless/schema";
 import { appendAudit, readAudit, verifyChain } from "./audit.js";
+import {
+  type CheckInRow,
+  checkInKey,
+  failedRunText,
+  failedTitle,
+  levelReason,
+  MAX_CHECKINS_PER_PROJECT,
+  missedAgainText,
+  missedTitle,
+  ranText,
+  timingOf,
+  toCheckInView,
+} from "./checkins.js";
 import { migrate } from "./db.js";
 import { decideSafely, rulesDecider } from "./decider.js";
 import type { Env } from "./env.js";
@@ -93,6 +119,7 @@ import {
   Floor,
   fingerprintOf,
   floorKey,
+  floorMinimum,
   http5xxOverThreshold,
   is5xx,
   isErrorLike,
@@ -105,6 +132,7 @@ import {
   patternKey,
   patternTitle,
   paymentsOverThreshold,
+  paymentsShareBelowFloor,
   rollCounter,
   silentKey,
   windowCount,
@@ -182,11 +210,15 @@ export class AccountDO
   implements
     AccountApi,
     AgentLoopApi,
+    AccountCheckInsApi,
     AccountPasskeysApi,
     AccountSecretsApi,
     AccountConnectionsApi,
     AccountProblemsApi,
     AccountAlertsApi,
+    AccountEscalationApi,
+    AccountSettingsApi,
+    AccountProjectNamesApi,
     AccountStatusApi,
     AccountTrafficApi
 {
@@ -195,6 +227,8 @@ export class AccountDO
   now: () => number = () => Date.now();
   random: Random = cryptoRandom;
   decider: Decider | null = null;
+  /** What `ai()` built last and with which zone; injected (test) clients are never rebuilt. */
+  private aiBuilt: { zone: string | null; decider: Decider; helper: Helper } | null = null;
   helper: Helper | null = null;
   startWorkflow: WorkflowStarter = (binding, id, params) => this.startWorkflowDefault(binding, id, params);
   private draining: Promise<void> | null = null;
@@ -212,6 +246,14 @@ export class AccountDO
 
   /** Builds the decider and helper from @pagerless/decide; rules only if AI config is broken. */
   private ai(): { decider: Decider; helper: Helper | null } {
+    const zone = this.timeZone();
+    // The zone can come from alert settings or a channel, so rebuild when it changes.
+    const built0 = this.aiBuilt;
+    if (built0 && built0.zone !== zone) {
+      if (this.decider === built0.decider) this.decider = null;
+      if (this.helper === built0.helper) this.helper = null;
+      this.aiBuilt = null;
+    }
     if (this.decider) return { decider: this.decider, helper: this.helper };
     try {
       const meter = new SqlMeter(
@@ -219,9 +261,10 @@ export class AccountDO
         () => this.now(),
         this.envInt(this.env.AI_MONTHLY_ALLOWANCE_MICRO_USD, DEFAULT_MONTHLY_ALLOWANCE_MICRO_USD),
       );
-      const built = createDecide(this.env, { meter, now: () => this.now(), timeZone: this.timeZone() });
+      const built = createDecide(this.env, { meter, now: () => this.now(), timeZone: zone });
       this.decider = built.decider;
       this.helper = this.helper ?? built.helper;
+      this.aiBuilt = { zone, decider: built.decider, helper: built.helper };
     } catch (err) {
       console.error(JSON.stringify({ msg: "AI unavailable; rules only", error: errText(err) }));
       this.decider = rulesDecider;
@@ -229,29 +272,67 @@ export class AccountDO
     return { decider: this.decider, helper: this.helper };
   }
 
-  /** IANA time zone for plain-words times ("the 3:08 update"). Default UTC. */
-  private timeZone(): string {
-    return this.meta("time_zone") ?? "UTC";
+  /**
+   * IANA time zone for plain-words times ("the 3:08 update"): the account setting, else the quiet
+   * hours zone, else the first channel with a `tz`. Null when none is known: then text says "the
+   * latest update" or names UTC, never a bare UTC clock time that reads as local.
+   */
+  private timeZone(): string | null {
+    const candidates = [this.meta("time_zone"), this.storedQuietHoursZone(), ...this.channelZones()];
+    for (const tz of candidates) if (tz && isKnownZone(tz)) return tz;
+    return null;
   }
 
-  async getSettings(): Promise<{ timeZone: string }> {
+  private storedQuietHoursZone(): string | null {
+    const raw = this.meta("alert_settings");
+    if (!raw) return null;
+    try {
+      const parsed = AlertSettings.safeParse(JSON.parse(raw));
+      return parsed.success ? (parsed.data.quietHours?.tz ?? null) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private channelZones(): string[] {
+    const zones: string[] = [];
+    for (const r of this.rows<{ json: string }>("SELECT json FROM channels ORDER BY id")) {
+      try {
+        const tz = (JSON.parse(r.json) as { config?: Record<string, unknown> }).config?.tz;
+        if (typeof tz === "string" && tz.trim()) zones.push(tz.trim());
+      } catch {
+        // A broken row has no zone to offer; the rest still count.
+      }
+    }
+    return zones;
+  }
+
+  async getSettings(): Promise<AccountSettings> {
     return { timeZone: this.timeZone() };
   }
 
-  async setTimeZone(timeZone: string, personId: string): Promise<{ timeZone: string }> {
-    try {
-      new Intl.DateTimeFormat("en-US", { timeZone });
-    } catch {
-      throw new AccountError("invalid_input", `unknown time zone ${String(timeZone).slice(0, 60)}`);
-    }
+  async setTimeZone(timeZone: string, personId: string): Promise<AccountSettings> {
+    const parsed = TimeZone.safeParse(timeZone);
+    if (!parsed.success) throw new AccountError("invalid_input", `unknown time zone ${String(timeZone).slice(0, 60)}`);
     this.tx(() => {
-      this.setMeta("time_zone", timeZone);
-      this.audit_(personId, "settings.time_zone", { timeZone });
+      this.setMeta("time_zone", parsed.data);
+      this.audit_(personId, "settings.time_zone", { timeZone: parsed.data });
     });
-    // Rebuild the AI clients with the new zone on next use.
-    this.decider = null;
-    this.helper = null;
-    return { timeZone };
+    // ai() rebuilds its clients on next use: the resolved zone changed.
+    return { timeZone: parsed.data };
+  }
+
+  /** api copies the project's name here so alerts can say which app broke ("· Maya's Shop"). */
+  async setProjectName(projectId: string, name: string): Promise<void> {
+    const id = String(projectId).trim();
+    if (!id || id.length > 64) throw new AccountError("invalid_input", "project id must be 1-64 characters");
+    const clean = plainName(name);
+    if (clean) this.setMeta(`project_name:${id}`, clean);
+    else this.sql.exec("DELETE FROM meta WHERE k = ?", `project_name:${id}`);
+  }
+
+  async projectName(projectId: string): Promise<string | null> {
+    return this.meta(`project_name:${String(projectId).trim()}`);
   }
 
   async getAlertSettings(): Promise<AlertSettings> {
@@ -498,6 +579,8 @@ export class AccountDO
       return touched;
     }
 
+    if (e.type === "checkin") return this.recordCheckIn(projectId, e, at, touched) ? touched : null;
+
     if (e.type === "deploy") {
       if (!e.release) return null;
       const last = this.first<{ release: string }>(
@@ -518,6 +601,17 @@ export class AccountDO
         at,
       );
       this.audit_("system", "deploy.seen", { projectId, release: e.release.slice(0, 100), service: e.service });
+      return touched;
+    }
+
+    if (e.type === "resolve") {
+      // The source says it is healthy again (e.g. a CloudWatch alarm back to OK). Floors are never
+      // closed this way: only the pattern this fingerprint opened.
+      if (!e.fingerprint) return null;
+      const open = this.openProblemByKey(patternKey(projectId, e.fingerprint));
+      if (!open) return null;
+      this.resolveRow(open, "system", e.title ?? "The source says it is healthy again.");
+      touched.set(open.id, false);
       return touched;
     }
 
@@ -765,7 +859,10 @@ export class AccountDO
     let crossed: boolean;
     if (kind === "payments_failing") {
       const c = this.addToCounter(projectId, "payments", at, n);
-      crossed = paymentsOverThreshold(windowCount(c), windowCount(this.counter(projectId, "pay_req", at)));
+      const requests = windowCount(this.counter(projectId, "pay_req", at));
+      // C5: a payment failure wakes at once. The error-count threshold never delays the first wake;
+      // only request metrics proving a tiny failure share hold it back (then it is told, never logged).
+      crossed = paymentsOverThreshold(windowCount(c), requests) || !paymentsShareBelowFloor(windowCount(c), requests);
     } else {
       // Restarts proven by crashes (startup errors, process exits), never by deploy markers.
       const c = this.addToCounter(projectId, "crash_restarts", at, crashRestarts(e));
@@ -791,7 +888,14 @@ export class AccountDO
     n: number,
     fp: string | null,
     touched: Map<string, boolean>,
-    opts: { floor: FloorKind | null; severity?: Decision["level"] },
+    opts: {
+      floor: FloorKind | null;
+      severity?: Decision["level"];
+      /** Plain-words reason for a `severity` decision. */
+      reason?: string;
+      /** False: no helper diagnosis (nothing to diagnose, e.g. a job that didn't run). Default true. */
+      diagnose?: boolean;
+    },
   ): void {
     const now = this.now();
     let row = this.openProblemByKey(key);
@@ -806,7 +910,7 @@ export class AccountDO
               level: opts.severity,
               confidence: 1,
               decidedBy: "rules",
-              reason: `The app sent this with level ${opts.severity}`,
+              reason: opts.reason ?? `The app sent this with level ${opts.severity}`,
               floor: null,
             }
           : { level: "tell", confidence: 0.5, decidedBy: "rules", reason: "New problem; deciding", floor: null };
@@ -830,10 +934,12 @@ export class AccountDO
         floor: decision.floor,
       });
       this.event_(id, "opened", `Problem opened: ${title}`, { hot: decision.level === "wake", at });
+      if (opts.floor)
+        this.event_(id, "floor", `${FLOOR_TITLES[opts.floor]}: this always wakes someone`, { hot: true, at });
       if (decision.decidedBy === "floor" || opts.severity) {
         if (decision.level !== "log") {
           this.enqueueEscalate(id);
-          this.enqueueDiagnose(id);
+          if (opts.diagnose !== false) this.enqueueDiagnose(id);
         }
       } else {
         this.enqueue("decide", id, null, { problemId: id });
@@ -863,6 +969,10 @@ export class AccountDO
       at,
       row.id,
     );
+    if (!isNew) {
+      this.maybeRediagnose(row);
+      this.retryPlaceholderDiagnosis(row);
+    }
     const grouped = groupedMilestone(row.event_count, row.event_count + n);
     if (grouped !== null) this.event_(row.id, "grouped", groupedText(grouped), { at });
     const minute = Math.floor(at / 60_000) * 60_000;
@@ -953,7 +1063,7 @@ export class AccountDO
       case "question":
         return this.deliverQuestion(row.ref);
       case "diagnose":
-        return this.runDiagnose(row.ref);
+        return this.runDiagnose(row.ref, typeof payload.redo === "string" ? payload.redo : null);
       case "digest":
         return this.startWorkflow("DIGEST", row.workflow_id ?? row.ref, {
           accountId: this.accountId(),
@@ -978,6 +1088,7 @@ export class AccountDO
       decision = await rulesDecider.decide(input);
       decision = { ...decision, reason: "The decider failed; unsure means tell" };
     }
+    decision = floorMinimum(before.key, decision);
     this.tx(() => {
       const row = this.problemRow(problemId);
       const current = JSON.parse(row.decision) as Decision;
@@ -998,11 +1109,48 @@ export class AccountDO
     });
   }
 
-  /** Helper diagnosis for an escalated problem. The helper never throws; it returns "unavailable". */
-  private async runDiagnose(problemId: string): Promise<void> {
+  /**
+   * B4 (walkthrough, 22 Oct): a new update went out while a problem was still open after its fix
+   * failed; its errors joined the problem but nobody looked again, so Maya had nothing to tap. When
+   * errors arrive for an open problem whose fixes are all over (failed or done) and an update came
+   * after the last fix, diagnose once more for that update. Once per update. Call inside a transaction.
+   */
+  /** The first diagnosis was the placeholder: look once more when more errors arrive (C5). */
+  private retryPlaceholderDiagnosis(row: ProblemRow): void {
+    if (row.state === "resolved" || row.diagnosis === null || !isPlaceholderDiagnosis(row.diagnosis)) return;
+    const key = `rediagnosed:${row.id}:placeholder`;
+    if (this.meta(key) !== null) return;
+    this.setMeta(key, String(this.now()));
+    this.enqueue("diagnose", row.id, null, { problemId: row.id });
+  }
+
+  private maybeRediagnose(row: ProblemRow): void {
+    if (row.state !== "open" || row.diagnosis === null || isPlaceholderDiagnosis(row.diagnosis)) return;
+    const deploy = this.first<{ release: string; at: number }>(
+      "SELECT release, at FROM deploys WHERE project_id = ? ORDER BY at DESC LIMIT 1",
+      row.project_id,
+    );
+    if (!deploy) return;
+    const acts = this.rows<{ state: string; created_at: number }>(
+      "SELECT state, created_at FROM actions WHERE problem_id = ?",
+      row.id,
+    );
+    if (acts.length === 0 || acts.some((a) => a.state !== "failed" && a.state !== "done")) return;
+    if (deploy.at <= Math.max(...acts.map((a) => a.created_at))) return;
+    const key = `rediagnosed:${row.id}:${deploy.release}`;
+    if (this.meta(key) !== null) return;
+    this.setMeta(key, String(this.now()));
+    this.enqueue("diagnose", row.id, null, { problemId: row.id, redo: deploy.release });
+  }
+
+  /**
+   * Helper diagnosis for an escalated problem. The helper never throws; it returns "unavailable".
+   * `redo`: a new update came after the last fix failed (maybeRediagnose); replace the old diagnosis.
+   */
+  private async runDiagnose(problemId: string, redo: string | null = null): Promise<void> {
     const row = this.first<ProblemRow>("SELECT * FROM problems WHERE id = ?", problemId);
     if (!row || row.state === "resolved") return;
-    if (row.diagnosis !== null && !isPlaceholderDiagnosis(row.diagnosis)) return;
+    if (!redo && row.diagnosis !== null && !isPlaceholderDiagnosis(row.diagnosis)) return;
     const helper = this.ai().helper;
     if (!helper) return;
     const p = toProblem(row);
@@ -1019,8 +1167,9 @@ export class AccountDO
     if (!parsed.success) throw new Error("helper returned an invalid diagnosis");
     this.tx(() => {
       const current = this.problemRow(problemId);
-      if (current.diagnosis !== null && !isPlaceholderDiagnosis(current.diagnosis)) return;
-      // A second placeholder never overwrites the first: nothing new to show.
+      if (current.state === "resolved") return;
+      if (!redo && current.diagnosis !== null && !isPlaceholderDiagnosis(current.diagnosis)) return;
+      // A placeholder never overwrites a diagnosis: nothing new to show.
       if (current.diagnosis !== null && parsed.data.model === "none") return;
       this.landDiagnosis(current, parsed.data, "helper");
     });
@@ -1045,7 +1194,9 @@ export class AccountDO
       confidence: d.confidence,
       plan: d.plan.map((s) => s.kind),
     });
-    this.event_(problemId, "diagnosis", `Likely cause: ${d.what}`);
+    // The cause is `why`; `what` is the symptom, already in the title. A placeholder has no cause to name.
+    // The placeholder ("couldn't work out the cause") is not news: only a real cause goes on the timeline.
+    if (d.model !== "none") this.event_(problemId, "diagnosis", `Likely cause: ${d.why}`);
     // Each host fix the helper suggests becomes an action; policy decides alone / ask / never.
     for (const p of proposals) {
       const dup = this.first<{ id: string }>(
@@ -1232,6 +1383,8 @@ export class AccountDO
          AND x.state != 'resolved')`,
     );
     if (hb?.t != null) candidates.push(hb.t + this.silentAfterMs() + 1000);
+    const checkIn = this.first<{ t: number | null }>("SELECT MIN(alert_at) AS t FROM checkins WHERE paused = 0");
+    if (checkIn?.t != null) candidates.push(checkIn.t);
     let maint = Number(this.meta("next_maintenance_at") ?? 0);
     if (!maint) {
       maint = now + DAY_MS;
@@ -1250,6 +1403,7 @@ export class AccountDO
   override async alarm(): Promise<void> {
     await this.drainOutbox();
     this.checkSilent();
+    this.checkCheckIns();
     this.scheduleRecurring();
     await this.drainOutbox();
     const now = this.now();
@@ -1313,6 +1467,246 @@ export class AccountDO
         });
       }
     });
+  }
+
+  // ───────────────────────────── check-ins ─────────────────────────────
+
+  private checkInRow(projectId: string, slug: string): CheckInRow | null {
+    return this.first<CheckInRow>("SELECT * FROM checkins WHERE project_id = ? AND slug = ?", projectId, slug);
+  }
+
+  /** Sets the next expected run after `fromMs` (none while paused or unscheduled). Call inside a transaction. */
+  private rescheduleCheckIn(projectId: string, slug: string, fromMs: number): void {
+    const r = this.checkInRow(projectId, slug);
+    if (!r) return;
+    const due = r.paused === 1 ? null : nextCheckInDue(timingOf(r), fromMs, this.timeZone());
+    this.sql.exec(
+      "UPDATE checkins SET due_at = ?, alert_at = ? WHERE project_id = ? AND slug = ?",
+      due?.dueAt ?? null,
+      due?.alertAt ?? null,
+      projectId,
+      slug,
+    );
+  }
+
+  /**
+   * A scheduled job reported a run. The first report creates the check-in (with the SDK's schedule, if
+   * any); later ones keep the schedule in step unless a person edited it in the app. "ok" closes the
+   * job's open problem; "failed" opens one at once (or notes it on the open one: one page per outage).
+   * Returns false when the event can't be recorded.
+   */
+  private recordCheckIn(projectId: string, e: IngestEvent, at: number, touched: Map<string, boolean>): boolean {
+    const c = e.checkin;
+    if (!c) return false;
+    const s = c.schedule;
+    let row = this.checkInRow(projectId, c.slug);
+    if (!row) {
+      const n = this.first<{ n: number }>("SELECT COUNT(*) AS n FROM checkins WHERE project_id = ?", projectId)?.n ?? 0;
+      if (n >= MAX_CHECKINS_PER_PROJECT) {
+        console.error(JSON.stringify({ msg: "check-in limit reached; new job ignored", projectId, limit: n }));
+        return false;
+      }
+      this.sql.exec(
+        `INSERT INTO checkins (project_id, slug, name, every_s, cron, tz, grace_s, level, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        projectId,
+        c.slug,
+        scrub(s?.name ?? checkInName(c.slug), 100),
+        s?.expectEverySeconds ?? null,
+        s?.cron ?? null,
+        s?.tz ?? null,
+        s?.graceSeconds ?? null,
+        s?.level ?? "tell",
+        at,
+      );
+      this.audit_("system", "checkin.created", { projectId, slug: c.slug, scheduled: s !== undefined });
+    } else if (s && row.edited === 0) {
+      const next = {
+        name: scrub(s.name ?? row.name, 100),
+        every: s.expectEverySeconds ?? null,
+        cron: s.cron ?? null,
+        tz: s.tz ?? null,
+        grace: s.graceSeconds ?? null,
+        level: s.level ?? "tell",
+      };
+      const same =
+        next.name === row.name &&
+        next.every === row.every_s &&
+        next.cron === row.cron &&
+        next.tz === row.tz &&
+        next.grace === row.grace_s &&
+        next.level === row.level;
+      if (!same) {
+        this.sql.exec(
+          `UPDATE checkins SET name = ?, every_s = ?, cron = ?, tz = ?, grace_s = ?, level = ?
+           WHERE project_id = ? AND slug = ?`,
+          next.name,
+          next.every,
+          next.cron,
+          next.tz,
+          next.grace,
+          next.level,
+          projectId,
+          c.slug,
+        );
+        this.audit_("system", "checkin.schedule", { projectId, slug: c.slug, every: next.every, cron: next.cron });
+      }
+    }
+    this.sql.exec(
+      `UPDATE checkins SET last_at = ?, last_status = ?, last_duration_ms = ? WHERE project_id = ? AND slug = ?`,
+      at,
+      c.status,
+      c.durationMs ?? null,
+      projectId,
+      c.slug,
+    );
+    row = this.checkInRow(projectId, c.slug);
+    if (!row) return false;
+    const tz = this.timeZone();
+    const key = checkInKey(projectId, c.slug);
+    const open = this.openProblemByKey(key);
+    if (c.status === "ok") {
+      if (open) {
+        this.resolveRow(open, "system", ranText(at, tz, c.durationMs));
+        touched.set(open.id, false);
+      }
+    } else if (open) {
+      this.event_(open.id, "checkin_failed", failedRunText(at, tz, c.message), { hot: true, at });
+      if (!touched.has(open.id)) touched.set(open.id, false);
+    } else {
+      this.openOrUpdate(projectId, key, failedTitle(row.name), at, 1, null, touched, {
+        floor: null,
+        severity: row.level,
+        reason: levelReason(row.name, row.level),
+        diagnose: false,
+      });
+      const opened = this.openProblemByKey(key);
+      if (opened) this.event_(opened.id, "checkin_failed", failedRunText(at, tz, c.message), { hot: true, at });
+    }
+    this.rescheduleCheckIn(projectId, c.slug, at);
+    return true;
+  }
+
+  /**
+   * Calls a miss for every check-in whose next run is overdue past its grace: one problem per job. A job
+   * that misses again while its problem is open only gets a timeline line, never a second page.
+   */
+  checkCheckIns(): void {
+    const now = this.now();
+    const overdue = this.rows<CheckInRow>(
+      "SELECT * FROM checkins WHERE paused = 0 AND alert_at IS NOT NULL AND alert_at <= ?",
+      now,
+    );
+    if (overdue.length === 0) return;
+    const tz = this.timeZone();
+    this.tx(() => {
+      for (const r of overdue) {
+        const alertAt = r.alert_at ?? now;
+        const dueAt = r.due_at ?? alertAt;
+        const key = checkInKey(r.project_id, r.slug);
+        const open = this.openProblemByKey(key);
+        if (open) {
+          this.event_(open.id, "checkin_missed", missedAgainText(dueAt, tz, now), {
+            hot: true,
+            dedupe: `${key}:${dueAt}`,
+          });
+        } else {
+          this.openOrUpdate(r.project_id, key, missedTitle(r.name, dueAt, tz, now), now, 1, null, new Map(), {
+            floor: null,
+            severity: r.level,
+            reason: levelReason(r.name, r.level),
+            diagnose: false,
+          });
+        }
+        this.audit_("system", "checkin.missed", { projectId: r.project_id, slug: r.slug, dueAt });
+        const next = followingCheckInDue(timingOf(r), { dueAt, alertAt }, now, tz);
+        this.sql.exec(
+          "UPDATE checkins SET due_at = ?, alert_at = ? WHERE project_id = ? AND slug = ?",
+          next?.dueAt ?? null,
+          next?.alertAt ?? null,
+          r.project_id,
+          r.slug,
+        );
+      }
+    });
+  }
+
+  async listCheckIns(projectId?: string): Promise<CheckInView[]> {
+    const rows =
+      projectId === undefined
+        ? this.rows<CheckInRow>("SELECT * FROM checkins ORDER BY project_id, name, slug")
+        : this.rows<CheckInRow>("SELECT * FROM checkins WHERE project_id = ? ORDER BY name, slug", projectId);
+    const tz = this.timeZone();
+    const now = this.now();
+    return rows.map((r) =>
+      toCheckInView(r, this.openProblemByKey(checkInKey(r.project_id, r.slug))?.id ?? null, tz, now),
+    );
+  }
+
+  async setCheckIn(projectId: string, slug: string, edit: CheckInEdit, personId: string): Promise<CheckInView> {
+    const id = String(projectId).trim();
+    if (!id || id.length > 64) throw new AccountError("invalid_input", "project id must be 1-64 characters");
+    const s = CheckInSlug.safeParse(slug);
+    if (!s.success)
+      throw new AccountError("invalid_input", "check-in name must be 1-64 letters, digits, '.', '_' or '-'");
+    const e = CheckInEdit.safeParse(edit);
+    if (!e.success)
+      throw new AccountError("invalid_input", e.error.issues[0]?.message ?? "check-in does not match the schema");
+    const d = e.data;
+    const now = this.now();
+    this.tx(() => {
+      const row = this.checkInRow(id, s.data);
+      if (!row) {
+        const n = this.first<{ n: number }>("SELECT COUNT(*) AS n FROM checkins WHERE project_id = ?", id)?.n ?? 0;
+        if (n >= MAX_CHECKINS_PER_PROJECT) {
+          throw new AccountError("invalid_input", `an app can have at most ${MAX_CHECKINS_PER_PROJECT} check-ins`);
+        }
+      }
+      this.sql.exec(
+        `INSERT INTO checkins (project_id, slug, name, every_s, cron, tz, grace_s, level, edited, paused, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+         ON CONFLICT(project_id, slug) DO UPDATE SET name = excluded.name, every_s = excluded.every_s,
+           cron = excluded.cron, tz = excluded.tz, grace_s = excluded.grace_s, level = excluded.level,
+           edited = 1, paused = excluded.paused`,
+        id,
+        s.data,
+        scrub(d.name ?? row?.name ?? checkInName(s.data), 100),
+        d.expectEverySeconds ?? null,
+        d.cron ?? null,
+        d.tz ?? null,
+        d.graceSeconds ?? null,
+        d.level ?? row?.level ?? "tell",
+        d.paused ? 1 : 0,
+        now,
+      );
+      // Counted from the last run; a job that never ran is counted from now.
+      this.rescheduleCheckIn(id, s.data, row?.last_at ?? now);
+      this.audit_(personId, "checkin.edited", {
+        projectId: id,
+        slug: s.data,
+        every: d.expectEverySeconds ?? null,
+        cron: d.cron ?? null,
+        level: d.level ?? null,
+        paused: d.paused ?? false,
+      });
+    });
+    await this.afterCommit();
+    const view = (await this.listCheckIns(id)).find((v) => v.slug === s.data);
+    if (!view) throw new AccountError("not_found", `check-in ${s.data} not found`);
+    return view;
+  }
+
+  async removeCheckIn(projectId: string, slug: string, personId: string): Promise<void> {
+    const s = CheckInSlug.safeParse(slug);
+    const row = s.success ? this.checkInRow(String(projectId), s.data) : null;
+    if (!row) throw new AccountError("not_found", `check-in ${String(slug).slice(0, 64)} not found`);
+    this.tx(() => {
+      this.sql.exec("DELETE FROM checkins WHERE project_id = ? AND slug = ?", row.project_id, row.slug);
+      const open = this.openProblemByKey(checkInKey(row.project_id, row.slug));
+      if (open) this.resolveRow(open, personId, `Stopped watching ${row.name}.`);
+      this.audit_(personId, "checkin.removed", { projectId: row.project_id, slug: row.slug });
+    });
+    await this.scheduleAlarm();
   }
 
   private pruneExpired(): void {
@@ -1443,7 +1837,8 @@ export class AccountDO
   async problemTimeline(problemId: string, limit = TIMELINE_DEFAULT_LIMIT): Promise<TimelineItem[]> {
     const n = Math.min(TIMELINE_MAX_LIMIT, Math.max(1, Math.floor(Number(limit) || TIMELINE_DEFAULT_LIMIT)));
     return this.rows<{ at: number; text: string; hot: number }>(
-      "SELECT at, text, hot FROM problem_events WHERE problem_id = ? ORDER BY id DESC LIMIT ?",
+      // By time (an entry can carry an earlier event time than one written before it), then by write order.
+      "SELECT at, text, hot FROM problem_events WHERE problem_id = ? ORDER BY at DESC, id DESC LIMIT ?",
       problemId,
       n,
     )
@@ -1460,6 +1855,67 @@ export class AccountDO
       timeline: await this.problemTimeline(problemId, timelineLimit),
       pagedAt: row.paged_at,
     };
+  }
+
+  /**
+   * One escalation at a time per problem (B1: a failed fix used to start a second run next to the
+   * first, and everyone was paged twice). See AccountEscalationApi for the rules.
+   */
+  async claimEscalation(
+    problemId: string,
+    runId: string,
+    level: "wake" | "tell",
+    leaseMs: number,
+  ): Promise<EscalationClaim> {
+    const key = escalationKey(problemId);
+    return this.tx(() => {
+      const now = this.now();
+      const held = parseClaim(this.meta(key));
+      const lease = Math.max(1_000, Math.min(Math.floor(leaseMs), 7 * 24 * 3600_000));
+      const takes = !held || held.runId === runId || held.until <= now || (level === "wake" && held.level === "tell");
+      if (!takes) return { go: false, holder: held.runId };
+      const same = held?.runId === runId;
+      // Upgraded in place (C5): a wake taking over from a recent tell is told who already heard.
+      const upgrade = !same && level === "wake" && held?.level === "tell";
+      const inherited = upgrade ? (held?.reached ?? []).filter((r) => r.at >= now - REACHED_FRESH_MS) : [];
+      const next: ClaimRow = {
+        runId,
+        level,
+        until: now + lease,
+        reached: same ? (held?.reached ?? []) : [],
+      };
+      this.setMeta(key, JSON.stringify(next));
+      if (held && !same && held.until > now) {
+        this.audit_("flow", "escalation.taken_over", { problemId, from: held.runId, to: runId, level });
+      }
+      return {
+        go: true,
+        holder: runId,
+        ...(upgrade
+          ? { alreadyReached: inherited.map((r) => ({ personId: r.personId, channelKind: r.channelKind })) }
+          : {}),
+      };
+    });
+  }
+
+  /** The claim holder's ok sends (key = "<runId>:…"), for a later wake upgrade. Inside a transaction. */
+  private noteReached(problemId: string, d: DeliveryRecord, channelKind: ChannelKind): void {
+    const key = escalationKey(problemId);
+    const held = parseClaim(this.meta(key));
+    if (!held || !d.key?.startsWith(`${held.runId}:`)) return;
+    const reached = [...held.reached, { personId: d.personId.slice(0, 64), channelKind, at: d.at }].slice(-50);
+    this.setMeta(key, JSON.stringify({ ...held, reached }));
+  }
+
+  async releaseEscalation(problemId: string, runId: string): Promise<void> {
+    const key = escalationKey(problemId);
+    this.tx(() => {
+      const held = parseClaim(this.meta(key));
+      if (held?.runId !== runId) return;
+      // Kept (expired) for a moment: a wake that follows a tell must know who already heard.
+      if (held.level === "tell" && held.reached.length > 0) this.setMeta(key, JSON.stringify({ ...held, until: 0 }));
+      else this.sql.exec("DELETE FROM meta WHERE k = ?", key);
+    });
   }
 
   /**
@@ -1481,6 +1937,7 @@ export class AccountDO
       this.problemRow(problemId);
       const dedupe = d.key === undefined ? null : `dlv:${d.key}`;
       if (dedupe && this.first("SELECT 1 AS x FROM problem_events WHERE dedupe = ?", dedupe)) return;
+      if (d.ok) this.noteReached(problemId, d, kind.data);
       if (d.ok) {
         this.sql.exec(
           "UPDATE problems SET paged_at = CASE WHEN paged_at IS NULL OR paged_at > ? THEN ? ELSE paged_at END WHERE id = ?",
@@ -2216,6 +2673,36 @@ export class AccountDO
   }
 }
 
+type Reached = { personId: string; channelKind: ChannelKind; at: number };
+type ClaimRow = { runId: string; level: "wake" | "tell"; until: number; reached: Reached[] };
+
+/** A tell older than this is old news: a wake after it pages everyone again. */
+const REACHED_FRESH_MS = 15 * 60_000;
+
+const escalationKey = (problemId: string) => `escalation:${problemId}`;
+
+function parseClaim(raw: string | null): ClaimRow | null {
+  if (!raw) return null;
+  try {
+    const c = JSON.parse(raw) as Partial<ClaimRow>;
+    return typeof c.runId === "string" && typeof c.until === "number" && (c.level === "wake" || c.level === "tell")
+      ? { runId: c.runId, level: c.level, until: c.until, reached: Array.isArray(c.reached) ? c.reached : [] }
+      : null;
+  } catch {
+    // An unreadable claim holds nothing: the next run pages.
+    return null;
+  }
+}
+
+function isKnownZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The helper's "couldn't diagnose" answer (model "none", no plan). Replaceable by a real diagnosis. */
 function isPlaceholderDiagnosis(stored: string): boolean {
   try {
@@ -2224,4 +2711,18 @@ function isPlaceholderDiagnosis(stored: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** A display name safe to put in alert copy: one line, no control characters, at most 100 characters. */
+export function plainName(name: unknown): string {
+  return Array.from(
+    String(name ?? "")
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping control characters is the point
+      .replace(/[\u0000-\u001f\u007f]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim(),
+  )
+    .slice(0, 100)
+    .join("")
+    .trim();
 }

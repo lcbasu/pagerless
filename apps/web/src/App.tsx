@@ -1,11 +1,12 @@
 import { Link, Navigate, Route, Routes, useParams } from "react-router";
 import { Shell } from "./components/Shell";
 import { AuthVerify, Login, Signup } from "./pages/Auth";
+import { Connect } from "./pages/Connect";
 import { Alerts, Apps, Home, People, Plan, Problems, Weekly } from "./pages/Dashboard";
-import { Landing } from "./pages/Landing";
 import { ProblemPage } from "./pages/Problem";
 import { Rules } from "./pages/Rules";
 import { SetupConnect, SetupHelper, SetupPeople } from "./pages/Setup";
+import { Sources } from "./pages/Sources";
 
 /** Every route, used by the router and by the smoke test. */
 export const ROUTES = [
@@ -13,6 +14,7 @@ export const ROUTES = [
   "/signup",
   "/login",
   "/auth/verify",
+  "/connect?code=BCDF-GHJK",
   "/setup",
   "/setup/people",
   "/setup/helper",
@@ -50,11 +52,13 @@ function ShortProblemLink() {
 export function App() {
   return (
     <Routes>
-      <Route path="/" element={<Landing />} />
+      {/* The marketing site is apps/site on pagerless.dev; the app's own root is the dashboard (or sign-in). */}
+      <Route path="/" element={<Navigate to="/home" replace />} />
       <Route path="/signup" element={<Signup />} />
       <Route path="/login" element={<Login />} />
       <Route path="/auth/verify" element={<AuthVerify />} />
       <Route path="/p/:id" element={<ShortProblemLink />} />
+      <Route path="/connect" element={<Connect />} />
       <Route path="/setup" element={<SetupConnect />} />
       <Route path="/setup/people" element={<SetupPeople />} />
       <Route path="/setup/helper" element={<SetupHelper />} />
@@ -63,6 +67,7 @@ export function App() {
         <Route path="/problems" element={<Problems />} />
         <Route path="/problems/:id" element={<ProblemPage />} />
         <Route path="/apps" element={<Apps />} />
+        <Route path="/apps/:id/tools" element={<Sources />} />
         <Route path="/rules" element={<Rules />} />
         <Route path="/people" element={<People />} />
         <Route path="/alerts" element={<Alerts />} />

@@ -138,3 +138,70 @@ describe("Transport", () => {
     expect(await t.flush(20)).toBe(false);
   });
 });
+
+describe("Transport in the browser", () => {
+  it("uses keepalive, drops the x-pagerless-sdk header (not in the ingest CORS allow-list) and keeps batches under 64 KB", async () => {
+    const calls: RequestInit[] = [];
+    const t = new Transport({
+      url: "https://events.pagerless.dev/v1/events",
+      key: "pl_test_key12345",
+      fetch: (async (_u: RequestInfo | URL, init?: RequestInit) => {
+        calls.push(init ?? {});
+        return new Response(null, { status: 202 });
+      }) as typeof fetch,
+      now: () => 0,
+      random: () => 1,
+      maxQueue: 1000,
+      timeoutMs: 1000,
+      warn: () => undefined,
+      browser: true,
+    });
+    const big = "x".repeat(2000);
+    for (let i = 0; i < 100; i++) t.enqueue({ ...ev(i), tags: { pad: big } });
+    expect(await t.flush()).toBe(true);
+    expect(calls.length).toBeGreaterThan(1);
+    for (const c of calls) {
+      expect(c.keepalive).toBe(true);
+      expect(String(c.body).length).toBeLessThanOrEqual(60 * 1024);
+      expect(Object.keys(c.headers as Record<string, string>)).not.toContain("x-pagerless-sdk");
+    }
+  });
+
+  it("server runtimes keep the sdk header and no keepalive", async () => {
+    let init: RequestInit = {};
+    const { t } = make((async (_u: RequestInfo | URL, i?: RequestInit) => {
+      init = i ?? {};
+      return new Response(null, { status: 202 });
+    }) as typeof fetch);
+    t.enqueue(ev(1));
+    await t.flush();
+    expect((init.headers as Record<string, string>)["x-pagerless-sdk"]).toMatch(/^pagerless-js\//);
+    expect(init.keepalive).toBeUndefined();
+  });
+
+  it("sendAllNow: what fails to leave goes back in the queue (the page was only hidden)", async () => {
+    const f = respond(503);
+    const { t } = make(f);
+    t.enqueue(ev(1));
+    t.enqueue(ev(2));
+    t.sendAllNow();
+    expect(t.queued).toBe(0);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(t.queued).toBe(2);
+  });
+});
+
+describe("unref", () => {
+  it("unrefs Deno's numeric timers through Deno.unrefTimer, Node's through .unref()", async () => {
+    const { unref } = await import("./transport.js");
+    const unrefTimer = vi.fn();
+    vi.stubGlobal("Deno", { unrefTimer });
+    unref(42);
+    expect(unrefTimer).toHaveBeenCalledWith(42);
+    vi.unstubAllGlobals();
+    const t = { unref: vi.fn() };
+    unref(t);
+    expect(t.unref).toHaveBeenCalled();
+  });
+});

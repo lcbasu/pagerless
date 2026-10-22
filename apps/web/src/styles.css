@@ -22,6 +22,21 @@
   --sans: "IBM Plex Sans", -apple-system, "Segoe UI", sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
   --lcd-font: "VT323", "IBM Plex Mono", monospace;
+  /* One spacing scale, one type scale, one card shape: every screen uses these and nothing else. */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --fs-title: 22px;
+  --fs-card: 17px;
+  --fs-body: 15px;
+  --fs-small: 13.5px;
+  --fs-meta: 12.5px;
+  --radius: 12px;
+  --radius-sm: 8px;
+  --card-pad: var(--s4) 20px;
   color-scheme: light;
 }
 
@@ -92,14 +107,14 @@ a:hover {
 }
 .h2 {
   font-weight: 700;
-  font-size: 22px;
+  font-size: var(--fs-title);
   letter-spacing: -0.015em;
-  margin: 0 0 14px;
+  margin: 0 0 var(--s3);
 }
 .h3 {
   font-weight: 600;
-  font-size: 15px;
-  margin: 22px 0 10px;
+  font-size: var(--fs-body);
+  margin: var(--s5) 0 var(--s2);
 }
 .eyebrow {
   font-family: var(--mono);
@@ -113,17 +128,21 @@ a:hover {
   max-width: 500px;
 }
 .note {
-  font-size: 13px;
+  font-size: var(--fs-small);
   color: var(--ink3);
 }
 .muted {
   color: var(--ink2);
   margin: 2px 0 0;
-  font-size: 13.5px;
+  font-size: var(--fs-small);
+}
+/* A broken alert path needs her: the one red line in a list. */
+.muted.bad {
+  color: var(--hot-ink);
 }
 .when {
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: var(--fs-meta);
   color: var(--ink3);
   white-space: nowrap;
 }
@@ -211,10 +230,16 @@ a:hover {
 .box {
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius);
 }
 .pad {
-  padding: 16px 18px;
+  padding: var(--card-pad);
+}
+/* Lists inside a card: no bullets, rows carry the padding. */
+.list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
 }
 .win {
   background: var(--paper);
@@ -228,7 +253,7 @@ a:hover {
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 12px;
   align-items: center;
-  padding: 12px 16px;
+  padding: var(--s3) 20px;
   border-top: 1px solid var(--line);
 }
 .row:first-child {
@@ -245,6 +270,13 @@ a:hover {
 }
 .row p {
   margin: 0;
+}
+/* Scheduled jobs, listed under their app on the Apps screen. */
+.row.job {
+  padding-left: 40px;
+}
+.row.job form {
+  grid-column: 2 / 4;
 }
 .row-link {
   text-decoration: none;
@@ -283,7 +315,8 @@ a:hover {
   }
 }
 .pager {
-  width: 300px;
+  /* Sized for LCD_MAX (22) characters plus the cursor at 27px VT323. */
+  width: 330px;
   max-width: 100%;
   border-radius: 24px 24px 28px 28px;
   padding: 16px 14px 18px;
@@ -297,7 +330,6 @@ a:hover {
   font-family: var(--mono);
   font-size: 11px;
   color: #a3a8ad;
-  letter-spacing: 0.24em;
   text-align: center;
   margin-bottom: 9px;
 }
@@ -411,18 +443,18 @@ a:hover {
 .err {
   color: var(--hot-ink);
   background: var(--hot-bg);
-  border-radius: 8px;
-  padding: 8px 12px;
-  font-size: 14px;
-  margin: 10px 0;
+  border-radius: var(--radius-sm);
+  padding: var(--s2) var(--s3);
+  font-size: var(--fs-small);
+  margin: var(--s3) 0 0;
 }
 .ok-msg {
   color: var(--ok);
   background: var(--ok-bg);
-  border-radius: 8px;
-  padding: 8px 12px;
-  font-size: 14px;
-  margin: 10px 0;
+  border-radius: var(--radius-sm);
+  padding: var(--s2) var(--s3);
+  font-size: var(--fs-small);
+  margin: var(--s3) 0 0;
 }
 
 /* Code */
@@ -443,10 +475,10 @@ a:hover {
 .picks {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
+  gap: var(--s4);
 }
 .pick {
-  padding: 16px;
+  padding: var(--card-pad);
   text-align: left;
   font: inherit;
   color: inherit;
@@ -521,19 +553,24 @@ a:hover {
 
 /* Ask (approval) box */
 .ask {
-  margin-top: 14px;
-  padding: 16px 18px;
+  margin-top: var(--s4);
+  padding: var(--card-pad);
   border: 1px solid rgba(226, 74, 18, 0.35);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: #fff8f4;
 }
 .ask p {
   margin: 0 0 6px;
 }
+/* A card that starts a column lines up with its neighbour's top. */
+.two > * > .ask:first-child,
+.two > .ask:first-child {
+  margin-top: 0;
+}
 
 /* Timeline */
 .tline {
-  padding: 14px 16px;
+  padding: var(--card-pad);
 }
 .tline ol {
   list-style: none;
@@ -547,8 +584,8 @@ a:hover {
   padding: 7px 0;
   border-top: 1px solid var(--line);
 }
+/* Red is only for what needs her now; a past page is marked by weight, not colour. */
 .tline li.hot {
-  color: var(--hot-ink);
   font-weight: 600;
 }
 .plain p {
@@ -559,10 +596,24 @@ a:hover {
 }
 
 /* Grids */
+/* Columns share one gap and top edge; cards size to their content, never stretch to a neighbour. */
 .two {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 20px;
+  gap: var(--s5);
+  align-items: start;
+}
+/* One column of cards with the same gap between each. */
+.stack {
+  display: grid;
+  gap: var(--s4);
+}
+.stack > .ask {
+  margin-top: 0;
+}
+/* Peers compared side by side (plans) share a height. */
+.two.peers {
+  align-items: stretch;
 }
 .two.wide-left {
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
@@ -570,10 +621,10 @@ a:hover {
 .stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--s4);
 }
 .stats .box {
-  padding: 12px 14px;
+  padding: var(--card-pad);
   display: flex;
   flex-direction: column;
 }
@@ -582,9 +633,7 @@ a:hover {
   font-size: 44px;
   line-height: 1;
 }
-.stats .box.hot {
-  background: var(--hot-bg);
-}
+
 .hello {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -705,6 +754,56 @@ a:hover {
   max-width: 420px;
   padding: 28px 30px;
 }
+/* Sign-up: the form (the log-in card's twin) beside what happens next. Stacks on phones. */
+.signup {
+  width: 100%;
+  max-width: 860px;
+  display: grid;
+  grid-template-columns: minmax(0, 420px) minmax(0, 1fr);
+  gap: 40px;
+  align-items: center;
+}
+.signup .auth {
+  justify-self: end;
+}
+.signup-next ol {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 var(--s4);
+  border-top: 1px solid var(--line);
+}
+.signup-next li {
+  display: flex;
+  gap: var(--s3);
+  padding: var(--s4) 0;
+  border-bottom: 1px solid var(--line);
+}
+.signup-next li p {
+  margin: 2px 0 0;
+  color: var(--ink2);
+  font-size: var(--fs-small);
+}
+.signup-next code {
+  font-family: var(--mono);
+  font-size: 0.92em;
+  background: rgba(30, 32, 34, 0.06);
+  padding: 1px 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.signup-next .num {
+  flex: none;
+  margin: 0;
+}
+@media (max-width: 760px) {
+  .signup {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s5);
+  }
+  .signup .auth {
+    justify-self: stretch;
+  }
+}
 .or {
   text-align: center;
   color: var(--ink3);
@@ -742,7 +841,7 @@ a:hover {
 }
 .live {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 18px;
   align-items: center;
   margin-top: 18px;
@@ -755,7 +854,7 @@ a:hover {
   min-height: 100vh;
 }
 .main {
-  padding: 28px 32px 48px;
+  padding: var(--s6) var(--s6) 48px;
   max-width: 1040px;
   width: 100%;
   margin: 0 auto;
@@ -766,8 +865,7 @@ a:hover {
   margin: 0;
 }
 .planc {
-  padding: 14px 16px;
-  margin-bottom: 10px;
+  padding: var(--card-pad);
 }
 .planc.on {
   border-color: var(--ink);
@@ -994,7 +1092,8 @@ a:hover {
   }
 }
 .pager.sm {
-  width: 230px;
+  /* Sized for LCD_MAX (22) characters plus the cursor at 20px VT323. */
+  width: 245px;
   border-radius: 18px 18px 22px 22px;
   padding: 11px 11px 13px;
 }
@@ -1018,9 +1117,9 @@ a:hover {
 .needs {
   background: #fff6f1;
   border: 1px solid rgba(226, 74, 18, 0.28);
-  border-radius: 14px;
-  padding: 20px 24px;
-  margin-bottom: 26px;
+  border-radius: var(--radius);
+  padding: var(--card-pad);
+  margin-bottom: var(--s5);
 }
 .needs .eyebrow {
   display: flex;
@@ -1039,10 +1138,10 @@ a:hover {
   display: inline-block;
 }
 .needs-title {
-  font-size: 24px;
+  font-size: var(--fs-card);
   font-weight: 600;
-  letter-spacing: -0.015em;
-  margin: 6px 0 2px;
+  letter-spacing: -0.01em;
+  margin: var(--s1) 0 2px;
 }
 .needs .ask {
   margin-top: 14px;
@@ -1051,6 +1150,9 @@ a:hover {
   padding: 0;
 }
 
+.gly.open {
+  background: var(--hot);
+}
 .story-sum {
   font-size: 15px;
   color: var(--ink2);
@@ -1083,14 +1185,14 @@ a:hover {
 }
 .story-row b {
   font-weight: 500;
-  font-size: 15px;
+  font-size: var(--fs-body);
 }
 .story-row .muted {
   margin: 2px 0 0;
-  font-size: 13.5px;
+  font-size: var(--fs-small);
 }
 .story-row .outcome {
-  font-size: 13px;
+  font-size: var(--fs-small);
   color: var(--ink3);
   white-space: nowrap;
 }
@@ -1103,8 +1205,9 @@ a:hover {
 .gly.fixed {
   background: #6e9a52;
 }
+/* Needed you in the past: filled, not red. Red is only for what needs you now (.gly.open). */
 .gly.needed {
-  background: var(--hot);
+  background: var(--ink2);
 }
 .gly.told {
   border: 1.5px solid var(--ink3);
@@ -1167,4 +1270,57 @@ a.quiet:hover {
 /* <main tabindex=-1> receives programmatic focus after navigation (for screen readers); no visible ring for that. */
 .main:focus {
   outline: none;
+}
+
+/* Screen head: pager first, then the headline, a line of facts and the one action. */
+/* Same spot, same size on every screen: the pager's top edge and the headline's line up. */
+.head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--s5);
+  align-items: start;
+  margin-bottom: var(--s5);
+}
+.head .pager {
+  justify-self: start;
+}
+.head .h2 {
+  margin: 0;
+}
+.head-sub {
+  margin: var(--s1) 0 0;
+  color: var(--ink2);
+  font-size: var(--fs-small);
+}
+.head-act {
+  margin-top: var(--s4);
+}
+.head-act .ask {
+  margin: 0;
+}
+@media (max-width: 760px) {
+  .head {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s4);
+  }
+}
+
+/* The wordmark: lowercase "pagerless" in the LCD face, same on paper and on the device. */
+.wordmark {
+  font-family: var(--lcd-font);
+  letter-spacing: 0.02em;
+  line-height: 1;
+}
+/* Engraved into the bezel: a touch lighter than the plastic, recessed (dark lip on top, faint catch-light below). */
+.wordmark.engraved {
+  display: inline-block;
+  font-size: 22px;
+  /* Debossed: pressed into the plastic, the same colour as the bezel, shown only by light on its edges. */
+  color: #1c1f22;
+  text-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.16),
+    0 -1px 0 rgba(0, 0, 0, 0.85);
+}
+.pager.sm .wordmark.engraved {
+  font-size: 18px;
 }

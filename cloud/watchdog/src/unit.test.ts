@@ -71,7 +71,7 @@ describe("config", () => {
     expect(c.resend).toBeNull();
     expect(c.locationHint).toBe("weur");
     const { INGEST_URL: _, ...noUrl } = base;
-    expect(loadConfig(noUrl).ingestUrl).toBe("https://in.pagerless.dev/v1/events");
+    expect(loadConfig(noUrl).ingestUrl).toBe("https://events.pagerless.dev/v1/events");
   });
 
   it("names bad fields without echoing their values", () => {

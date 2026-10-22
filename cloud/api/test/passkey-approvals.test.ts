@@ -292,6 +292,31 @@ describe("approving a fix that is already under way (bug #13)", () => {
     });
   });
 
+  it("B5: a passkey AccountDO doesn't know is a typed 403 (passkey_unknown), with no error log", async () => {
+    // Walkthrough, 22 Oct: "Uncaught AccountError: [proof_invalid] passkey is not registered to this person".
+    const h = harness();
+    const me = await h.signIn(email());
+    const auth = await registerPasskey(h);
+    seedAction(h, me.accountId);
+    const ch = await challenge(h, "act_0001");
+    me.acc.passkeys = []; // the directory has it; AccountDO doesn't
+    const approve = vi.spyOn(me.acc, "approve");
+    const logged = vi.spyOn(console, "error");
+    const res = await h.req("POST", "/v1/actions/act_0001/approve", {
+      json: { method: "passkey", response: await auth.assert(ch.challenge) },
+    });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({
+      error: {
+        code: "passkey_unknown",
+        message: "This device's passkey isn't saved for you. Save one, then try again.",
+      },
+    });
+    expect(approve).not.toHaveBeenCalled();
+    expect(logged).not.toHaveBeenCalled();
+    logged.mockRestore();
+  });
+
   it("an approve that loses the race to a running fix is the same clean 409, with no error log", async () => {
     const h = harness();
     const me = await h.signIn(email());

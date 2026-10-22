@@ -31,21 +31,6 @@ export function greeting(nowMs: number): string {
 }
 
 /**
- * The line under the home greeting, from the same numbers as the stats (bug #4): never
- * "you haven't been needed" in a week where the stats say you were.
- */
-export function homeLine(n: { needsYouNow: number; neededYouThisWeek: number; upDays: number | null }): string {
-  if (n.needsYouNow > 0) return "Something needs a yes from you. Everything else is handled.";
-  if (n.neededYouThisWeek > 0) {
-    const times = n.neededYouThisWeek === 1 ? "once" : `${n.neededYouThisWeek} times`;
-    return `Nothing needs you now. You were needed ${times} this week.`;
-  }
-  return n.upDays !== null && n.upDays >= 7
-    ? "Your apps have been up all week. You haven't been needed."
-    : "Your apps are up. You haven't been needed.";
-}
-
-/**
  * A duration for the LCD, the one formatter every screen uses (bug #15):
  * "45 SEC", "6 MIN 51 SEC", "2 HR 5 MIN". A zero second part is left off ("6 MIN", "2 HR").
  */
@@ -57,17 +42,17 @@ export function lcdDuration(ms: number): string {
   return join(`${Math.floor(total / 3600)} HR`, Math.floor((total % 3600) / 60), "MIN");
 }
 
-/** Text for the LCD: upper case, ASCII only, so VT323 renders every character. */
+/** Text for the LCD: upper case, ASCII only, so VT323 renders every character. Apostrophes stay ("MAYA'S"). */
 export function lcdText(s: string): string {
   return s
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")
-    .replace(/['’]/g, "")
+    .replace(/’/g, "'")
     .toUpperCase()
-    .replace(/[^A-Z0-9 .,:>!?\-_/[\]]/g, "");
+    .replace(/[^A-Z0-9 .,:>!?'\-_/[\]]/g, "");
 }
 
-/** "Maya's Shop" → "MAYAS-SHOP" */
+/** "Maya's Shop" → "MAYA'S-SHOP" */
 export function lcdSlug(s: string): string {
   return lcdText(s).trim().replace(/\s+/g, "-");
 }
@@ -99,9 +84,14 @@ export const KIND_VERB: Record<ActionKind, string> = {
 export type ProblemPhase = "needs_you" | "on_it" | "fixing" | "fixed" | "watching";
 
 /** Which screen state a problem is in, from the person's point of view. */
-export function problemPhase(problem: Problem, waitingForYes: boolean): ProblemPhase {
+export function problemPhase(
+  problem: Problem,
+  waitingForYes: boolean,
+  /** A person was paged, or a fix failed: it needs someone even with no yes/no to give (bug 11). */
+  needsPerson = false,
+): ProblemPhase {
   if (problem.state === "resolved") return "fixed";
   if (problem.state === "fixing") return "fixing";
   if (problem.state === "acked") return "on_it";
-  return waitingForYes ? "needs_you" : "watching";
+  return waitingForYes || needsPerson ? "needs_you" : "watching";
 }

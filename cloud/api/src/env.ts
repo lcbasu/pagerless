@@ -1,10 +1,12 @@
 import type {
   AccountAlertsApi,
   AccountApi,
+  AccountCheckInsApi,
   AccountConnectionsApi,
   AccountPasskeysApi,
   AccountProblemsApi,
   AccountSecretsApi,
+  AccountSettingsApi,
   AccountStatusApi,
   AgentLoopApi,
   DeliverApi,
@@ -35,6 +37,9 @@ export interface Env {
   GOOGLE_CLIENT_SECRET?: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
+  /** S3 URL of the CloudFormation template for the AWS undo role, and the principal it trusts. */
+  AWS_ROLE_TEMPLATE_URL?: string;
+  AWS_ROLE_PRINCIPAL_ARN?: string;
 }
 
 export type DirectoryApi = Pick<DirectoryDO, Exclude<keyof DirectoryDO, keyof DurableObject>>;
@@ -47,7 +52,9 @@ export type AccountStub = AccountApi &
   AccountConnectionsApi &
   AccountProblemsApi &
   AccountAlertsApi &
-  AccountStatusApi;
+  AccountSettingsApi &
+  AccountStatusApi &
+  AccountCheckInsApi;
 
 export type Config = {
   rpId: string;
@@ -58,6 +65,10 @@ export type Config = {
   webOrigin: string;
   google: { clientId: string; clientSecret: string } | null;
   github: { clientId: string; clientSecret: string } | null;
+  /** What `npx pagerless connect` may set up on this server (null: not yet). */
+  cli: {
+    awsRole: { templateUrl: string; principalArn: string } | null;
+  };
 };
 
 /** Everything a route touches that has side effects. Tests swap these. */
@@ -86,6 +97,12 @@ export function configFromEnv(env: Env): Config {
     webOrigin: webOrigins[0] ?? env.API_ORIGIN,
     google: pair(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET),
     github: pair(env.GITHUB_CLIENT_ID, env.GITHUB_CLIENT_SECRET),
+    cli: {
+      awsRole:
+        env.AWS_ROLE_TEMPLATE_URL && env.AWS_ROLE_PRINCIPAL_ARN
+          ? { templateUrl: env.AWS_ROLE_TEMPLATE_URL, principalArn: env.AWS_ROLE_PRINCIPAL_ARN }
+          : null,
+    },
   };
 }
 

@@ -63,6 +63,29 @@ export type IngestKeyInfo = {
   createdAt: number;
   revokedAt: number | null;
 };
+/** A CLI waiting for, or holding, an owner's approval (`npx pagerless connect`). Hashes only. */
+export type CliGrant = {
+  id: string;
+  userCode: string;
+  client: string;
+  host: string | null;
+  repo: string | null;
+  state: "pending" | "approved" | "denied" | "used";
+  accountId: string | null;
+  userId: string | null;
+  createdAt: number;
+  expiresAt: number;
+};
+export type CliPoll =
+  | { status: "pending" | "denied" | "expired" | "used" | "slow_down" }
+  | { status: "approved"; accountId: string; userId: string };
+export type CliTokenGrant = {
+  grantId: string;
+  accountId: string;
+  userId: string;
+  repo: string | null;
+  expiresAt: number;
+};
 export type SigninConsume =
   | { ok: true; email: string; next: string | null }
   | { ok: false; reason: "unknown" | "used" | "expired" };
@@ -96,6 +119,9 @@ CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, account_id TEXT NOT NU
 CREATE INDEX IF NOT EXISTS projects_account ON projects (account_id);
 CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, project_id TEXT NOT NULL, host_id TEXT NOT NULL, resource TEXT NOT NULL, base_url TEXT, token_ref TEXT NOT NULL, webhook_ref TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS connections_account ON connections (account_id);
+CREATE TABLE IF NOT EXISTS cli_grants (id TEXT PRIMARY KEY, poll_hash TEXT NOT NULL UNIQUE, user_code TEXT NOT NULL UNIQUE, client TEXT NOT NULL, host TEXT, repo TEXT, state TEXT NOT NULL, account_id TEXT, user_id TEXT, token_hash TEXT UNIQUE, token_expires_at INTEGER, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, last_poll_at INTEGER);
+CREATE TABLE IF NOT EXISTS cli_reports (account_id TEXT NOT NULL, project_id TEXT NOT NULL, repo TEXT, report TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (account_id, project_id));
+CREATE TABLE IF NOT EXISTS account_external_ids (account_id TEXT PRIMARY KEY, external_id TEXT NOT NULL, created_at INTEGER NOT NULL);
 `;
 
 /** last_seen_at / last_used_at are only rewritten this often, to keep hot reads cheap. */
@@ -508,6 +534,15 @@ export class DirectoryDO extends DurableObject {
       revokedAt: numOrNull(r, "revoked_at"),
     }));
   }
+  /** One key's KV hash, for rewriting its record (saved webhook secrets). */
+  async getIngestKey(
+    accountId: string,
+    id: string,
+  ): Promise<{ hash: string; projectId: string; revokedAt: number | null } | null> {
+    const r = this.first("SELECT * FROM ingest_keys WHERE id = ? AND account_id = ?", id, accountId);
+    if (!r) return null;
+    return { hash: str(r, "hash"), projectId: str(r, "project_id"), revokedAt: numOrNull(r, "revoked_at") };
+  }
   async revokeIngestKey(
     accountId: string,
     id: string,
@@ -621,6 +656,154 @@ export class DirectoryDO extends DurableObject {
   async listConnections(accountId: string): Promise<Connection[]> {
     return this.rows("SELECT * FROM connections WHERE account_id = ? ORDER BY created_at", accountId).map((r) =>
       this.toConnection(r),
+    );
+  }
+
+  // ---------------------------------------------------------------- CLI device sign-in
+
+  private toCliGrant(r: Row): CliGrant {
+    const opt = (k: string) => (typeof r[k] === "string" ? str(r, k) : null);
+    return {
+      id: str(r, "id"),
+      userCode: str(r, "user_code"),
+      client: str(r, "client"),
+      host: opt("host"),
+      repo: opt("repo"),
+      state: str(r, "state") as CliGrant["state"],
+      accountId: opt("account_id"),
+      userId: opt("user_id"),
+      createdAt: num(r, "created_at"),
+      expiresAt: num(r, "expires_at"),
+    };
+  }
+  /** False when the user code is taken (the caller draws another). Clears long-expired grants. */
+  async createCliGrant(g: {
+    id: string;
+    pollHash: string;
+    userCode: string;
+    client: string;
+    host: string | null;
+    repo: string | null;
+    at: number;
+    expiresAt: number;
+  }): Promise<boolean> {
+    this.sql.exec(
+      "DELETE FROM cli_grants WHERE expires_at < ? AND (token_expires_at IS NULL OR token_expires_at < ?)",
+      g.at,
+      g.at,
+    );
+    if (this.first("SELECT 1 AS x FROM cli_grants WHERE user_code = ?", g.userCode)) return false;
+    this.sql.exec(
+      `INSERT INTO cli_grants (id, poll_hash, user_code, client, host, repo, state, created_at, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+      g.id,
+      g.pollHash,
+      g.userCode,
+      g.client,
+      g.host,
+      g.repo,
+      g.at,
+      g.expiresAt,
+    );
+    return true;
+  }
+  /** The grant behind a code on screen, while it can still be decided or picked up. */
+  async getCliGrant(userCode: string, at: number): Promise<CliGrant | null> {
+    const r = this.first("SELECT * FROM cli_grants WHERE user_code = ?", userCode);
+    if (!r || num(r, "expires_at") <= at) return null;
+    return this.toCliGrant(r);
+  }
+  /** Approve or deny once, while pending and unexpired. Returns false when it was already decided. */
+  async decideCliGrant(
+    userCode: string,
+    d: { approve: true; accountId: string; userId: string } | { approve: false; userId: string },
+    at: number,
+  ): Promise<boolean> {
+    const cur = this.sql.exec(
+      "UPDATE cli_grants SET state = ?, account_id = ?, user_id = ? WHERE user_code = ? AND state = 'pending' AND expires_at > ?",
+      d.approve ? "approved" : "denied",
+      d.approve ? d.accountId : null,
+      d.userId,
+      userCode,
+      at,
+    );
+    return cur.rowsWritten > 0;
+  }
+  /**
+   * One poll. An approved grant hands its token out exactly once: the token's hash is stored and the
+   * grant becomes "used" in the same step, so a second poll (or a stolen poll token) gets nothing.
+   */
+  async pollCliGrant(
+    pollHash: string,
+    at: number,
+    o: { minIntervalMs: number; tokenHash: string; tokenExpiresAt: number },
+  ): Promise<CliPoll> {
+    const r = this.first("SELECT * FROM cli_grants WHERE poll_hash = ?", pollHash);
+    if (!r) return { status: "expired" };
+    const g = this.toCliGrant(r);
+    if (g.state === "used") return { status: "used" };
+    if (g.state === "denied") return { status: "denied" };
+    if (g.expiresAt <= at) return { status: "expired" };
+    const last = numOrNull(r, "last_poll_at");
+    this.sql.exec("UPDATE cli_grants SET last_poll_at = ? WHERE id = ?", at, g.id);
+    if (g.state === "pending") {
+      return last !== null && at - last < o.minIntervalMs ? { status: "slow_down" } : { status: "pending" };
+    }
+    if (!g.accountId || !g.userId) return { status: "expired" };
+    this.sql.exec(
+      "UPDATE cli_grants SET state = 'used', token_hash = ?, token_expires_at = ? WHERE id = ? AND state = 'approved'",
+      o.tokenHash,
+      o.tokenExpiresAt,
+      g.id,
+    );
+    return { status: "approved", accountId: g.accountId, userId: g.userId };
+  }
+  async resolveCliToken(tokenHash: string, at: number): Promise<CliTokenGrant | null> {
+    const r = this.first("SELECT * FROM cli_grants WHERE token_hash = ? AND state = 'used'", tokenHash);
+    if (!r || num(r, "token_expires_at") <= at) return null;
+    const accountId = r.account_id;
+    const userId = r.user_id;
+    if (typeof accountId !== "string" || typeof userId !== "string") return null;
+    // Still a member? A removed person's CLI token stops working at once.
+    if (!this.first("SELECT 1 AS x FROM memberships WHERE user_id = ? AND account_id = ?", userId, accountId)) {
+      return null;
+    }
+    return {
+      grantId: str(r, "id"),
+      accountId,
+      userId,
+      repo: typeof r.repo === "string" ? r.repo : null,
+      expiresAt: num(r, "token_expires_at"),
+    };
+  }
+
+  async putCliReport(x: { accountId: string; projectId: string; repo: string | null; report: string; at: number }) {
+    this.sql.exec(
+      "INSERT OR REPLACE INTO cli_reports (account_id, project_id, repo, report, at) VALUES (?, ?, ?, ?, ?)",
+      x.accountId,
+      x.projectId,
+      x.repo,
+      x.report,
+      x.at,
+    );
+  }
+  async latestCliReport(accountId: string): Promise<{ report: string; repo: string | null; at: number } | null> {
+    const r = this.first("SELECT * FROM cli_reports WHERE account_id = ? ORDER BY at DESC LIMIT 1", accountId);
+    if (!r) return null;
+    return { report: str(r, "report"), repo: typeof r.repo === "string" ? r.repo : null, at: num(r, "at") };
+  }
+
+  /** The account's AWS ExternalId: made once, then stable (it is baked into the customer's IAM role). */
+  async externalId(accountId: string, fresh: string, at: number): Promise<string> {
+    this.sql.exec(
+      "INSERT OR IGNORE INTO account_external_ids (account_id, external_id, created_at) VALUES (?, ?, ?)",
+      accountId,
+      fresh,
+      at,
+    );
+    return str(
+      this.first("SELECT external_id FROM account_external_ids WHERE account_id = ?", accountId) ?? {},
+      "external_id",
     );
   }
 }

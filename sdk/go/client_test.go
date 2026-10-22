@@ -15,7 +15,7 @@ import (
 
 var update = flag.Bool("update", false, "rewrite golden files")
 
-// TestPayloadGolden pins the exact JSON sent to ingest (packages/schema/src/wire.ts IngestBatch).
+// TestPayloadGolden pins the exact JSON sent to ingest (the ingest API's IngestBatch).
 func TestPayloadGolden(t *testing.T) {
 	c, clk := testClient(t, "http://unused")
 	frames := []frame{{Function: "shop/pay.Charge", File: "/src/shop/pay/charge.go", Line: 42}}

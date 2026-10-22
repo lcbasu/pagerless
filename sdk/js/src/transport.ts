@@ -10,12 +10,23 @@ export interface TransportOptions {
   maxQueue: number;
   timeoutMs: number;
   warn: (message: string) => void;
+  /**
+   * Browser sends: `keepalive` so a send started as the page hides still completes (the browser
+   * caps those bodies at 64 KB, so batches stay under it), and no `x-pagerless-sdk` header, which
+   * the ingest CORS preflight does not allow (the SDK name is in every event's tags anyway).
+   */
+  browser?: boolean;
+  /** Cap on the queue's total JSON size (persisted queues); the oldest waiting events go first. */
+  maxBytes?: number;
+  /** Called after the queue changes, so a persisted copy can follow it. Must not throw. */
+  onChange?: () => void;
 }
 
 export type TransportState = "ok" | "backoff" | "disabled";
 
 const MAX_BATCH_EVENTS = 500; // IngestBatch max
 const MAX_BATCH_BYTES = 512 * 1024;
+const MAX_KEEPALIVE_BYTES = 60 * 1024;
 const BACKOFF_BASE_MS = 1000;
 const BACKOFF_MAX_MS = 5 * 60_000;
 
@@ -50,8 +61,69 @@ export class Transport {
   private _dropped = 0;
   private _state: TransportState = "ok";
   private sent = 0;
+  private readonly sizes = new WeakMap<OutgoingEvent, number>();
 
   constructor(private readonly opts: TransportOptions) {}
+
+  private changed(): void {
+    try {
+      this.opts.onChange?.();
+    } catch {
+      // A persistence hook must never break sending.
+    }
+  }
+
+  private sizeOf(ev: OutgoingEvent): number {
+    let n = this.sizes.get(ev);
+    if (n === undefined) {
+      n = JSON.stringify(ev).length + 1;
+      this.sizes.set(ev, n);
+    }
+    return n;
+  }
+
+  /** Drops the oldest waiting events (never in-flight ones) while over the count or byte cap. */
+  private enforceCaps(): void {
+    const maxBytes = this.opts.maxBytes;
+    while (this.queue.length > this.opts.maxQueue && this.queue.length > this.inFlightCount) {
+      this.queue.splice(this.inFlightCount, 1);
+      this._dropped++;
+    }
+    if (maxBytes === undefined) return;
+    let bytes = 0;
+    for (const ev of this.queue) bytes += this.sizeOf(ev);
+    while (bytes > maxBytes && this.queue.length > this.inFlightCount) {
+      const [gone] = this.queue.splice(this.inFlightCount, 1);
+      if (gone) bytes -= this.sizeOf(gone);
+      this._dropped++;
+    }
+  }
+
+  /** A copy of everything waiting (in-flight events included: they are not delivered yet). */
+  snapshot(): OutgoingEvent[] {
+    return this.queue.slice();
+  }
+
+  /**
+   * Puts events saved by an earlier run back, ahead of anything queued since (they are older);
+   * events already queued (same id) are skipped. `dropped` adds to the drop counter.
+   */
+  restore(events: readonly OutgoingEvent[], dropped = 0): void {
+    if (this._state === "disabled") return;
+    const have = new Set(this.queue.map((e) => e.id));
+    const fresh = events.filter((e) => !have.has(e.id));
+    this.queue.splice(this.inFlightCount, 0, ...fresh);
+    if (dropped > 0) this._dropped += Math.floor(dropped);
+    this.enforceCaps();
+    this.changed();
+  }
+
+  /** Forgets everything waiting and the drop counter (opt-out). */
+  clear(): void {
+    this.queue.splice(this.inFlightCount);
+    this._dropped = 0;
+    this.changed();
+  }
 
   get dropped(): number {
     return this._dropped;
@@ -89,6 +161,8 @@ export class Transport {
       this.queue.splice(this.inFlightCount, 1);
     }
     this.queue.push(event);
+    if (this.opts.maxBytes !== undefined) this.enforceCaps();
+    this.changed();
   }
 
   /**
@@ -106,6 +180,32 @@ export class Transport {
     return Promise.race([run, timeout]).finally(() => {
       if (timer !== undefined) clearTimeout(timer);
     });
+  }
+
+  /**
+   * The page is going away: every waiting event leaves now, in keepalive requests started before this
+   * returns, without waiting on an in-flight send or a backoff (both would outlive the page). A batch
+   * that fails goes back in the queue, for when the page was only hidden. Never throws.
+   */
+  sendAllNow(): void {
+    try {
+      if (this._state === "disabled") return;
+      const waiting = this.queue.splice(this.inFlightCount);
+      while (waiting.length > 0) {
+        const batch = waiting.splice(0, this.batchSize(waiting));
+        void this.post(batch).then(
+          (outcome) => {
+            if (outcome === "ok") this.sent += batch.length;
+            else if (outcome === "reject" || outcome === "unauthorized") this._dropped += batch.length;
+            else for (const ev of batch) this.enqueue(ev);
+            this.changed();
+          },
+          () => undefined,
+        );
+      }
+    } catch (err) {
+      this.opts.warn(`send on page hide failed: ${String(err)}`);
+    }
   }
 
   private async drain(force: boolean): Promise<boolean> {
@@ -130,15 +230,21 @@ export class Transport {
   }
 
   private takeBatch(): OutgoingEvent[] {
-    const batch: OutgoingEvent[] = [];
+    return this.queue.slice(0, this.batchSize(this.queue));
+  }
+
+  /** How many events from the head of `events` fit one request. */
+  private batchSize(events: readonly OutgoingEvent[]): number {
+    let n = 0;
     let bytes = 16;
-    for (const ev of this.queue) {
+    const maxBytes = this.opts.browser ? MAX_KEEPALIVE_BYTES : MAX_BATCH_BYTES;
+    for (const ev of events) {
       const size = JSON.stringify(ev).length + 1;
-      if (batch.length > 0 && (batch.length >= MAX_BATCH_EVENTS || bytes + size > MAX_BATCH_BYTES)) break;
-      batch.push(ev);
+      if (n > 0 && (n >= MAX_BATCH_EVENTS || bytes + size > maxBytes)) break;
+      n++;
       bytes += size;
     }
-    return batch;
+    return n;
   }
 
   private sendOne(): Promise<boolean> {
@@ -173,6 +279,7 @@ export class Transport {
       .finally(() => {
         this.inFlight = null;
         this.inFlightCount = 0;
+        if (result || this._state === "disabled") this.changed();
       });
     this.inFlight = p;
     return p.then(() => result);
@@ -190,14 +297,17 @@ export class Transport {
       // Called as a plain function: Workers and browsers throw "Illegal invocation" if fetch runs
       // with `this` bound to anything but the global object.
       const doFetch = this.opts.fetch;
+      const body = JSON.stringify({ events });
+      const headers: Record<string, string> = {
+        "content-type": "application/json",
+        authorization: `Bearer ${this.opts.key}`,
+      };
+      if (!this.opts.browser) headers["x-pagerless-sdk"] = `${SDK_NAME}/${SDK_VERSION}`;
       const res = await doFetch(this.opts.url, {
         method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${this.opts.key}`,
-          "x-pagerless-sdk": `${SDK_NAME}/${SDK_VERSION}`,
-        },
-        body: JSON.stringify({ events }),
+        headers,
+        body,
+        ...(this.opts.browser && body.length <= MAX_KEEPALIVE_BYTES ? { keepalive: true } : {}),
         ...(controller ? { signal: controller.signal } : {}),
       });
       // Release the connection; the body is not needed.
@@ -221,7 +331,10 @@ export class Transport {
 
 export function unref(timer: unknown): void {
   try {
-    (timer as { unref?: () => void } | undefined)?.unref?.();
+    // Deno's timers are numbers and keep the process alive unless unref'd through Deno.
+    const deno = (globalThis as { Deno?: { unrefTimer?: (id: number) => void } }).Deno;
+    if (typeof timer === "number" && typeof deno?.unrefTimer === "function") deno.unrefTimer(timer);
+    else (timer as { unref?: () => void } | undefined)?.unref?.();
   } catch {
     // Not every runtime returns an object from setTimeout.
   }
