@@ -1,0 +1,18 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`webhook send > posts a signed event the receiver can verify 1`] = `
+[
+  {
+    "body": "{"type":"problem.alert","id":"whd_01TESTID","sentAt":1792638480000,"accountId":"acc_1","problemId":"prb_1","actionId":"act_1","level":"wake","title":"Payments are failing","body":"4 in 10 people who try to pay see an error. It started after the 3:08 update.","buttons":["approve","take_over"],"deepLink":"https://app.pagerless.dev/p/prb_1"}",
+    "headers": {
+      "content-type": "application/json",
+      "pagerless-delivery-id": "whd_01TESTID",
+      "pagerless-event": "problem.alert",
+      "pagerless-signature": "t=1792638480,v1=411a692e3edbffc67ec11528673896cbaa40ab000a2da85661a3cbc98bdb5b7f",
+      "user-agent": "Pagerless-Webhook/1",
+    },
+    "method": "POST",
+    "url": "https://hooks.example.com/pagerless",
+  },
+]
+`;

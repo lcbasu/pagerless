@@ -1,0 +1,154 @@
+import {
+  Channel,
+  type ChannelKind,
+  type DeliverApi,
+  type DeliveryRequest,
+  type DeliveryResult,
+  Level,
+  Person,
+} from "@pagerless/schema";
+import { z } from "zod";
+import type { Adapter, AdapterContext, Logger } from "./adapter.js";
+import { DeliveryError } from "./adapter.js";
+import { apnsAdapter } from "./adapters/apns.js";
+import { callAdapter } from "./adapters/call.js";
+import { emailAdapter } from "./adapters/email.js";
+import { fcmAdapter } from "./adapters/fcm.js";
+import { slackAdapter } from "./adapters/slack.js";
+import { telegramAdapter } from "./adapters/telegram.js";
+import { webhookAdapter } from "./adapters/webhook.js";
+import { TEST_PROBLEM_ID, testCopy } from "./copy.js";
+import type { DeliverEnv } from "./env.js";
+import { ScopedSecrets, SecretError, type SecretResolver } from "./secrets.js";
+import { TokenCache } from "./tokens.js";
+
+export const adapters: Partial<Record<ChannelKind, Adapter>> = {
+  push_ios: apnsAdapter,
+  push_android: fcmAdapter,
+  slack: slackAdapter,
+  telegram: telegramAdapter,
+  email: emailAdapter,
+  webhook: webhookAdapter,
+  call: callAdapter,
+};
+
+/** Runtime check of a DeliveryRequest arriving over RPC. Channel and Person use the wire schemas. */
+const DeliveryRequestSchema = z.object({
+  accountId: z.string().min(1).max(64),
+  problemId: z.string().min(1).max(64),
+  level: Level,
+  person: Person,
+  channel: Channel,
+  title: z.string().min(1).max(500),
+  body: z.string().max(20000),
+  buttons: z.array(z.enum(["approve", "ack", "open", "take_over"])).max(4),
+  actionId: z.string().max(64).optional(),
+  deepLink: z.string().url().max(2000),
+});
+
+export type DelivererDeps = {
+  env: DeliverEnv;
+  secrets: SecretResolver;
+  fetch?: typeof fetch;
+  now?: () => number;
+  randomId?: () => string;
+  tokens?: TokenCache;
+  log?: Logger;
+  timeoutMs?: number;
+};
+
+const defaultLog: Logger = (event, fields) => console.log(JSON.stringify({ event, ...fields }));
+
+/**
+ * DeliverApi implementation. Never throws for a delivery failure: every outcome is a DeliveryResult
+ * with plain-words error text, so the Escalate workflow can move to the next channel.
+ */
+export class Deliverer implements DeliverApi {
+  private readonly fetchFn: typeof fetch;
+  private readonly now: () => number;
+  private readonly randomId: () => string;
+  private readonly tokens: TokenCache;
+  private readonly log: Logger;
+  private readonly timeoutMs: number;
+
+  constructor(private readonly deps: DelivererDeps) {
+    this.fetchFn = deps.fetch ?? ((input, init) => fetch(input, init));
+    this.now = deps.now ?? Date.now;
+    this.randomId = deps.randomId ?? (() => crypto.randomUUID().replace(/-/g, ""));
+    this.tokens = deps.tokens ?? new TokenCache();
+    this.log = deps.log ?? defaultLog;
+    this.timeoutMs = deps.timeoutMs ?? 10_000;
+  }
+
+  async send(input: DeliveryRequest): Promise<DeliveryResult> {
+    const parsed = DeliveryRequestSchema.safeParse(input);
+    if (!parsed.success) {
+      const path = parsed.error.issues[0]?.path.join(".") ?? "request";
+      this.log("deliver.invalid", { field: path });
+      return { ok: false, error: `The alert was malformed (${path}). This is our bug, not yours.`, at: this.now() };
+    }
+    return this.dispatch(parsed.data);
+  }
+
+  async test(channel: Channel, person: Person): Promise<DeliveryResult> {
+    const c = Channel.safeParse(channel);
+    const p = Person.safeParse(person);
+    if (!c.success || !p.success) {
+      return { ok: false, error: "The channel or person was malformed. This is our bug, not yours.", at: this.now() };
+    }
+    const copy = testCopy(c.data.kind);
+    return this.dispatch({
+      accountId: "test",
+      problemId: TEST_PROBLEM_ID,
+      level: "tell",
+      person: p.data,
+      channel: c.data,
+      title: copy.title,
+      body: copy.body,
+      buttons: [],
+      deepLink: this.deps.env.API_BASE_URL ?? "https://pagerless.dev",
+    });
+  }
+
+  private async dispatch(req: DeliveryRequest): Promise<DeliveryResult> {
+    const started = this.now();
+    const secrets = new ScopedSecrets(this.deps.secrets);
+    const base = { channelId: req.channel.id, kind: req.channel.kind, problemId: req.problemId, level: req.level };
+    const adapter = adapters[req.channel.kind];
+    if (!adapter) {
+      this.log("deliver.unsupported", base);
+      return { ok: false, error: `Pagerless cannot send ${req.channel.kind} alerts yet.`, at: started };
+    }
+    const ctx: AdapterContext = {
+      env: this.deps.env,
+      fetch: this.fetchFn,
+      now: this.now,
+      randomId: this.randomId,
+      secrets,
+      tokens: this.tokens,
+      timeoutMs: this.timeoutMs,
+    };
+    try {
+      const out = await adapter.send(req, ctx);
+      this.log("deliver.ok", { ...base, ms: this.now() - started });
+      return out.providerId ? { ok: true, providerId: out.providerId, at: this.now() } : { ok: true, at: this.now() };
+    } catch (e) {
+      const { message, retryable, status } = toPlainError(e);
+      const error = secrets.scrub(message);
+      const errorType = e instanceof Error ? e.name : typeof e;
+      this.log("deliver.failed", { ...base, ms: this.now() - started, status, retryable, errorType, error });
+      return { ok: false, error, at: this.now() };
+    }
+  }
+}
+
+function toPlainError(e: unknown): { message: string; retryable: boolean; status: number | null } {
+  if (e instanceof DeliveryError) return { message: e.message, retryable: e.retryable, status: e.status };
+  if (e instanceof SecretError) return { message: e.message, retryable: false, status: null };
+  // Unknown errors are our bugs; never echo their text (it may hold request data).
+  return {
+    message: "Pagerless hit an unexpected error sending this alert. This is our bug, not yours.",
+    retryable: true,
+    status: null,
+  };
+}

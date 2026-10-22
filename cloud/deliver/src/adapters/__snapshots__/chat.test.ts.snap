@@ -1,0 +1,27 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Slack > posts blocks with link buttons to the incoming webhook 1`] = `
+[
+  {
+    "body": "{"text":"Payments are failing: 4 in 10 people who try to pay see an error. It started after the 3:08 update.","blocks":[{"type":"header","text":{"type":"plain_text","text":"Payments are failing","emoji":false}},{"type":"section","text":{"type":"mrkdwn","text":"4 in 10 people who try to pay see an error. It started after the 3:08 update."}},{"type":"context","elements":[{"type":"mrkdwn","text":"Needs you now"}]},{"type":"actions","block_id":"pl_prb_1","elements":[{"type":"button","text":{"type":"plain_text","text":"Approve"},"action_id":"pl_approve","url":"https://app.pagerless.dev/p/prb_1?do=approve","value":"acc_1|prb_1|act_1","style":"primary"},{"type":"button","text":{"type":"plain_text","text":"Take over"},"action_id":"pl_take_over","url":"https://app.pagerless.dev/p/prb_1?do=take_over","value":"acc_1|prb_1|act_1"}]}],"unfurl_links":false,"unfurl_media":false}",
+    "headers": {
+      "content-type": "application/json",
+    },
+    "method": "POST",
+    "url": "https://hooks.slack.com/services/T000/B000/XXXXSECRETXXXX",
+  },
+]
+`;
+
+exports[`Telegram > sends HTML text with an inline keyboard 1`] = `
+[
+  {
+    "body": "{"chat_id":"-1001","text":"<b>Payments are failing</b>\\n\\n4 in 10 people who try to pay see an error. It started after the 3:08 update.\\n\\n<i>Needs you now</i>","parse_mode":"HTML","link_preview_options":{"is_disabled":true},"reply_markup":{"inline_keyboard":[[{"text":"Approve","url":"https://app.pagerless.dev/p/prb_1?do=approve"},{"text":"Take over","url":"https://app.pagerless.dev/p/prb_1?do=take_over"}]]}}",
+    "headers": {
+      "content-type": "application/json",
+    },
+    "method": "POST",
+    "url": "https://api.telegram.org/bot123456:SECRET-telegram-token/sendMessage",
+  },
+]
+`;
