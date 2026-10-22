@@ -16,7 +16,7 @@ beforeAll(async () => {
   publicKey = kp.publicKey;
   env = {
     PUSH_MODE: "prod",
-    FCM_SERVICE_ACCOUNT: JSON.stringify({
+    SECRET_FCM_SERVICE_ACCOUNT_PLATFORM: JSON.stringify({
       client_email: "push@pagerless.iam.gserviceaccount.com",
       private_key: kp.pem,
       project_id: "pagerless-test",

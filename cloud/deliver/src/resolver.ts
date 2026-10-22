@@ -2,22 +2,22 @@ import type { DeliverEnv } from "./env.js";
 import {
   AccountSecretResolver,
   accountSecretsStub,
-  ChainSecretResolver,
-  EnvSecretResolver,
+  NoAccountSecretResolver,
+  PlatformSecretResolver,
   type SecretResolver,
 } from "./secrets.js";
 
 /**
- * Secret resolution for one delivery: the account's AccountDO first (customer secrets), then
- * Worker env (platform and local-dev secrets). Without an account id or an ACCOUNT binding only
- * env resolves.
- *
- * Env SECRET_* values are reachable from any account's channel config, so they must only hold
- * values that are safe for every account to reference (platform or dev fixtures), never one
- * customer's credential.
+ * Customer secrets for one delivery: only the account's AccountDO. There is deliberately no env
+ * fallback, so channel config can never reach a platform key or a value seeded for another account.
+ * Local dev fixtures are saved through AccountDO.putSecret by the seed, like real customer secrets.
  */
-export function secretResolverFor(env: DeliverEnv, accountId: string | null): SecretResolver {
-  const envResolver = new EnvSecretResolver(env as unknown as Record<string, unknown>);
-  if (!accountId || !env.ACCOUNT) return envResolver;
-  return new ChainSecretResolver([new AccountSecretResolver(accountSecretsStub(env.ACCOUNT, accountId)), envResolver]);
+export function customerSecretsFor(env: DeliverEnv, accountId: string | null): SecretResolver {
+  if (!accountId || !env.ACCOUNT) return new NoAccountSecretResolver();
+  return new AccountSecretResolver(accountSecretsStub(env.ACCOUNT, accountId));
+}
+
+/** Pagerless's own provider keys, `secret:<name>:platform` → env SECRET_<NAME>_PLATFORM. */
+export function platformSecretsFor(env: DeliverEnv): SecretResolver {
+  return new PlatformSecretResolver(env as unknown as Record<string, unknown>);
 }

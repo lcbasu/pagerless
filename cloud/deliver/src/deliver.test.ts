@@ -1,8 +1,9 @@
-import type { Channel } from "@pagerless/schema";
+import { AccountError, type Channel } from "@pagerless/schema";
 import { describe, expect, it } from "vitest";
 import { Deliverer } from "./deliver.js";
 import type { DeliverEnv } from "./env.js";
-import { EnvSecretResolver, envBindingName, parseSecretRef, ScopedSecrets } from "./secrets.js";
+import { customerSecretsFor } from "./resolver.js";
+import { envBindingName, PlatformSecretResolver, parseSecretRef, ScopedSecrets } from "./secrets.js";
 import { channel, fakeFetch, MapResolver, maya, NOW, recordingLogger, request, SECRET_VALUES } from "./testkit.js";
 
 const SID = `AC${"0".repeat(32)}`;
@@ -150,26 +151,129 @@ describe("Deliverer.test", () => {
 });
 
 describe("secrets", () => {
-  it("parses references and maps them to env binding names", () => {
+  it("parses references and maps platform ones to env binding names", () => {
     expect(parseSecretRef("secret:twilio_auth_token:con_x")).toEqual({ name: "twilio_auth_token", scope: "con_x" });
-    expect(envBindingName({ name: "twilio_auth_token", scope: "con_x" })).toBe("SECRET_TWILIO_AUTH_TOKEN_CON_X");
+    expect(envBindingName({ name: "apns_private_key", scope: "platform" })).toBe("SECRET_APNS_PRIVATE_KEY_PLATFORM");
     expect(() => parseSecretRef("secret:bad name:x")).toThrow(/malformed/);
   });
 
-  it("resolves plain env secrets and Secrets Store bindings", async () => {
-    const r = new EnvSecretResolver({
-      SECRET_A_CON_1: "plain",
-      SECRET_B_CON_1: { get: async () => "from-store" },
+  it("resolves platform secrets from plain env secrets and Secrets Store bindings", async () => {
+    const r = new PlatformSecretResolver({
+      SECRET_A_PLATFORM: "plain",
+      SECRET_B_PLATFORM: { get: async () => "from-store" },
     });
-    expect(await r.resolve({ name: "a", scope: "con_1" })).toBe("plain");
-    expect(await r.resolve({ name: "b", scope: "con_1" })).toBe("from-store");
-    await expect(r.resolve({ name: "c", scope: "con_1" })).rejects.toThrow("Secret c for con_1 is not set.");
+    expect(await r.resolve({ name: "a", scope: "platform" })).toBe("plain");
+    expect(await r.resolve({ name: "b", scope: "platform" })).toBe("from-store");
+    await expect(r.resolve({ name: "c", scope: "platform" })).rejects.toThrow(/missing its c system secret/);
+  });
+
+  it("refuses non-platform scopes without reading env", async () => {
+    const reads: string[] = [];
+    const env = new Proxy({} as Record<string, unknown>, {
+      get: (_t, k) => {
+        reads.push(String(k));
+        return "leak";
+      },
+    });
+    await expect(new PlatformSecretResolver(env).resolve({ name: "x", scope: "con_1" })).rejects.toThrow(/system/);
+    expect(reads).toEqual([]);
   });
 
   it("scrubs raw and URL-encoded forms, longest first", async () => {
-    const s = new ScopedSecrets(new MapResolver({ "x:y": "a b/c", "x:z": "a b/c-long" }));
+    const s = new ScopedSecrets(
+      new MapResolver({ "x:y": "a b/c", "x:z": "a b/c-long" }),
+      new PlatformSecretResolver({}),
+    );
     await s.ref("secret:x:y", "f");
     await s.ref("secret:x:z", "g");
     expect(s.scrub("1 a b/c-long 2 a%20b%2Fc 3 a b/c")).toBe("1 [secret] 2 [secret] 3 [secret]");
+  });
+});
+
+describe("customer channel config can never reach platform or env secrets (regression)", () => {
+  const PLATFORM_KEY = "re_PLATFORM_RESEND_KEY";
+
+  /** Env that records every read, holding a platform key and a customer-looking value. */
+  function spyEnv() {
+    const reads: string[] = [];
+    const values: Record<string, string> = {
+      SECRET_RESEND_API_KEY_PLATFORM: PLATFORM_KEY,
+      SECRET_TELEGRAM_BOT_CON_T: "env-telegram-token",
+      EMAIL_MODE: "mailpit",
+      API_BASE_URL: "http://localhost:8787",
+    };
+    const env = new Proxy(values, {
+      get: (t, k) => {
+        if (typeof k === "string" && k.startsWith("SECRET_")) reads.push(k);
+        return t[k as string];
+      },
+    });
+    return { env: env as DeliverEnv, reads };
+  }
+
+  function deliverer(env: DeliverEnv, account: { calls: string[] }) {
+    const f = fakeFetch([{ status: 200, body: { ok: true, result: { message_id: 1 } } }]);
+    const logger = recordingLogger();
+    const d = new Deliverer({
+      env,
+      secrets: (accountId) =>
+        customerSecretsFor(
+          {
+            ACCOUNT: {
+              idFromName: (n: string) => n,
+              get: () => ({
+                resolveSecret: async (ref: string) => {
+                  account.calls.push(ref);
+                  throw new AccountError("not_found", "no such secret");
+                },
+              }),
+            },
+          },
+          accountId,
+        ),
+      fetch: f.fn,
+      now: () => NOW,
+      log: logger.log,
+    });
+    return { d, f, lines: logger.lines };
+  }
+
+  it.each([
+    "secret:resend_api_key:platform",
+    "secret:apns_private_key:platform",
+    "secret:fcm_service_account:platform",
+  ])("refuses %s in channel config and never reads env", async (ref) => {
+    const { env, reads } = spyEnv();
+    const account = { calls: [] as string[] };
+    const { d, f, lines } = deliverer(env, account);
+    const r = await d.send(request(channel("telegram", { botToken: ref, chatId: "1" })));
+    expect(r.ok).toBe(false);
+    expect(r.error).toBe('Channel setting "botToken" points at a Pagerless system secret. Save your own instead.');
+    expect(reads).toEqual([]);
+    expect(account.calls).toEqual([]);
+    expect(f.calls).toHaveLength(0);
+    expect(JSON.stringify(r) + lines.join()).not.toContain(PLATFORM_KEY);
+  });
+
+  it("resolves other refs only through the account, even when env has a matching name", async () => {
+    const { env, reads } = spyEnv();
+    const account = { calls: [] as string[] };
+    const { d, f } = deliverer(env, account);
+    const r = await d.send(request(channel("telegram", { botToken: "secret:telegram_bot:con_t", chatId: "1" })));
+    expect(r.ok).toBe(false);
+    expect(r.error).toBe("Secret telegram_bot for con_t is not saved. Save it again in settings.");
+    expect(account.calls).toEqual(["secret:telegram_bot:con_t"]);
+    expect(reads).toEqual([]);
+    expect(f.calls).toHaveLength(0);
+  });
+
+  it("a channel test without an account resolves nothing from env", async () => {
+    const { env, reads } = spyEnv();
+    const account = { calls: [] as string[] };
+    const { d } = deliverer(env, account);
+    const r = await d.test(channel("telegram", { botToken: "secret:telegram_bot:con_t", chatId: "1" }), maya);
+    expect(r.error).toBe("This channel's saved secrets can only be read for its account.");
+    expect(reads).toEqual([]);
+    expect(account.calls).toEqual([]);
   });
 });

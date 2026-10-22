@@ -7,14 +7,15 @@
   "compatibility_date": "2026-10-01",
   "workers_dev": false,
   "observability": { "enabled": true },
-  // Customer secret references resolve through the account's AccountDO (resolveSecret), then env.
+  // Customer secret references resolve ONLY through the account's AccountDO (resolveSecret).
   "durable_objects": {
     "bindings": [{ "name": "ACCOUNT", "class_name": "AccountDO", "script_name": "pl-core" }]
   },
   // Prod-safe defaults only: anything pointing at localhost (dev push bridge, Mailpit, fake Twilio)
   // lives in .dev.vars (see dev.vars.example), so a deploy can never send through a local fake.
   // Prod sets APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID, FCM_PROJECT_ID, EMAIL_FROM, API_BASE_URL as
-  // vars and APNS_PRIVATE_KEY, FCM_SERVICE_ACCOUNT, RESEND_API_KEY with `wrangler secret put`.
+  // vars and SECRET_APNS_PRIVATE_KEY_PLATFORM, SECRET_FCM_SERVICE_ACCOUNT_PLATFORM,
+  // SECRET_RESEND_API_KEY_PLATFORM with `wrangler secret put` (scope `platform`, deliver code only).
   // A missing one fails that delivery loudly ("Pagerless is missing its X setting").
   "vars": {
     "PUSH_MODE": "prod",

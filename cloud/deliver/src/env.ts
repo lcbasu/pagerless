@@ -9,6 +9,8 @@ import type { AccountNamespace } from "./secrets.js";
 export type DeliverEnv = {
   /** AccountDO namespace (script pl-core); resolves customer secret references via resolveSecret. */
   ACCOUNT?: AccountNamespace;
+  /** Platform secrets only: SECRET_<NAME>_PLATFORM (a Worker secret or a Secrets Store binding). */
+  [platformSecret: `SECRET_${string}`]: string | { get(): Promise<string> } | undefined;
 
   /** "prod" talks to APNs/FCM. "dev-bridge" POSTs pushes to DEV_PUSH_BRIDGE_URL (dev/push-bridge). */
   PUSH_MODE?: string;
@@ -16,8 +18,9 @@ export type DeliverEnv = {
 
   APNS_KEY_ID?: string;
   APNS_TEAM_ID?: string;
-  /** Contents of the AuthKey_XXXX.p8 file (PKCS#8 PEM). Secret. */
-  APNS_PRIVATE_KEY?: string;
+  /* Platform secrets are not fields here: they resolve as secret:<name>:platform from env
+   * SECRET_APNS_PRIVATE_KEY_PLATFORM (.p8 PEM), SECRET_FCM_SERVICE_ACCOUNT_PLATFORM (service account
+   * JSON) and SECRET_RESEND_API_KEY_PLATFORM. See secrets.ts. */
   APNS_BUNDLE_ID?: string;
   /** "production" or "sandbox". A channel's config.apnsEnv overrides it (debug builds use sandbox). */
   APNS_ENV?: string;
@@ -27,13 +30,10 @@ export type DeliverEnv = {
    */
   APNS_RELAY_URL?: string;
 
-  /** Google service account JSON (client_email, private_key, project_id). Secret. */
-  FCM_SERVICE_ACCOUNT?: string;
   FCM_PROJECT_ID?: string;
 
   /** "resend" (prod) or "mailpit" (local). */
   EMAIL_MODE?: string;
-  RESEND_API_KEY?: string;
   MAILPIT_URL?: string;
   /** e.g. "Pagerless <alerts@pagerless.dev>". */
   EMAIL_FROM?: string;

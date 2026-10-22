@@ -1,15 +1,8 @@
 import { AccountError } from "@pagerless/schema";
 import { describe, expect, it } from "vitest";
 import { Deliverer } from "./deliver.js";
-import { secretResolverFor } from "./resolver.js";
-import {
-  AccountSecretResolver,
-  type AccountSecretsStub,
-  ChainSecretResolver,
-  EnvSecretResolver,
-  SecretError,
-  SecretUnavailableError,
-} from "./secrets.js";
+import { customerSecretsFor, platformSecretsFor } from "./resolver.js";
+import { AccountSecretResolver, type AccountSecretsStub, SecretError, SecretUnavailableError } from "./secrets.js";
 import { channel, fakeFetch, maya, NOW, recordingLogger, request } from "./testkit.js";
 
 const ACCOUNT_TOKEN = "123456:ACCOUNT-SECRET-telegram";
@@ -54,55 +47,43 @@ describe("AccountSecretResolver", () => {
     expect(calls).toEqual(["secret:telegram_bot:con_t"]);
   });
 
-  it("reports an unknown reference as not set", async () => {
-    await expect(new AccountSecretResolver(stub({})).resolve(REF)).rejects.toThrow(
-      "Secret telegram_bot for con_t is not set.",
-    );
+  it("reports an unknown reference as not saved", async () => {
+    const err = await new AccountSecretResolver(stub({})).resolve(REF).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SecretError);
+    expect(err).not.toBeInstanceOf(SecretUnavailableError);
+    expect((err as Error).message).toBe("Secret telegram_bot for con_t is not saved. Save it again in settings.");
   });
 
   it("reports an RPC failure as unavailable, without the failure text", async () => {
     const err = await new AccountSecretResolver(down).resolve(REF).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SecretUnavailableError);
-    expect(String((err as Error).message)).not.toContain(ACCOUNT_TOKEN);
+    expect((err as Error).message).not.toContain(ACCOUNT_TOKEN);
   });
 });
 
-describe("ChainSecretResolver", () => {
-  const env = new EnvSecretResolver({ SECRET_TELEGRAM_BOT_CON_T: "from-env" });
-
-  it("uses the account first", async () => {
-    const r = new ChainSecretResolver([new AccountSecretResolver(stub({ "secret:telegram_bot:con_t": "acct" })), env]);
-    expect(await r.resolve(REF)).toBe("acct");
-  });
-
-  it("falls back to env (platform and dev secrets)", async () => {
-    const r = new ChainSecretResolver([new AccountSecretResolver(stub({})), env]);
-    expect(await r.resolve(REF)).toBe("from-env");
-  });
-
-  it("prefers 'unavailable' over 'not set' when nothing resolves", async () => {
-    const r = new ChainSecretResolver([new AccountSecretResolver(down), new EnvSecretResolver({})]);
-    await expect(r.resolve(REF)).rejects.toBeInstanceOf(SecretUnavailableError);
-    const r2 = new ChainSecretResolver([new AccountSecretResolver(stub({})), new EnvSecretResolver({})]);
-    const e2 = await r2.resolve(REF).catch((e: unknown) => e);
-    expect(e2).toBeInstanceOf(SecretError);
-    expect(e2).not.toBeInstanceOf(SecretUnavailableError);
-  });
-});
-
-describe("secretResolverFor", () => {
-  it("addresses the account's AccountDO by name, then env", async () => {
-    const { ns, names } = namespace(stub({}));
-    const r = secretResolverFor({ ACCOUNT: ns, SECRET_TELEGRAM_BOT_CON_T: "env" } as never, "acc_1");
-    expect(await r.resolve(REF)).toBe("env");
+describe("customerSecretsFor", () => {
+  it("addresses the account's AccountDO by name", async () => {
+    const { ns, names } = namespace(stub({ "secret:telegram_bot:con_t": "v" }));
+    expect(await customerSecretsFor({ ACCOUNT: ns }, "acc_1").resolve(REF)).toBe("v");
     expect(names).toEqual(["acc_1"]);
   });
 
-  it("uses env only without an account id", async () => {
+  it("resolves nothing without an account id or binding (no env fallback)", async () => {
     const { ns, names } = namespace(stub({}));
-    const r = secretResolverFor({ ACCOUNT: ns } as never, null);
-    await expect(r.resolve(REF)).rejects.toThrow(/not set/);
+    const env = { ACCOUNT: ns, SECRET_TELEGRAM_BOT_CON_T: "env-value" };
+    await expect(customerSecretsFor(env, null).resolve(REF)).rejects.toThrow(/only be read for its account/);
+    await expect(customerSecretsFor({ SECRET_TELEGRAM_BOT_CON_T: "x" }, "acc_1").resolve(REF)).rejects.toThrow(
+      /only be read for its account/,
+    );
     expect(names).toEqual([]);
+  });
+});
+
+describe("platformSecretsFor", () => {
+  it("reads only SECRET_<NAME>_PLATFORM", async () => {
+    const r = platformSecretsFor({ SECRET_RESEND_API_KEY_PLATFORM: "re_x", SECRET_TELEGRAM_BOT_CON_T: "y" });
+    expect(await r.resolve({ name: "resend_api_key", scope: "platform" })).toBe("re_x");
+    await expect(r.resolve(REF)).rejects.toThrow(/system secrets/);
   });
 });
 
@@ -115,7 +96,7 @@ describe("Deliverer with account secrets", () => {
     const logger = recordingLogger();
     const d = new Deliverer({
       env: { ACCOUNT: ns },
-      secrets: (accountId) => secretResolverFor({ ACCOUNT: ns }, accountId),
+      secrets: (accountId) => customerSecretsFor({ ACCOUNT: ns }, accountId),
       fetch: f.fn,
       now: () => NOW,
       log: logger.log,

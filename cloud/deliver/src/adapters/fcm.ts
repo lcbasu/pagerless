@@ -144,8 +144,7 @@ export const fcmAdapter: Adapter = {
 
     if (pushMode(ctx.env) === "dev-bridge") return sendViaBridge(ctx, "android", deviceToken, msg);
 
-    const rawSa = requireEnv(ctx.env.FCM_SERVICE_ACCOUNT, "FCM_SERVICE_ACCOUNT");
-    ctx.secrets.track(rawSa);
+    const rawSa = await ctx.secrets.platform("fcm_service_account");
     const sa = parseServiceAccount(rawSa);
     ctx.secrets.track(sa.private_key);
     const projectId = requireEnv(ctx.env.FCM_PROJECT_ID ?? sa.project_id, "FCM_PROJECT_ID");

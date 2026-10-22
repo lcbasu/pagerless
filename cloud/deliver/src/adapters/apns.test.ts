@@ -20,7 +20,7 @@ async function prodEnv(): Promise<{ env: DeliverEnv; publicKey: CryptoKey }> {
       PUSH_MODE: "prod",
       APNS_KEY_ID: "KEY1234567",
       APNS_TEAM_ID: "TEAM123456",
-      APNS_PRIVATE_KEY: pem,
+      SECRET_APNS_PRIVATE_KEY_PLATFORM: pem,
       APNS_BUNDLE_ID: "dev.pagerless.app",
       APNS_ENV: "production",
     },
@@ -92,7 +92,7 @@ describe("APNs request", () => {
 describe("APNs JWT", () => {
   it("is ES256 with kid, iss and iat, and verifies with the public key", async () => {
     const { env, publicKey } = await prodEnv();
-    const jwt = await mintApnsJwt(env.APNS_PRIVATE_KEY ?? "", "KEY1234567", "TEAM123456", NOW);
+    const jwt = await mintApnsJwt(String(env.SECRET_APNS_PRIVATE_KEY_PLATFORM), "KEY1234567", "TEAM123456", NOW);
     const [h, c, s] = jwt.split(".");
     expect(decodePart(h)).toEqual({ kid: "KEY1234567", alg: "ES256" });
     expect(decodePart(c)).toEqual({ iss: "TEAM123456", iat: Math.floor(NOW / 1000) });

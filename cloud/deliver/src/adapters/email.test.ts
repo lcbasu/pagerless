@@ -42,7 +42,14 @@ describe("email send", () => {
     const f = fakeFetch([{ status: 200, body: { id: "re_1" } }]);
     const out = await emailAdapter.send(
       request(channel("email", { to: "oncall@example.com" })),
-      ctxFor({ EMAIL_MODE: "resend", RESEND_API_KEY: "re_SECRETKEY", EMAIL_FROM: "Pagerless <a@pagerless.dev>" }, f.fn),
+      ctxFor(
+        {
+          EMAIL_MODE: "resend",
+          SECRET_RESEND_API_KEY_PLATFORM: "re_SECRETKEY",
+          EMAIL_FROM: "Pagerless <a@pagerless.dev>",
+        },
+        f.fn,
+      ),
     );
     expect(out).toEqual({ providerId: "re_1" });
     expect(f.calls[0]?.url).toBe("https://api.resend.com/emails");
@@ -58,7 +65,7 @@ describe("email send", () => {
   ])("maps Resend %i", async (status, body, text) => {
     const f = fakeFetch([{ status, body }]);
     await expect(
-      emailAdapter.send(request(email), ctxFor({ EMAIL_MODE: "resend", RESEND_API_KEY: "k123" }, f.fn)),
+      emailAdapter.send(request(email), ctxFor({ EMAIL_MODE: "resend", SECRET_RESEND_API_KEY_PLATFORM: "k123" }, f.fn)),
     ).rejects.toThrow(text);
   });
 

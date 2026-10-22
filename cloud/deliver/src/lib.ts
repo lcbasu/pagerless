@@ -12,5 +12,13 @@ export type { WebhookEvent } from "./adapters/webhook.js";
 export { TEST_PROBLEM_ID } from "./copy.js";
 export { Deliverer, type DelivererDeps } from "./deliver.js";
 export type { DeliverEnv } from "./env.js";
-export { EnvSecretResolver, envBindingName, parseSecretRef, type SecretResolver } from "./secrets.js";
+export { customerSecretsFor, platformSecretsFor } from "./resolver.js";
+export {
+  AccountSecretResolver,
+  envBindingName,
+  PLATFORM_SCOPE,
+  PlatformSecretResolver,
+  parseSecretRef,
+  type SecretResolver,
+} from "./secrets.js";
 export { TokenCache } from "./tokens.js";

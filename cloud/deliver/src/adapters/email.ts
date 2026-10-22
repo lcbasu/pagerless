@@ -1,6 +1,6 @@
 import type { DeliveryRequest } from "@pagerless/schema";
 import type { Adapter, AdapterContext, HttpRequest, SendOk } from "../adapter.js";
-import { DeliveryError, execute, parseJson, readText, requireEnv } from "../adapter.js";
+import { DeliveryError, execute, parseJson, readText } from "../adapter.js";
 import { ButtonLabel, buttonLink, clip, Limits, levelLabel } from "../copy.js";
 import { emailMode } from "../env.js";
 
@@ -118,8 +118,7 @@ export const emailAdapter: Adapter = {
       const j = parseJson(text) as { ID?: string } | null;
       return { providerId: j?.ID };
     }
-    const key = requireEnv(ctx.env.RESEND_API_KEY, "RESEND_API_KEY");
-    ctx.secrets.track(key);
+    const key = await ctx.secrets.platform("resend_api_key");
     const res = await execute(ctx, buildResendRequest(key, from, content, req));
     const j = parseJson(await readText(res)) as { id?: string; message?: string } | null;
     if (!res.ok) throw emailError("Resend", res.status, j?.message ?? "");

@@ -19,6 +19,7 @@ import { telegramAdapter } from "./adapters/telegram.js";
 import { webhookAdapter } from "./adapters/webhook.js";
 import { TEST_PROBLEM_ID, testCopy } from "./copy.js";
 import type { DeliverEnv } from "./env.js";
+import { platformSecretsFor } from "./resolver.js";
 import { ScopedSecrets, SecretError, type SecretResolver, SecretUnavailableError } from "./secrets.js";
 import { TokenCache } from "./tokens.js";
 
@@ -49,10 +50,12 @@ const DeliveryRequestSchema = z.object({
 export type DelivererDeps = {
   env: DeliverEnv;
   /**
-   * Secret resolution. A factory receives the account id (null for a channel test without one) so the
-   * Worker can resolve through that account's AccountDO first, then platform env.
+   * Customer secrets (channel config references). A factory receives the account id (null for a
+   * channel test without one); the Worker resolves only through that account's AccountDO.
    */
   secrets: SecretResolver | ((accountId: string | null) => SecretResolver);
+  /** Pagerless's own provider keys (`secret:<name>:platform`). Defaults to env. */
+  platformSecrets?: SecretResolver;
   fetch?: typeof fetch;
   now?: () => number;
   randomId?: () => string;
@@ -121,7 +124,10 @@ export class Deliverer implements DeliverApi {
   private async dispatch(req: DeliveryRequest, secretsAccount: string | null): Promise<DeliveryResult> {
     const started = this.now();
     const d = this.deps.secrets;
-    const secrets = new ScopedSecrets(typeof d === "function" ? d(secretsAccount) : d);
+    const secrets = new ScopedSecrets(
+      typeof d === "function" ? d(secretsAccount) : d,
+      this.deps.platformSecrets ?? platformSecretsFor(this.deps.env),
+    );
     const base = { channelId: req.channel.id, kind: req.channel.kind, problemId: req.problemId, level: req.level };
     const adapter = adapters[req.channel.kind];
     if (!adapter) {

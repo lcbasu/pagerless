@@ -11,6 +11,7 @@ EMAIL_FROM=Pagerless <alerts@pagerless.test>
 TWILIO_BASE_URL=http://localhost:3300
 API_BASE_URL=http://localhost:8787
 ALLOW_INSECURE_URLS=1
-# Dev-only secret references, e.g. channel config authToken=secret:twilio_auth_token:con_dev
-# (customer secrets normally resolve through AccountDO.resolveSecret):
-# SECRET_TWILIO_AUTH_TOKEN_CON_DEV=local-fake-twilio-token
+# Customer secrets (Twilio, Slack, Telegram, webhook) are never read from env: the seed saves dev
+# fixtures through AccountDO.putSecret and channel config references them. Env holds only our own
+# provider keys, as secret:<name>:platform → SECRET_<NAME>_PLATFORM; none are needed with the
+# dev bridge and Mailpit above.

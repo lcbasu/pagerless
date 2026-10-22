@@ -152,8 +152,7 @@ export const apnsAdapter: Adapter = {
 
     const keyId = requireEnv(ctx.env.APNS_KEY_ID, "APNS_KEY_ID");
     const teamId = requireEnv(ctx.env.APNS_TEAM_ID, "APNS_TEAM_ID");
-    const p8 = requireEnv(ctx.env.APNS_PRIVATE_KEY, "APNS_PRIVATE_KEY");
-    ctx.secrets.track(p8);
+    const p8 = await ctx.secrets.platform("apns_private_key");
     const apnsEnv = (cfg.apnsEnv ?? ctx.env.APNS_ENV) === "sandbox" ? "sandbox" : "production";
     const cacheKey = `apns:${teamId}:${keyId}`;
 

@@ -2,7 +2,7 @@
 import type { Channel, DeliveryRequest, Person } from "@pagerless/schema";
 import type { AdapterContext, HttpRequest, Logger } from "./adapter.js";
 import type { DeliverEnv } from "./env.js";
-import { ScopedSecrets, type SecretRef, type SecretResolver } from "./secrets.js";
+import { PlatformSecretResolver, ScopedSecrets, type SecretRef, type SecretResolver } from "./secrets.js";
 import { TokenCache } from "./tokens.js";
 
 export const NOW = Date.UTC(2026, 9, 22, 3, 8, 0);
@@ -92,12 +92,13 @@ export function fakeFetch(replies: Reply[] = [{ status: 200, body: {} }]) {
 }
 
 export function ctxFor(env: DeliverEnv, f: typeof fetch, resolver: SecretResolver = new MapResolver()): AdapterContext {
+  const platform = new PlatformSecretResolver(env as unknown as Record<string, unknown>);
   return {
     env,
     fetch: f,
     now: () => NOW,
     randomId: () => "01TESTID",
-    secrets: new ScopedSecrets(resolver),
+    secrets: new ScopedSecrets(resolver, platform),
     tokens: new TokenCache(),
     timeoutMs: 5000,
   };
