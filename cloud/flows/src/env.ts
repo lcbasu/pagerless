@@ -1,3 +1,4 @@
+import type { WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
 import { getConnector } from "@pagerless/connectors";
 import {
   type AccountAlertsApi,
@@ -30,6 +31,11 @@ export interface FlowsEnv {
   VERIFY_WINDOW_S?: string;
   /** Base URL for deep links in alerts. */
   APP_URL?: string;
+  /**
+   * Tests only: replaces every step's retry delay (ms, constant backoff). disableSleeps covers
+   * step.sleep, not retry backoff, which otherwise waits in real time (3 s per failed send).
+   */
+  FLOWS_RETRY_DELAY_MS?: string;
   /** Secret: JSON map { connectionId: accessToken }. See credentials.ts. */
   PL_CONNECTIONS?: string;
 }
@@ -90,4 +96,33 @@ export function errorText(e: unknown): string {
 export function release(x: unknown): void {
   const dispose = (x as { [Symbol.dispose]?: () => void } | null)?.[Symbol.dispose];
   if (typeof dispose === "function") dispose.call(x);
+}
+
+/**
+ * The step API with every retry delay replaced by FLOWS_RETRY_DELAY_MS, when set (tests). Unset in
+ * production: the step is returned as is.
+ */
+export function withRetryDelay(env: FlowsEnv, step: WorkflowStep): WorkflowStep {
+  const raw = env.FLOWS_RETRY_DELAY_MS;
+  const ms = raw === undefined || raw.trim() === "" ? Number.NaN : Number(raw);
+  if (!Number.isFinite(ms) || ms < 0) return step;
+  const fast = (c: WorkflowStepConfig): WorkflowStepConfig =>
+    c.retries ? { ...c, retries: { ...c.retries, delay: ms, backoff: "constant" } } : c;
+  const doStep = (name: string, a: unknown, b?: unknown) =>
+    typeof a === "function"
+      ? (step.do as (n: string, f: unknown) => Promise<unknown>)(name, a)
+      : (step.do as (n: string, c: WorkflowStepConfig, f: unknown) => Promise<unknown>)(
+          name,
+          fast(a as WorkflowStepConfig),
+          b,
+        );
+  // A plain object, not a Proxy: the step is an RPC stub, so unknown properties become remote calls.
+  const wrapped = {
+    do: doStep,
+    sleep: (name: string, d: Parameters<WorkflowStep["sleep"]>[1]) => step.sleep(name, d),
+    sleepUntil: (name: string, t: Parameters<WorkflowStep["sleepUntil"]>[1]) => step.sleepUntil(name, t),
+    waitForEvent: (name: string, o: Parameters<WorkflowStep["waitForEvent"]>[1]) => step.waitForEvent(name, o),
+  };
+  // Safe: same methods and signatures as WorkflowStep; only `do`'s retry config is rewritten.
+  return wrapped as unknown as WorkflowStep;
 }
