@@ -1,29 +1,46 @@
-import type { Action, Channel, FloorKind, Person, PolicyMode, PolicyPreset, Problem } from "@pagerless/schema";
+import type {
+  Action,
+  ActionKind,
+  Channel,
+  FloorKind,
+  Person,
+  PolicyMode,
+  PolicyPreset,
+  Problem,
+} from "@pagerless/schema";
 import type { PlanInfo, Project } from "../api";
 import type { Tone } from "../components/Lcd";
 import { lcdDuration, lcdText, type ProblemPhase } from "./format";
 
 /**
- * What the pager shows on each screen: the single most important thing on that screen, in two LCD
- * lines. One pure function per screen (screen data → lines + light), so every screen is testable.
+ * What the pager shows on each screen: the single most important thing on that screen. The pager is
+ * the page's headline, and its screen is the limit: exactly two lines of at most LCD_MAX characters.
+ * Never cut: each line is picked from candidates, longest first, ending in a short fixed fallback.
+ * One pure function per screen (screen data → lines + light), each unit-tested against the limit.
  */
-export type PagerView = { lines: string[]; tone: Tone };
+export type PagerView = { lines: [string, string]; tone: Tone };
 
-/** Characters per line on the small pager (22 fit at 20px VT323; one is left for the cursor). */
-export const LCD_MAX = 21;
+/** Characters per pager line. The pager is sized so this many fit, plus the blinking cursor. */
+export const LCD_MAX = 22;
 
-/** Upper-case LCD text cut at a word boundary so it fits one line. */
-export function fitLine(s: string, max = LCD_MAX): string {
-  const t = lcdText(s).replace(/\s+/g, " ").trim();
-  if (t.length <= max) return t;
-  const cut = t.slice(0, max + 1).lastIndexOf(" ");
-  return (cut > 0 ? t.slice(0, cut) : t.slice(0, max)).replace(/[ ,.:-]+$/, "");
+/** The first candidate that fits one line, in LCD text. The last candidate must always fit (tests check). */
+export function pick(...candidates: string[]): string {
+  const lines = candidates.map((c) => lcdText(c).replace(/\s+/g, " ").trim());
+  return lines.find((l) => l.length > 0 && l.length <= LCD_MAX) ?? lines.at(-1) ?? "";
 }
 
-const view = (a: string, b: string | null, tone: Tone): PagerView => ({
-  lines: b === null ? [fitLine(a)] : [fitLine(a), fitLine(b)],
-  tone,
-});
+const plural = (n: number, one: string, many = `${one}S`) => `${n} ${n === 1 ? one : many}`;
+
+const view = (a: string, b: string, tone: Tone): PagerView => ({ lines: [pick(a), pick(b)], tone });
+
+/** A short duration for words: "9 SEC", "5 MIN", "2 HR 5 MIN". */
+export function shortDuration(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s} SEC`;
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} MIN`;
+  return m % 60 === 0 ? `${Math.floor(m / 60)} HR` : `${Math.floor(m / 60)} HR ${m % 60} MIN`;
+}
 
 const FLOOR_LCD: Record<FloorKind, string> = {
   payments_failing: "PAYMENTS FAILING",
@@ -32,28 +49,55 @@ const FLOOR_LCD: Record<FloorKind, string> = {
   http_5xx: "PAGES FAILING",
 };
 
-/** "Payments stopped working" with the payments floor → "PAYMENTS FAILING"; else the title, cut to fit. */
+/** "Payments stopped working" with the payments floor → "PAYMENTS FAILING"; else the title if it fits. */
 export function problemShort(p: Problem): string {
-  return p.decision.floor ? FLOOR_LCD[p.decision.floor] : fitLine(p.title);
+  return p.decision.floor ? FLOOR_LCD[p.decision.floor] : pick(p.title, "1 PROBLEM OPEN");
 }
 
-/** "Undo the 3:08 update" → "UNDO 3:08 UPDATE?" */
-export function askLine(title: string): string {
-  const short = lcdText(title)
+const ASK_FALLBACK: Record<ActionKind, string> = {
+  undo_update: "UNDO THE UPDATE?",
+  restart: "RESTART IT?",
+  add_capacity: "ADD CAPACITY?",
+  pause: "PAUSE THE APP?",
+  open_pr: "OPEN THE FIX?",
+  email_customers: "EMAIL CUSTOMERS?",
+  data_change: "CHANGE SAVED DATA?",
+  custom: "OK TO FIX IT?",
+};
+
+/** "Undo the 3:08 update" → "UNDO 3:08 UPDATE?"; a title too long for the LCD falls back to the kind. */
+export function askLine(action: Pick<Action, "title" | "kind">): string {
+  const short = lcdText(action.title)
     .replace(/\b(THE|A|AN|YOUR)\b/g, "")
     .replace(/\s+/g, " ")
     .trim();
-  return `${fitLine(short, LCD_MAX - 1)}?`;
+  return pick(`${short}?`, ASK_FALLBACK[action.kind]);
 }
-
-const plural = (n: number, one: string, many = `${one}S`) => `${n} ${n === 1 ? one : many}`;
 
 // ------------------------------------------------------------------ Home
 
-export function homePager(n: { needsYou: number; fixedToday: number }): PagerView {
-  return n.needsYou > 0
-    ? view(`${n.needsYou} NEEDS YOU`, `${n.fixedToday} FIXED TODAY`, "red")
-    : view("ALL GOOD", `${n.fixedToday} FIXED TODAY`, "green");
+export function homePager(n: {
+  needsYou: number;
+  /** Being fixed or taken by a person: not all good until the fix is confirmed. */
+  inProgress: number;
+  helperToday: number;
+  youToday: number;
+}): PagerView {
+  const second = n.youToday > 0 ? `YOU FIXED ${n.youToday} TODAY` : `HELPER FIXED ${n.helperToday} TODAY`;
+  if (n.needsYou > 0) return view(`${n.needsYou} NEEDS YOU`, second, "red");
+  if (n.inProgress > 0) return view(`${n.inProgress} BEING FIXED`, second, "amber");
+  return view("ALL GOOD", second, "green");
+}
+
+/** The top-bar chip: one line, the same states as the pager. Never "all good" while a fix is running. */
+export function chipStatus(problems: Problem[]): { tone: Tone; text: string } {
+  const open = problems.filter((p) => p.state === "open").length;
+  const fixing = problems.filter((p) => p.state === "fixing").length;
+  const taken = problems.filter((p) => p.state === "acked").length;
+  if (open > 0) return { tone: "red", text: `${open} NEEDS YOU` };
+  if (fixing > 0) return { tone: "amber", text: "FIXING NOW" };
+  if (taken > 0) return { tone: "amber", text: "YOU TOOK IT" };
+  return { tone: "green", text: "ALL GOOD" };
 }
 
 // ------------------------------------------------------------------ Problems
@@ -75,19 +119,22 @@ export function problemsPager(problems: Problem[], nowMs: number): PagerView {
 
 // ------------------------------------------------------------------ Problem detail
 
+/** Who closed a fixed problem, for the pager's second line. */
+export type FixedBy = { by: "you"; answeredMs: number } | { by: "helper" } | { by: "hand" };
+
 export function problemPager(n: {
   problem: Problem;
   phase: ProblemPhase;
   waiting: Action | null;
   running: Action | null;
-  /** Fixed screen only: the person's time from page to yes, when a person said yes. */
-  spentMs: number | null;
+  /** Fixed screen only. */
+  fixedBy: FixedBy;
 }): PagerView {
   const { problem, phase } = n;
   const what = problemShort(problem);
   switch (phase) {
     case "needs_you":
-      return view(n.waiting ? askLine(n.waiting.title) : "NEEDS YOU", what, "red");
+      return view(n.waiting ? askLine(n.waiting) : "NEEDS YOU", what, "red");
     case "on_it":
       return view("YOU TOOK IT", what, "amber");
     case "fixing":
@@ -96,19 +143,19 @@ export function problemPager(n: {
       return view("HELPER WATCHING", what, "amber");
     case "fixed": {
       const fixedIn = (problem.resolvedAt ?? problem.lastSeenAt) - problem.openedAt;
-      return view(
-        `FIXED IN ${lcdDuration(fixedIn)}`,
-        n.spentMs === null ? null : `YOU SPENT ${lcdDuration(n.spentMs)}`,
-        "green",
-      );
+      // Your effort is one tap; the number is how long after the page you tapped.
+      const second =
+        n.fixedBy.by === "you"
+          ? pick(`YOU TAPPED AFTER ${shortDuration(n.fixedBy.answeredMs)}`, "1 TAP FROM YOU")
+          : n.fixedBy.by === "helper"
+            ? "HELPER DID IT ALONE"
+            : "CLOSED BY HAND";
+      return view(pick(`FIXED IN ${lcdDuration(fixedIn)}`, `FIXED IN ${shortDuration(fixedIn)}`), second, "green");
     }
   }
 }
 
 // ------------------------------------------------------------------ Apps
-
-/** "Maya's Shop" → "MAYAS SHOP" */
-const appName = (p: Project) => fitLine(p.name, 12);
 
 export function appsPager(projects: Project[]): PagerView {
   const down = projects.filter((p) => p.state === "down");
@@ -120,12 +167,13 @@ export function appsPager(projects: Project[]): PagerView {
     .join(", ");
   if (projects.length === 0) return view("NO APPS YET", "ADD ONE", "off");
   const first = down[0];
-  if (first) return view(down.length > 1 ? `${down.length} APPS DOWN` : `${appName(first)} DOWN`, tally, "red");
+  if (first)
+    return view(down.length > 1 ? `${down.length} APPS DOWN` : pick(`${first.name} DOWN`, "1 APP DOWN"), tally, "red");
   const w = waiting[0];
-  if (w && up === 0) return view(`${appName(w)}: WAITING`, tally, "amber");
+  if (w && up === 0) return view(pick(`${w.name}: WAITING`, "APP: WAITING"), tally, "amber");
   // Paused apps are paused on purpose; everything else is up.
   const only = projects.length === 1 ? projects[0] : undefined;
-  return view(only ? `${appName(only)}: UP` : "ALL APPS UP", tally, "green");
+  return view(only ? pick(`${only.name}: UP`, "YOUR APP IS UP") : "ALL APPS UP", tally, "green");
 }
 
 // ------------------------------------------------------------------ Helper rules
@@ -153,9 +201,10 @@ export function setupHelperPager(preset: PolicyPreset): PagerView {
 export function peoplePager(people: Person[]): PagerView {
   const [first, next] = [...people].sort((a, b) => a.order - b.order);
   if (!first) return view("NOBODY ON CALL", "ADD SOMEONE", "red");
+  const onCall = (p: Person) => pick(`${p.name} ON CALL`, `${p.name.split(" ")[0]} ON CALL`, "1 PERSON ON CALL");
   return next
-    ? view(`${first.name} ON CALL`, `${next.name} NEXT`, "green")
-    : view(`${first.name} ON CALL`, "NO BACKUP YET", "amber");
+    ? view(onCall(first), pick(`${next.name} NEXT`, `${next.name.split(" ")[0]} NEXT`, "BACKUP IS SET"), "green")
+    : view(onCall(first), "NO BACKUP YET", "amber");
 }
 
 // ------------------------------------------------------------------ Alerts
@@ -206,17 +255,33 @@ export function planPager(p: PlanInfo): PagerView {
 
 // ------------------------------------------------------------------ Weekly
 
-/** The report is the one screen with a third line: how long the week cost you. */
-export function weeklyPager(w: { fixedByHelper: number; neededYou: number; secondsSpent: number }): PagerView {
-  if (w.neededYou === 0) return view(`HELPER FIXED ${w.fixedByHelper}`, "0 WAKE-UPS", "green");
-  const v = view(`HELPER FIXED ${w.fixedByHelper}`, `NEEDED YOU ${w.neededYou}X`, "amber");
-  return { ...v, lines: [...v.lines, fitLine(`SPENT ${lcdDuration(w.secondsSpent * 1000)}`)] };
+/** The weekly report: what the helper did and how often you were paged. Time to answer is secondary text. */
+export function weeklyPager(w: { fixedByHelper: number; neededYou: number }): PagerView {
+  return w.neededYou === 0
+    ? view(`HELPER FIXED ${w.fixedByHelper}`, "NOBODY WAS PAGED", "green")
+    : view(
+        `HELPER FIXED ${w.fixedByHelper}`,
+        `YOU ANSWERED ${w.neededYou} ${w.neededYou === 1 ? "PAGE" : "PAGES"}`,
+        "amber",
+      );
 }
 
 // ------------------------------------------------------------------ Setup: connect
 
 export function connectPager(n: { online: boolean; name: string | null }): PagerView {
   return n.online
-    ? view(fitLine(n.name ?? "YOUR APP").replace(/\s+/g, "-"), "IS ONLINE", "green")
+    ? view(
+        pick(
+          lcdText(n.name ?? "")
+            .trim()
+            .replace(/\s+/g, "-"),
+          "YOUR APP",
+        ),
+        "IS ONLINE",
+        "green",
+      )
     : view("WAITING FOR", "YOUR APP", "amber");
 }
+
+/** While a screen's data loads. */
+export const LOADING_PAGER: PagerView = { lines: ["LOADING", "ONE MOMENT"], tone: "off" };

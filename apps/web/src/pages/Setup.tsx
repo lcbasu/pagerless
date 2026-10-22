@@ -6,7 +6,7 @@ import { ScreenHead } from "../components/ScreenHead";
 import { ErrorNote, Loading } from "../components/Shell";
 import { Wordmark } from "../components/Wordmark";
 import { useDeps, useResource } from "../context";
-import { connectPager, type PagerView, peoplePager, setupHelperPager } from "../lib/pager";
+import { connectPager, LOADING_PAGER, type PagerView, peoplePager, setupHelperPager } from "../lib/pager";
 
 function SetupFrame({
   step,
@@ -256,7 +256,7 @@ export function SetupPeople() {
     <SetupFrame
       step={2}
       title="Who should we wake?"
-      pager={people.status === "ok" ? peoplePager(people.data) : { lines: ["LOADING"], tone: "off" }}
+      pager={people.status === "ok" ? peoplePager(people.data) : LOADING_PAGER}
     >
       <div className="two">
         <PeopleList />

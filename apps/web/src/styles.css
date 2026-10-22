@@ -283,7 +283,8 @@ a:hover {
   }
 }
 .pager {
-  width: 300px;
+  /* Sized for LCD_MAX (22) characters plus the cursor at 27px VT323. */
+  width: 330px;
   max-width: 100%;
   border-radius: 24px 24px 28px 28px;
   padding: 16px 14px 18px;
@@ -993,7 +994,8 @@ a:hover {
   }
 }
 .pager.sm {
-  width: 230px;
+  /* Sized for LCD_MAX (22) characters plus the cursor at 20px VT323. */
+  width: 245px;
   border-radius: 18px 18px 22px 22px;
   padding: 11px 11px 13px;
 }

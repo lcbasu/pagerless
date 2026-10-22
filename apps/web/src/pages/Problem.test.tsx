@@ -50,8 +50,9 @@ describe("Problem page", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Yes, undo it" }));
 
     expect(
-      await screen.findByText("FIXED IN 6 MIN 29 SEC YOU SPENT 9 SEC", { selector: ".sr-only" }),
+      await screen.findByText("FIXED IN 6 MIN 29 SEC YOU TAPPED AFTER 9 SEC", { selector: ".sr-only" }),
     ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Payments fixed" })).toBeInTheDocument();
     expect(approve).toHaveBeenCalledTimes(1);
     // The top-bar pager goes back to all good once the problem is fixed.
     await waitFor(() => expect(screen.getByRole("link", { name: "Status: all good" })).toBeInTheDocument());
@@ -194,8 +195,9 @@ describe("Problem page", () => {
 
   it("shows a fixed problem from history", async () => {
     renderApp("/problems/prb_email");
-    expect(await screen.findByRole("heading", { name: "Order emails stuck" })).toBeInTheDocument();
-    expect(screen.getByText("FIXED IN 3 MIN", { selector: ".sr-only" })).toBeInTheDocument();
+    // g: once fixed, the headline says fixed, never the problem's alarm title.
+    expect(await screen.findByRole("heading", { name: "Fixed: Order emails stuck" })).toBeInTheDocument();
+    expect(screen.getByText("FIXED IN 3 MIN HELPER DID IT ALONE", { selector: ".sr-only" })).toBeInTheDocument();
     // No human approval on this one, so no teach prompt.
     expect(screen.queryByText(/Next time, can your helper/)).not.toBeInTheDocument();
   });

@@ -1,4 +1,4 @@
-import type { Action, ActionKind, FloorKind } from "@pagerless/schema";
+import type { Action, ActionKind, FloorKind, Problem } from "@pagerless/schema";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { ApiError, type ProblemView } from "../api";
@@ -6,7 +6,7 @@ import { ScreenHead } from "../components/ScreenHead";
 import { ErrorNote, Loading, useShell } from "../components/Shell";
 import { useDeps, useResource } from "../context";
 import { clock, KIND_VERB, problemPhase, shortClock } from "../lib/format";
-import { problemPager } from "../lib/pager";
+import { type FixedBy, problemPager } from "../lib/pager";
 import { PasskeyCancelled, PasskeyUnavailable } from "../lib/passkey";
 
 const FLOOR_PHRASE: Record<FloorKind, string> = {
@@ -76,9 +76,7 @@ function ProblemBody({ view, reload }: { view: ProblemView; reload: () => void }
   const running = actions.find((a) => ACTIVE.includes(a.state)) ?? null;
   const phase = problemPhase(problem, waiting !== null);
   const humanApproved = actions.find((a) => a.approval !== null && a.state === "done");
-  // "You spent" runs from the moment we reached a person (the hot timeline entry) to their yes.
-  const pagedAt = timeline.find((t) => t.hot)?.at ?? problem.openedAt;
-  const spentMs = humanApproved?.approval ? humanApproved.approval.at - pagedAt : null;
+  const fixedBy = whoFixed(view);
   const sub = `${appName} · ${clock(problem.openedAt)} · ${PHASE_WORDS[phase]}${
     phase === "fixed" && problem.resolvedAt ? ` ${clock(problem.resolvedAt)}` : ""
   }`;
@@ -87,8 +85,8 @@ function ProblemBody({ view, reload }: { view: ProblemView; reload: () => void }
     <>
       <title>{`${problem.title} · Pagerless`}</title>
       <ScreenHead
-        pager={problemPager({ problem, phase, waiting, running, spentMs })}
-        title={problem.title}
+        pager={problemPager({ problem, phase, waiting, running, fixedBy })}
+        title={phase === "fixed" ? fixedTitle(problem) : problem.title}
         sub={sub}
         live
       >
@@ -119,6 +117,31 @@ function ProblemBody({ view, reload }: { view: ProblemView; reload: () => void }
       )}
     </>
   );
+}
+
+const FIXED_TITLE: Record<FloorKind, string> = {
+  payments_failing: "Payments fixed",
+  app_silent: "Your app is back",
+  crash_loop: "Your app stopped crashing",
+  http_5xx: "Pages working again",
+};
+
+/** Once fixed, the headline says so, so it never contradicts the pager (bug g). */
+export function fixedTitle(problem: Problem): string {
+  return problem.decision.floor ? FIXED_TITLE[problem.decision.floor] : `Fixed: ${problem.title}`;
+}
+
+/**
+ * Who closed it. A person's effort is one tap; the number is how long after the page they tapped
+ * (from when we first reached them, else when it opened). Otherwise the helper's own fix, or a hand close.
+ */
+export function whoFixed(view: ProblemView): FixedBy {
+  const yes = view.actions.find((a) => a.approval !== null && a.state === "done");
+  if (yes?.approval) {
+    const pagedAt = view.pagedAt ?? view.timeline.find((t) => t.hot)?.at ?? view.problem.openedAt;
+    return { by: "you", answeredMs: yes.approval.at - pagedAt };
+  }
+  return view.actions.some((a) => a.state === "done" && a.approval === null) ? { by: "helper" } : { by: "hand" };
 }
 
 function Explain({ view }: { view: ProblemView }) {

@@ -6,12 +6,13 @@ import { Pager } from "../components/Lcd";
 import { ScreenHead } from "../components/ScreenHead";
 import { ErrorNote, Loading, useShell } from "../components/Shell";
 import { useDeps, useResource } from "../context";
-import { clock, dayClock, greeting, shortClock } from "../lib/format";
+import { clock, dayClock, greeting, lcdDuration, shortClock } from "../lib/format";
 import {
   alertsPager,
   appsPager,
   CHANNEL_NAME,
   homePager,
+  LOADING_PAGER,
   peoplePager,
   planPager,
   problemsPager,
@@ -34,14 +35,16 @@ export function Home() {
   const { now } = useDeps();
   const me = useResource((a) => a.me());
   const home = useResource((a) => a.home());
-  const open = useResource((a) => a.problems("open"));
+  const all = useResource((a) => a.problems());
   const { refreshBadge } = useShell();
 
   if (home.status === "loading") return <Loading what="Loading your week" />;
   if (home.status === "error") return <ErrorNote error={home.error} retry={home.reload} />;
   const h = home.data;
   const week = weekCounts(h);
-  const needsYou = open.status === "ok" ? open.data : [];
+  const problems = all.status === "ok" ? all.data : [];
+  const needsYou = problems.filter((p) => p.state === "open");
+  const inProgress = problems.filter((p) => p.state === "fixing" || p.state === "acked").length;
   const name = me.status === "ok" ? me.data.person.name : "";
   const first = needsYou[0];
 
@@ -52,7 +55,12 @@ export function Home() {
     <>
       <title>Home · Pagerless</title>
       <ScreenHead
-        pager={homePager({ needsYou: needsYou.length, fixedToday: h.fixedToday })}
+        pager={homePager({
+          needsYou: needsYou.length,
+          inProgress,
+          helperToday: h.fixedToday,
+          youToday: h.today ? h.today.resolved - h.today.fixedByHelper : 0,
+        })}
         title={`${greeting(now())}${name ? `, ${name}` : ""}`}
         sub={h.upDays !== null ? `Apps up ${h.upDays} day${h.upDays === 1 ? "" : "s"}` : undefined}
       />
@@ -61,7 +69,7 @@ export function Home() {
           problem={first}
           more={needsYou.length - 1}
           onDone={() => {
-            open.reload();
+            all.reload();
             home.reload();
             refreshBadge();
           }}
@@ -440,7 +448,7 @@ export function People() {
     <>
       <title>People · Pagerless</title>
       <ScreenHead
-        pager={people.status === "ok" ? peoplePager(people.data) : { lines: ["LOADING"], tone: "off" }}
+        pager={people.status === "ok" ? peoplePager(people.data) : LOADING_PAGER}
         title="Who should we wake?"
       />
       <div className="two">
@@ -514,11 +522,8 @@ export function Weekly() {
   if (weekly.status === "loading") return <Loading what="Loading this week" />;
   if (weekly.status === "error") return <ErrorNote error={weekly.error} retry={weekly.reload} />;
   const w = weekly.data;
-  const pager = weeklyPager({
-    fixedByHelper: w.fixedByHelper ?? w.fixed,
-    neededYou: w.neededYou ?? w.needed,
-    secondsSpent: w.secondsSpent,
-  });
+  const neededYou = w.neededYou ?? w.needed;
+  const pager = weeklyPager({ fixedByHelper: w.fixedByHelper ?? w.fixed, neededYou });
   return (
     <>
       <title>This week · Pagerless</title>
@@ -526,6 +531,11 @@ export function Weekly() {
       <div className="dark-stage">
         <Pager lines={pager.lines} tone={pager.tone} />
       </div>
+      {neededYou > 0 && (
+        <p className="muted" style={{ marginTop: 12 }}>
+          Time from page to your answer: {lcdDuration(w.secondsSpent * 1000).toLowerCase()} in total.
+        </p>
+      )}
     </>
   );
 }
