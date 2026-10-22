@@ -131,6 +131,22 @@ export interface AccountPasskeysApi {
   removePasskey(personId: string, credentialId: string): Promise<void>;
 }
 
+/** Secret reference format used in channel config and connections: `secret:<name>:<scope>`. */
+export const SECRET_REF_RE = /^secret:([a-z0-9_]{1,64}):([A-Za-z0-9_-]{1,64})$/;
+
+/**
+ * Customer secrets added at runtime (their Twilio token, Slack token, host access tokens), stored
+ * by AccountDO encrypted at rest (AES-256-GCM, per-account data key wrapped by SECRETS_MASTER_KEY).
+ * `resolveSecret` is internal: deliver and flows call it over the ACCOUNT binding; api and MCP never
+ * expose it. Audit entries record the reference, never the value.
+ */
+export interface AccountSecretsApi {
+  /** Stores (or replaces) a secret and returns its reference `secret:<name>:<scope>`. */
+  putSecret(name: string, scope: string, value: string, actor: string): Promise<string>;
+  /** Returns the plaintext for a reference. Throws AccountError "not_found" when missing. */
+  resolveSecret(ref: string): Promise<string>;
+}
+
 /**
  * Typed AccountDO errors. Errors lose their class across RPC, so the message starts with `[code]`;
  * use `accountErrorCode(err)` to read it back.
