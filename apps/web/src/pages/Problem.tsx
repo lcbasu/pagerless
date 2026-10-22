@@ -1,4 +1,4 @@
-import type { Action, ActionKind, FloorKind, Problem } from "@pagerless/schema";
+import { type Action, type ActionKind, type FloorKind, type Problem, problemNeedsYou } from "@pagerless/schema";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { ApiError, type ProblemView } from "../api";
@@ -103,6 +103,7 @@ function ProblemBody({ view, reload }: { view: ProblemView; reload: () => void }
           </p>
         )}
         {phase === "fixing" && <Fixing running={running} />}
+        {phase === "fixed" && <Link to="/home">Back to home</Link>}
         {phase === "watching" && (
           <p className="muted" role="status" style={{ margin: 0 }}>
             {actions.some((a) => a.state === "rejected")
@@ -133,8 +134,8 @@ function ProblemBody({ view, reload }: { view: ProblemView; reload: () => void }
  * (and they haven't said "not now"). Then the page says it needs you, never "helper is watching" (bug 11).
  */
 export function needsPerson(view: ProblemView): boolean {
-  if (view.actions.some((a) => a.state === "failed")) return true;
-  return view.pagedAt !== null && !view.actions.some((a) => a.state === "rejected");
+  // The api sends needsYou; an older one doesn't, so compute it the same way (shared rule in the schema).
+  return view.needsYou || problemNeedsYou(view);
 }
 
 /** The timeline repeats the diagnosis as "Likely cause: …"; the card above already says why (bug 13). */
@@ -423,43 +424,37 @@ function Timeline({ items }: { items: ProblemView["timeline"] }) {
 }
 
 /** Screen 9: fixed. The pager has the summary; then what's still waiting, and the teach-the-rule prompt. */
+/** Screen 9: fixed. One column like the open state: what happened, the teach prompt, follow-ups, timeline (C4). */
 function FixedView({ view, humanApproved }: { view: ProblemView; humanApproved: Action | null }) {
   const { problem, actions, timeline } = view;
   const followUps = actions.filter((a) => a.state === "proposed" || a.state === "awaiting_approval");
 
   return (
-    <div className="two">
-      <div>
-        {problem.summary && (
-          <p className="muted" style={{ margin: "0 0 var(--s4)" }}>
-            {problem.summary}
-          </p>
-        )}
-        {followUps.length > 0 && (
-          <div className="box plain pad" style={{ marginBottom: "var(--s4)" }}>
-            <p>
-              <b>Waiting for you</b>
-            </p>
-            <ul style={{ margin: 0, paddingLeft: 18 }}>
-              {followUps.map((a) => (
-                <li key={a.id}>
-                  {a.title}
-                  {a.kind === "email_customers" ? " (not sent)" : ""}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-        <Timeline items={timeline} />
-      </div>
-      <div>
-        {humanApproved && humanApproved.policy === "ask" && problem.decision.floor && (
-          <TeachRule action={humanApproved} floor={problem.decision.floor} />
-        )}
-        <p style={{ marginTop: "var(--s4)" }}>
-          <Link to="/home">Back to home</Link>
+    <div className="stack">
+      {problem.summary && (
+        <p className="muted" style={{ margin: 0 }}>
+          {problem.summary}
         </p>
-      </div>
+      )}
+      {humanApproved && humanApproved.policy === "ask" && problem.decision.floor && (
+        <TeachRule action={humanApproved} floor={problem.decision.floor} />
+      )}
+      {followUps.length > 0 && (
+        <div className="box plain pad">
+          <p>
+            <b>Waiting for you</b>
+          </p>
+          <ul style={{ margin: 0, paddingLeft: 18 }}>
+            {followUps.map((a) => (
+              <li key={a.id}>
+                {a.title}
+                {a.kind === "email_customers" ? " (not sent)" : ""}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <Timeline items={timeline} />
     </div>
   );
 }

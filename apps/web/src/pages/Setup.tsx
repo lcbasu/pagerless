@@ -192,8 +192,8 @@ export function SetupConnect() {
   return (
     <SetupFrame
       step={1}
-      title="Connect your app"
-      pager={connectPager({ online, name: status?.service ?? project?.name ?? null })}
+      title={online ? `${project?.name ?? "Your app"} is connected` : "Connect your app"}
+      pager={connectPager({ online, name: project?.name ?? status?.service ?? null })}
     >
       {/* Once the app is found, the ways to connect are done with: only the confirmation and Next remain (bug 10). */}
       {!online && (

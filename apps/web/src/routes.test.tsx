@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { ROUTES } from "./App";
 import { createApi } from "./api";
-import { seed } from "./mock/data";
+import { SEED_NOW, seed } from "./mock/data";
 import { renderApp } from "./test-utils";
 
 /** Smoke: every route renders its main heading on the mock api, with no error shown. */
@@ -56,7 +56,7 @@ describe("screens with data", () => {
     expect(screen.queryByRole("link", { name: "Open" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Problems, 1 open" })).toBeInTheDocument();
     // The pager leads with what needs you; the week heading carries the total.
-    expect(screen.getAllByText("1 NEEDS YOU HELPER FIXED 12 TODAY", { selector: ".sr-only" })).toHaveLength(1);
+    expect(screen.getAllByText("1 NEEDS YOU HELPER FIXED 0 TODAY", { selector: ".sr-only" })).toHaveLength(1);
     expect(screen.getByRole("heading", { name: "This week · 152 problems" })).toBeInTheDocument();
   });
 
@@ -76,7 +76,7 @@ describe("screens with data", () => {
     state.problems = state.problems.map((p) => ({ ...p, state: "resolved" as const }));
     state.stats = { fixed: 1, told: 0, needed: 3, resolved: 4, fixedByHelper: 1, neededYou: 3 };
     renderApp("/home", { mock: { state } });
-    expect(await screen.findByText("ALL GOOD HELPER FIXED 12 TODAY", { selector: ".sr-only" })).toBeInTheDocument();
+    expect(await screen.findByText("ALL GOOD HELPER FIXED 0 TODAY", { selector: ".sr-only" })).toBeInTheDocument();
     expect(screen.getByText("needed you").previousSibling).toHaveTextContent("3");
     expect(screen.queryByText(/haven't been needed/)).not.toBeInTheDocument();
   });
@@ -123,6 +123,42 @@ describe("screens with data", () => {
     renderApp("/home", { mock: { state } });
     const row = (await screen.findByRole("link", { name: "Shop got slow during a sale" })).closest("li");
     expect(row?.querySelector("time")).toHaveTextContent("7:40");
+  });
+
+  it("C1: home's 'fixed today' counts only fix logs: your yes, else the helper alone; hand closes count for neither", async () => {
+    const state = seed();
+    const [, slow] = state.problems;
+    if (!slow) throw new Error("seed");
+    const today = SEED_NOW - 60_000;
+    const closed = (id: string) => ({ ...slow, id, state: "resolved" as const, resolvedAt: today });
+    state.problems = [closed("prb_alone"), closed("prb_hand"), closed("prb_yes")];
+    const base = state.actions[0];
+    if (!base) throw new Error("seed");
+    const done = (id: string, problemId: string, yes: boolean) => ({
+      ...base,
+      id,
+      problemId,
+      state: "done" as const,
+      approval: yes ? { personId: "per_maya", at: today, method: "passkey" as const } : null,
+    });
+    state.actions = [done("a1", "prb_alone", false)];
+    state.today = { resolved: 3, fixedByHelper: 2, neededYou: 1 };
+    const first = renderApp("/home", { mock: { state } });
+    expect(await screen.findByText("ALL GOOD HELPER FIXED 1 TODAY", { selector: ".sr-only" })).toBeInTheDocument();
+    first.unmount();
+
+    state.actions = [done("a1", "prb_alone", false), done("a2", "prb_yes", true)];
+    renderApp("/home", { mock: { state } });
+    expect(await screen.findByText("ALL GOOD YOU FIXED 1 TODAY", { selector: ".sr-only" })).toBeInTheDocument();
+  });
+
+  it("C2: the home card after a failed fix says so and offers Open", async () => {
+    const state = seed();
+    state.actions = state.actions.map((a) => (a.id === "act_undo" ? { ...a, state: "failed" as const } : a));
+    renderApp("/home", { mock: { state } });
+    const card = await screen.findByRole("region", { name: "Payments stopped working" });
+    expect(await within(card).findByText("The fix failed. Needs you.")).toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: "Open" })).toHaveAttribute("href", "/problems/prb_payments");
   });
 
   it("9: home never says 'Apps up 0 days'", async () => {

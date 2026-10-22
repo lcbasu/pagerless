@@ -300,18 +300,10 @@ export function weeklyPager(w: { fixedByHelper: number; neededYou: number }): Pa
 
 // ------------------------------------------------------------------ Setup: connect
 
+/** Setup step 1. Once found, the app's display name ("MAYA'S SHOP"), never its service slug (C3). */
 export function connectPager(n: { online: boolean; name: string | null }): PagerView {
   return n.online
-    ? view(
-        pick(
-          lcdText(n.name ?? "")
-            .trim()
-            .replace(/\s+/g, "-"),
-          "YOUR APP",
-        ),
-        "IS ONLINE",
-        "green",
-      )
+    ? view(pick(n.name ?? "", "YOUR APP"), "IS CONNECTED", "green")
     : view("WAITING FOR", "YOUR APP", "amber");
 }
 
