@@ -1,5 +1,5 @@
 import { ewma } from "@pagerless/decide";
-import type { FloorKind, IngestEvent } from "@pagerless/schema";
+import { type Decision, FloorKind, type IngestEvent } from "@pagerless/schema";
 import { sha256Hex } from "./hash.js";
 
 /**
@@ -134,6 +134,24 @@ export const FLOOR_TITLES: Record<FloorKind, string> = {
 
 export function floorKey(projectId: string, kind: FloorKind): string {
   return `${projectId}:floor:${kind}`;
+}
+
+/** The floor a problem key belongs to ("prj:floor:payments_failing" → payments_failing), else null. */
+export function floorOfKey(key: string): FloorKind | null {
+  const i = key.indexOf(":floor:");
+  if (i < 0) return null;
+  const kind = FloorKind.safeParse(key.slice(i + ":floor:".length).split(":")[0]);
+  return kind.success ? kind.data : null;
+}
+
+/**
+ * Floors are never demoted (C5): a problem on a floor key that hasn't crossed its threshold yet may be
+ * decided "tell", never "log", so the timeline never says "nobody needs to look" for payments.
+ */
+export function floorMinimum(key: string, d: Decision): Decision {
+  const floor = floorOfKey(key);
+  if (!floor || d.level !== "log") return d;
+  return { ...d, level: "tell", reason: `${FLOOR_TITLES[floor]} is never just logged. Watching it closely` };
 }
 
 export function patternKey(projectId: string, fingerprint: string): string {

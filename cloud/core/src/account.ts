@@ -99,6 +99,7 @@ import {
   Floor,
   fingerprintOf,
   floorKey,
+  floorMinimum,
   http5xxOverThreshold,
   is5xx,
   isErrorLike,
@@ -1037,6 +1038,7 @@ export class AccountDO
       decision = await rulesDecider.decide(input);
       decision = { ...decision, reason: "The decider failed; unsure means tell" };
     }
+    decision = floorMinimum(before.key, decision);
     this.tx(() => {
       const row = this.problemRow(problemId);
       const current = JSON.parse(row.decision) as Decision;
@@ -1532,7 +1534,8 @@ export class AccountDO
   async problemTimeline(problemId: string, limit = TIMELINE_DEFAULT_LIMIT): Promise<TimelineItem[]> {
     const n = Math.min(TIMELINE_MAX_LIMIT, Math.max(1, Math.floor(Number(limit) || TIMELINE_DEFAULT_LIMIT)));
     return this.rows<{ at: number; text: string; hot: number }>(
-      "SELECT at, text, hot FROM problem_events WHERE problem_id = ? ORDER BY id DESC LIMIT ?",
+      // By time (an entry can carry an earlier event time than one written before it), then by write order.
+      "SELECT at, text, hot FROM problem_events WHERE problem_id = ? ORDER BY at DESC, id DESC LIMIT ?",
       problemId,
       n,
     )

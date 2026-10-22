@@ -125,6 +125,7 @@ describe("per-problem reads", () => {
       await o.recordDelivery(pid, { personId: "per_maya", channelKind: "push_ios", ok: true, at: clock.t, key: "k1" });
       await o.recordDelivery(pid, { personId: "per_maya", channelKind: "slack", ok: false, at: clock.t });
       await o.recordDelivery(pid, { personId: "per_maya", channelKind: "call", ok: true, at: clock.t + MIN });
+      clock.t += 2 * MIN; // the approval comes after the call
       await o.addPasskey({
         id: auth.credentialId,
         personId: "per_maya",
