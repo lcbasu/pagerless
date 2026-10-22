@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { ROUTES } from "./App";
 import { createApi } from "./api";
+import { seed } from "./mock/data";
 import { renderApp } from "./test-utils";
 
 /** Smoke: every route renders its main heading on the mock api, with no error shown. */
@@ -51,6 +52,17 @@ describe("screens with data", () => {
     // Maya's open problem is surfaced at the top and in the sidebar badge.
     expect(await screen.findByRole("link", { name: "Open" })).toHaveAttribute("href", "/problems/prb_payments");
     expect(screen.getByRole("link", { name: "Problems, 1 open" })).toBeInTheDocument();
+  });
+
+  it("home uses the explicit counts: fixed by your helper, needed you, and the resolved total (bug #18)", async () => {
+    // Regression (walkthrough, 22 Oct): Maya approved 3 fixes and the helper did 1 alone. The old
+    // fields read 0 and 0 on a server that only fills the explicit ones correctly.
+    const state = seed();
+    state.stats = { fixed: 0, told: 0, needed: 0, resolved: 4, fixedByHelper: 1, neededYou: 3 };
+    renderApp("/home", { mock: { state } });
+    expect(await screen.findByText("4 problems fixed this week in all.")).toBeInTheDocument();
+    expect(screen.getByText("fixed by your helper").previousSibling).toHaveTextContent("1");
+    expect(screen.getByText("needed you").previousSibling).toHaveTextContent("3");
   });
 
   it("apps lists each app with its host", async () => {

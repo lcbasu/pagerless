@@ -1,5 +1,13 @@
-import { type Action, type Channel, type Person, type PolicyRule, PRESETS, type Problem } from "@pagerless/schema";
-import type { AlertSettings, FeedItem, Me, PlanInfo, Project, TimelineItem, Weekly } from "../api";
+import {
+  type Action,
+  type Channel,
+  type OutcomeCounts,
+  type Person,
+  type PolicyRule,
+  PRESETS,
+  type Problem,
+} from "@pagerless/schema";
+import type { AlertSettings, FeedItem, Home, Me, PlanInfo, Project, TimelineItem, Weekly } from "../api";
 
 /**
  * Maya's sample data, matching the mock in docs/artifacts/pagerless.html#mock.
@@ -21,8 +29,9 @@ export type MockState = {
   timelines: Record<string, TimelineItem[]>;
   appNames: Record<string, string>;
   feed: FeedItem[];
-  stats: { fixed: number; told: number; needed: number };
+  stats: Home["stats"];
   fixedToday: number;
+  today: OutcomeCounts;
   weekly: Weekly;
   alerts: AlertSettings;
   plan: PlanInfo;
@@ -208,9 +217,10 @@ export function seed(): MockState {
         problemId: null,
       },
     ],
-    stats: { fixed: 148, told: 4, needed: 0 },
+    stats: { fixed: 148, told: 4, needed: 0, resolved: 148, fixedByHelper: 148, neededYou: 0 },
     fixedToday: 12,
-    weekly: { fixed: 213, needed: 1, secondsSpent: 9 },
+    today: { resolved: 12, fixedByHelper: 12, neededYou: 0 },
+    weekly: { fixed: 213, needed: 1, resolved: 214, fixedByHelper: 213, neededYou: 1, secondsSpent: 9 },
     alerts: {
       wakeFor: ["Payments down", "Shop down", "Can't log in"],
       quietHours: { from: "11 pm", to: "7 am" },

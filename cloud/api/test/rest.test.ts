@@ -332,12 +332,78 @@ describe("dashboard views (apps/web shapes)", () => {
     expect(WeeklyView.parse(await json(await h.req("GET", "/v1/reports/weekly")))).toEqual({
       fixed: 2,
       needed: 1,
+      resolved: 2,
+      fixedByHelper: 2,
+      neededYou: 1,
       secondsSpent: 9,
     });
     const home = HomeView.parse(await json(await h.req("GET", "/v1/home")));
-    expect(home.stats).toEqual({ fixed: 2, told: 1, needed: 1 });
+    expect(home.stats).toEqual({ fixed: 2, told: 1, needed: 1, resolved: 2, fixedByHelper: 2, neededYou: 1 });
     expect(home.feed[0]).toMatchObject({ id: "prb_1", kind: "fixed" });
     expect((await h.req("POST", "/v1/plan/checkout", { json: {} })).status).toBe(501);
+  });
+
+  it("names every count explicitly: resolved, fixedByHelper, neededYou (bug #18)", async () => {
+    // Regression (walkthrough, 22 Oct): web said "fixed by your helper 0" and iOS "FIXED 4 TODAY"
+    // for the same week, because each read a different number as "fixed".
+    const h = harness();
+    const me = await h.signIn(email());
+    me.acc.stats = { fromMs: 0, toMs: 1, problems: 6, fixedByHelper: 1, told: 0, neededYou: 4, humanSeconds: 30 };
+    const t = h.clock.t;
+    // Four resolved this week (one alone, three after a yes), one older resolved, one still open.
+    for (const [id, openedAt] of [
+      ["prb_a", t - 1_000],
+      ["prb_b", t - 2_000],
+      ["prb_c", t - 3_000],
+      ["prb_d", t - 3 * 86_400_000],
+      ["prb_old", t - 9 * 86_400_000],
+    ] as const) {
+      me.acc.addProblem({ id, state: "resolved", openedAt, lastSeenAt: openedAt });
+    }
+    me.acc.addProblem({ id: "prb_open", state: "acked", openedAt: t - 500, lastSeenAt: t - 500 });
+
+    const weekly = WeeklyView.parse(await json(await h.req("GET", "/v1/reports/weekly")));
+    expect(weekly).toMatchObject({ resolved: 4, fixedByHelper: 1, neededYou: 4, fixed: 1, needed: 4 });
+    const home = HomeView.parse(await json(await h.req("GET", "/v1/home")));
+    expect(home.stats).toEqual({ fixed: 1, told: 0, needed: 4, resolved: 4, fixedByHelper: 1, neededYou: 4 });
+    // The fake's weekStats ignores the window, so today's helper/needed counts equal the week's;
+    // today's resolved count comes from the problems opened since UTC midnight (the harness clock is 08:00 UTC).
+    expect(t % 86_400_000).toBe(8 * 3_600_000);
+    expect(home.today).toEqual({ resolved: 3, fixedByHelper: 1, neededYou: 4 });
+  });
+
+  it("a fix someone said yes to shows as 'needed you' in the feed, not 'fixed' (bug #18)", async () => {
+    const h = harness();
+    const me = await h.signIn(email());
+    me.acc.stats = { fromMs: 0, toMs: 1, problems: 2, fixedByHelper: 1, told: 0, neededYou: 1, humanSeconds: 9 };
+    const t = h.clock.t;
+    me.acc.addProblem({ id: "prb_yes", state: "resolved", lastSeenAt: t - 1 });
+    me.acc.addProblem({ id: "prb_alone", state: "resolved", lastSeenAt: t - 2 });
+    const base = {
+      kind: "undo_update",
+      title: "Undo the 3:08 update",
+      params: {},
+      target: null,
+      proposedBy: "helper",
+      policy: "ask",
+      state: "done",
+      reversible: true,
+      result: null,
+      createdAt: 1,
+      updatedAt: 1,
+    } as const;
+    me.acc.actions.set("act_yes", {
+      ...base,
+      id: "act_yes",
+      problemId: "prb_yes",
+      approval: { personId: me.personId, at: t - 5, method: "passkey" },
+    });
+    me.acc.actions.set("act_alone", { ...base, id: "act_alone", problemId: "prb_alone", approval: null });
+    const home = HomeView.parse(await json(await h.req("GET", "/v1/home")));
+    expect(home.feed.map((f) => [f.id, f.kind])).toEqual([
+      ["prb_yes", "needed"],
+      ["prb_alone", "fixed"],
+    ]);
   });
 
   it("serves a ProblemView with actions, timeline and pagedAt, and 'I'll handle it' rejects + acks", async () => {

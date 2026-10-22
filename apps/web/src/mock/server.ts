@@ -118,7 +118,11 @@ export function createMockServer(opts: MockOptions = {}) {
       },
     ],
     ["POST", "/v1/auth/logout", () => json({ ok: true })],
-    ["GET", "/v1/home", () => json({ stats: state.stats, fixedToday: state.fixedToday, upDays: 7, feed: state.feed })],
+    [
+      "GET",
+      "/v1/home",
+      () => json({ stats: state.stats, fixedToday: state.fixedToday, today: state.today, upDays: 7, feed: state.feed }),
+    ],
     ["GET", "/v1/reports/weekly", () => json(state.weekly)],
     ["GET", "/v1/projects", () => json({ projects: state.projects })],
     ["POST", "/v1/setup/connect", () => json({ project: state.projects[0] ?? null, key: state.ingestKey })],

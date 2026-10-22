@@ -17,6 +17,7 @@ import { type AppEnv, type Ctx, readJson, requireAccount, upstream } from "../co
 import { hmacSha1Hex, newId, newSecret, safeEqual } from "../crypto.js";
 import { ApiError, forbidden, notFound } from "../errors.js";
 import { readSecret } from "../secrets.js";
+import { loadResolved, outcomes, resolvedIn } from "./outcomes.js";
 import { heartbeats, mintIngestKey, PLAN_LIMITS, projectView, upDaysOf } from "./projects.js";
 
 const DAY_MS = 24 * 3600_000;
@@ -24,8 +25,9 @@ const WEEK_MS = 7 * DAY_MS;
 
 // ------------------------------------------------------------------ home (screen 6)
 
-function feedKind(p: Problem): FeedItem["kind"] {
-  if (p.ackedBy !== null) return "needed";
+/** Same meaning as the counts (bug #18): a person acked it or said yes to a fix → "needed". */
+function feedKind(p: Problem, approved: boolean): FeedItem["kind"] {
+  if (p.ackedBy !== null || approved) return "needed";
   if (p.state === "resolved") return "fixed";
   return "told";
 }
@@ -36,25 +38,42 @@ home.get("/", async (c) => {
   const a = await requireAccount(c);
   const acc = c.var.deps.account(a.accountId);
   const now = c.var.deps.now();
-  const [week, today, recent, beats] = await Promise.all([
+  const dayStart = now - (now % DAY_MS);
+  const [week, today, recent, beats, resolved] = await Promise.all([
     upstream(c, "load this week", () => acc.weekStats(now - WEEK_MS, now)),
-    upstream(c, "load today", () => acc.weekStats(now - (now % DAY_MS), now)),
+    upstream(c, "load today", () => acc.weekStats(dayStart, now)),
     upstream(c, "load problems", () => acc.listProblems({ limit: 20 })),
     heartbeats(c, a.accountId),
+    loadResolved(c, acc),
   ]);
-  const feed: FeedItem[] = recent
-    .filter((p) => p.lastSeenAt >= now - WEEK_MS && p.decision.level !== "log")
-    .map((p) => ({
-      id: p.id,
-      kind: feedKind(p),
-      title: p.title,
-      detail: (p.summary ?? p.diagnosis?.what ?? p.decision.reason).slice(0, 500),
-      at: p.lastSeenAt,
-      problemId: p.id,
-    }));
+  const weekCounts = outcomes(week, resolvedIn(resolved, now - WEEK_MS, now));
+  const shown = recent.filter((p) => p.lastSeenAt >= now - WEEK_MS && p.decision.level !== "log");
+  // Problem has no "a person approved" flag, so resolved items nobody acked check their fixes.
+  // At most 20 small reads on the same AccountDO, in parallel.
+  const approved = new Set(
+    (
+      await Promise.all(
+        shown
+          .filter((p) => p.state === "resolved" && p.ackedBy === null)
+          .map(async (p) => {
+            const list = await upstream(c, "load fixes", () => acc.listActions(p.id));
+            return list.some((x) => x.approval !== null) ? p.id : null;
+          }),
+      )
+    ).filter((id): id is string => id !== null),
+  );
+  const feed: FeedItem[] = shown.map((p) => ({
+    id: p.id,
+    kind: feedKind(p, approved.has(p.id)),
+    title: p.title,
+    detail: (p.summary ?? p.diagnosis?.what ?? p.decision.reason).slice(0, 500),
+    at: p.lastSeenAt,
+    problemId: p.id,
+  }));
   const view: HomeView = {
-    stats: { fixed: week.fixedByHelper, told: week.told, needed: week.neededYou },
+    stats: { fixed: week.fixedByHelper, told: week.told, needed: week.neededYou, ...weekCounts },
     fixedToday: today.fixedByHelper,
+    today: outcomes(today, resolvedIn(resolved, dayStart, now)),
     // Across all apps: any service down counts as an outage.
     upDays: upDaysOf(beats),
     feed,

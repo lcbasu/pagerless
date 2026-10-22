@@ -26,6 +26,7 @@ import {
 import { hex, newId, newSecret, sha256Hex } from "../crypto.js";
 import type { Plan, Project } from "../directory.js";
 import { ApiError, notFound } from "../errors.js";
+import { loadResolved, outcomes, resolvedIn } from "./outcomes.js";
 
 /** Plan limits. Free = you + one backup (D-12). Helper allowance size is still open (task 17). */
 export const PLAN_LIMITS: Record<Plan, { people: number | null; apps: number | null }> = {
@@ -252,10 +253,17 @@ const WEEK_MS = 7 * 24 * 3600_000;
 report.get("/weekly", async (c) => {
   const a = await requireAccount(c);
   const to = c.var.deps.now();
-  const stats = await upstream(c, "load the weekly report", () =>
-    c.var.deps.account(a.accountId).weekStats(to - WEEK_MS, to),
-  );
-  const view: WeeklyView = { fixed: stats.fixedByHelper, needed: stats.neededYou, secondsSpent: stats.humanSeconds };
+  const acc = c.var.deps.account(a.accountId);
+  const [stats, resolved] = await Promise.all([
+    upstream(c, "load the weekly report", () => acc.weekStats(to - WEEK_MS, to)),
+    loadResolved(c, acc),
+  ]);
+  const view: WeeklyView = {
+    fixed: stats.fixedByHelper,
+    needed: stats.neededYou,
+    ...outcomes(stats, resolvedIn(resolved, to - WEEK_MS, to)),
+    secondsSpent: stats.humanSeconds,
+  };
   return c.json({ ...view, report: stats });
 });
 

@@ -1,7 +1,7 @@
-import type { Channel, Problem } from "@pagerless/schema";
+import type { Channel, OutcomeCounts, Problem } from "@pagerless/schema";
 import { useState } from "react";
 import { Link } from "react-router";
-import type { FeedItem, Project } from "../api";
+import type { FeedItem, Home as HomeData, Project } from "../api";
 import { Lcd, Pager } from "../components/Lcd";
 import { ErrorNote, Loading } from "../components/Shell";
 import { useDeps, useResource } from "../context";
@@ -14,6 +14,16 @@ const FEED_LABEL: Record<FeedItem["kind"], { text: string; cls: string }> = {
   needed: { text: "Needed you", cls: "st hot" },
 };
 
+/** The week's counts, with one meaning everywhere (bug #18). Older servers only send fixed/needed. */
+export function weekCounts(h: HomeData): OutcomeCounts {
+  const fixedByHelper = h.stats.fixedByHelper ?? h.stats.fixed;
+  return {
+    fixedByHelper,
+    neededYou: h.stats.neededYou ?? h.stats.needed,
+    resolved: h.stats.resolved ?? fixedByHelper,
+  };
+}
+
 export function Home() {
   const { now } = useDeps();
   const me = useResource((a) => a.me());
@@ -23,6 +33,7 @@ export function Home() {
   if (home.status === "loading") return <Loading what="Loading your week" />;
   if (home.status === "error") return <ErrorNote error={home.error} retry={home.reload} />;
   const h = home.data;
+  const week = weekCounts(h);
   const needsYou = open.status === "ok" ? open.data : [];
   const name = me.status === "ok" ? me.data.person.name : "";
   const allGood = needsYou.length === 0;
@@ -66,18 +77,21 @@ export function Home() {
       </div>
       <section className="stats" aria-label="This week">
         <div className="box">
-          <span className="n">{h.stats.fixed}</span>
+          <span className="n">{week.fixedByHelper}</span>
           <span>fixed by your helper</span>
         </div>
         <div className="box">
           <span className="n">{h.stats.told}</span>
           <span>told you, nothing to do</span>
         </div>
-        <div className={`box${h.stats.needed > 0 ? " hot" : ""}`}>
-          <span className="n">{h.stats.needed}</span>
+        <div className={`box${week.neededYou > 0 ? " hot" : ""}`}>
+          <span className="n">{week.neededYou}</span>
           <span>needed you</span>
         </div>
       </section>
+      <p className="muted" style={{ margin: "8px 0 0" }}>
+        {week.resolved} {week.resolved === 1 ? "problem" : "problems"} fixed this week in all.
+      </p>
       <h2 className="h3">This week</h2>
       {h.feed.length === 0 ? (
         <p className="muted">Nothing yet. When your helper fixes something, it shows up here.</p>
@@ -375,6 +389,8 @@ export function Weekly() {
   if (weekly.status === "loading") return <Loading what="Loading this week" />;
   if (weekly.status === "error") return <ErrorNote error={weekly.error} retry={weekly.reload} />;
   const w = weekly.data;
+  const fixedByHelper = w.fixedByHelper ?? w.fixed;
+  const neededYou = w.neededYou ?? w.needed;
   return (
     <>
       <title>This week · Pagerless</title>
@@ -383,9 +399,9 @@ export function Weekly() {
         <Pager
           lines={[
             "THIS WEEK",
-            `HELPER FIXED ${w.fixed}`,
-            `YOU WERE NEEDED ${w.needed}`,
-            w.needed > 0 ? `> ${w.secondsSpent} SECONDS` : "> 0 WAKE-UPS",
+            `HELPER FIXED ${fixedByHelper}`,
+            `YOU WERE NEEDED ${neededYou}`,
+            neededYou > 0 ? `> ${w.secondsSpent} SECONDS` : "> 0 WAKE-UPS",
           ]}
         />
       </div>
