@@ -140,7 +140,10 @@ describe("3–4. deployed services only, each key where it runs", () => {
       project: "proofsource-site",
       dir: "apps/marketing",
     });
-    for (const n of ["edge_probe", "try-proofsource", "dashboard"]) expect(keys[n]?.kind).toBe("none");
+    for (const n of ["edge_probe", "try-proofsource"]) expect(keys[n]?.kind).toBe("none");
+    // Regression: the browser dashboard was left to bake VITE_PAGERLESS_KEY by hand (people reach for the
+    // secret key). It gets a publishable client key in its build env instead.
+    expect(keys.dashboard).toMatchObject({ kind: "build-env", name: "VITE_PAGERLESS_KEY" });
     expect(plan.keys.some((k) => k.target.kind === "env-file")).toBe(false);
     // The browser app's nginx task gets no server key.
     const ecs = plan.change.edits.find((e) => e.path === "infra/prod/ecs-services.tf")?.after ?? "";
@@ -336,4 +339,14 @@ describe("5. Gin with its own Recovery + a Temporal worker with 24 schedules", (
     },
     600_000,
   );
+});
+
+describe("proofsource connect run (0.2.0)", () => {
+  it("reads the AWS region through `region = var.region` (was NoRegion on SSM and SNS)", () => {
+    const repo = memoryRepo({
+      "infra/prod/main.tf": 'provider "aws" {\n  region = var.region\n}\n',
+      "infra/prod/variables.tf": 'variable "region" {\n  type    = string\n  default = "us-east-1"\n}\n',
+    });
+    expect(detect(repo, "proofsource").awsRegion).toBe("us-east-1");
+  });
 });

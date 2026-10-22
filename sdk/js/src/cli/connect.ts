@@ -3,6 +3,7 @@ import { type CliCapabilities, type CliReport, connectedLine } from "@pagerless/
 import { SDK_VERSION } from "../version.js";
 import { type CliApi, CliApiError, cliApi, DEFAULT_API } from "./api.js";
 import { alarmCount, detect } from "./detect.js";
+import { commitAndOpenPr, type PrResult, startBranch } from "./git.js";
 import { type Files, type Runner, redacting, type Term } from "./io.js";
 import { hasKey, type KeyEnv, type Placement, placeKey, targetId } from "./keys.js";
 import { isDevice } from "./langs/index.js";
@@ -17,6 +18,8 @@ export type ConnectArgs = {
   awsProfile: string | null;
   install: boolean;
   open: boolean;
+  /** Put the edits on a branch and open a pull request (git repos). */
+  pr: boolean;
 };
 
 export type ConnectDeps = {
@@ -45,6 +48,7 @@ Options
   --api <url>          Pagerless server (default: ${DEFAULT_API}, or PAGERLESS_API)
   --no-install         Don't run npm/pnpm install or go get
   --no-open            Print links instead of opening the browser
+  --no-pr              Leave the edits uncommitted instead of opening a pull request
 `;
 
 export function parseArgs(
@@ -63,6 +67,7 @@ export function parseArgs(
     awsProfile: env.AWS_PROFILE ?? null,
     install: true,
     open: true,
+    pr: true,
   };
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i] ?? "";
@@ -78,6 +83,7 @@ export function parseArgs(
     else if (flag === "--yes" || flag === "-y") args.yes = true;
     else if (flag === "--no-install") args.install = false;
     else if (flag === "--no-open") args.open = false;
+    else if (flag === "--no-pr") args.pr = false;
     else if (flag === "--api" || flag === "--project" || flag === "--aws-profile") {
       const v = value();
       if (!v) return { error: `${flag} needs a value.` };
@@ -171,6 +177,10 @@ export async function connect(args: ConnectArgs, deps: ConnectDeps): Promise<num
       }
     }
 
+    const editPaths = plan.change.edits.map((e) => e.path);
+    const branch = args.pr && editPaths.length > 0 ? await startBranch(run, editPaths) : null;
+    if (branch && !("skip" in branch)) say(`${s.green("✓")} On a new branch: ${branch.branch}`);
+
     for (const e of plan.change.edits) deps.files.write(e.path, e.after);
     say(`${s.green("✓")} Edited ${plan.change.edits.length} file${plan.change.edits.length === 1 ? "" : "s"}`);
 
@@ -191,6 +201,22 @@ export async function connect(args: ConnectArgs, deps: ConnectDeps): Promise<num
     }
 
     await connectHosts(api, plan, project, caps, args, term, s);
+
+    if (branch) {
+      const pr: PrResult =
+        "skip" in branch
+          ? { state: "skipped", why: branch.skip }
+          : await commitAndOpenPr(run, branch, {
+              editPaths,
+              secretPaths: plan.keys.flatMap((k) => (k.target.kind === "env-file" ? [k.target.path] : [])),
+              title: "Connect to Pagerless",
+              body: prBody(plan),
+            });
+      if (pr.state === "opened") say(`${s.green("✓")} Pull request: ${pr.url}`);
+      else if (pr.state === "committed")
+        say(`${s.amber("·")} Committed on ${pr.branch}, no pull request yet: ${pr.why}`);
+      else say(`${s.dim("·")} No pull request: ${pr.why}. Review the edits with git diff.`);
+    }
 
     const r = await report(api, plan, project);
     say();
@@ -290,7 +316,8 @@ async function placeKeys(
   const out: Placement[] = [];
   // Servers get one secret key; apps on people's devices get one publishable client key.
   for (const kind of ["server", "client"] as const) {
-    const mine = targets.filter((t) => (t.kind === "in-code") === (kind === "client"));
+    const isClient = (t: (typeof targets)[number]) => t.kind === "in-code" || t.kind === "build-env";
+    const mine = targets.filter((t) => isClient(t) === (kind === "client"));
     if (mine.length === 0) continue;
     const { key } = await api.mintKey(project.id, kind);
     term.hide(key);
@@ -394,6 +421,21 @@ async function report(api: CliApi, plan: Plan, project: { id: string } | null): 
 }
 
 /** What the person does next: their usual deploys. */
+/** The PR description: what changed and why, what's left. Never a key: keys live in secret stores. */
+export function prBody(plan: Plan): string {
+  const edits = plan.change.edits.map((e) => `- \`${e.path}\`: ${e.why}`);
+  const next = nextSteps(plan).map((l) => `- ${l}`);
+  return [
+    "Made by `npx pagerless connect`: every service here now tells Pagerless when it breaks.",
+    "",
+    "## Changes",
+    ...edits,
+    "",
+    "Keys aren't in this PR: they were put in your secret stores (Workers secrets, SSM and the like).",
+    ...(next.length > 0 ? ["", "## After merging", ...next] : []),
+  ].join("\n");
+}
+
 export function nextSteps(plan: Plan): string[] {
   const d = plan.detection;
   const out: string[] = [];

@@ -13,6 +13,8 @@ export type Placement = { target: KeyTarget; state: "placed" | "already" | "fail
 export type KeyEnv = { endpoint: string | null; awsProfile: string | null };
 
 function aws(env: KeyEnv, region: string | null, args: string[]): string[] {
+  // The repo's region (from Terraform) wins; else the shell's AWS_REGION / AWS_DEFAULT_REGION, which the
+  // AWS CLI reads itself. Regression: proofsource's `region = var.region` left this empty → NoRegion.
   return [...args, ...(region ? ["--region", region] : []), ...(env.awsProfile ? ["--profile", env.awsProfile] : [])];
 }
 
@@ -83,6 +85,8 @@ export async function hasKey(t: KeyTarget, run: Runner, files: Files, env: KeyEn
       return /^PAGERLESS_KEY=\S+/m.test(files.read(t.path) ?? "");
     case "in-code":
       return CLIENT_KEY_RE.test(files.read(t.path) ?? "");
+    case "build-env":
+      return new RegExp(`^${t.name}=pl_pub_\\S+`, "m").test(files.read(t.path) ?? "");
     case "none":
       return true;
   }
@@ -116,7 +120,17 @@ export async function placeKey(t: KeyTarget, key: string, run: Runner, files: Fi
         ["--yes", "wrangler", "pages", "secret", "put", "PAGERLESS_KEY", "--project-name", t.project],
         { cwd: t.dir, input: key },
       );
-      if (r.code !== 0) return fail("wrangler pages secret put", r.stderr);
+      if (r.code !== 0) {
+        // A Pages project named in the repo but not in this Cloudflare account (another brand, another
+        // account, never created): nothing to set, so skip it plainly instead of failing.
+        if (/does not exist|project not found/i.test(r.stderr))
+          return {
+            target: t,
+            state: "skipped",
+            detail: `Pages project ${t.project} isn't in this Cloudflare account; skipped`,
+          };
+        return fail("wrangler pages secret put", r.stderr);
+      }
       return { target: t, state: "placed", detail: `Pages secret on ${t.project}` };
     }
     case "ssm": {
@@ -185,6 +199,15 @@ export async function placeKey(t: KeyTarget, key: string, run: Runner, files: Fi
       files.write(t.path, text.split(CLIENT_KEY_SLOT).join(key));
       return { target: t, state: "placed", detail: `client key in ${t.path}` };
     }
+    case "build-env": {
+      // Only ever a publishable client key: anything here ends up in the browser bundle.
+      if (!CLIENT_KEY_RE.test(key))
+        return { target: t, state: "failed", detail: `${t.path}: refused a secret key for a browser build` };
+      const prev = files.read(t.path) ?? "";
+      const kept = prev.split("\n").filter((l) => l !== "" && !l.startsWith(`${t.name}=`));
+      files.write(t.path, `${[...kept, `${t.name}=${key}`].join("\n")}\n`);
+      return { target: t, state: "placed", detail: `${t.name} in ${t.path} (publishable client key)` };
+    }
     case "none":
       return { target: t, state: "skipped", detail: t.why };
   }
@@ -207,6 +230,8 @@ export function targetId(t: KeyTarget): string {
       return `file:${t.path}`;
     case "in-code":
       return `code:${t.path}`;
+    case "build-env":
+      return `build-env:${t.path}:${t.name}`;
     case "none":
       return "none";
   }

@@ -291,6 +291,7 @@ const ARGS: ConnectArgs = {
   awsProfile: null,
   install: true,
   open: false,
+  pr: true,
 };
 
 describe("npx pagerless connect --yes on a Flutter app", () => {

@@ -1,0 +1,117 @@
+import type { Runner } from "./io.js";
+
+/**
+ * connect's changes go on their own branch and into a pull request, so they're reviewed like any other
+ * change instead of sitting loose in the working tree. Only what connect wrote is committed: never the
+ * person's own uncommitted work, never a file that holds a secret key.
+ */
+
+export type GitStart = { branch: string; base: string | null; dirty: Set<string> };
+
+export type PrResult =
+  | { state: "opened"; url: string; branch: string }
+  | { state: "committed"; branch: string; why: string }
+  | { state: "skipped"; why: string };
+
+export const BRANCH = "pagerless/connect";
+
+/** A server key: it must never be committed (client keys, pl_pub_, are publishable). */
+const SERVER_KEY = /\bpl_live_[A-Za-z0-9]+/;
+
+async function git(run: Runner, args: string[], input?: string) {
+  return run.run("git", args, input === undefined ? {} : { input });
+}
+
+/** Paths with uncommitted changes (porcelain v1, -z: renames carry a second path). */
+async function dirtyPaths(run: Runner): Promise<Set<string>> {
+  const r = await git(run, ["status", "--porcelain", "-z", "--untracked-files=all"]);
+  const out = new Set<string>();
+  const parts = r.stdout.split("\0");
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i] ?? "";
+    if (p.length < 4) continue;
+    out.add(p.slice(3));
+    if (p[0] === "R" || p[0] === "C") i++;
+  }
+  return out;
+}
+
+/**
+ * Before anything is written: makes a fresh branch from where the person is. Returns why not when the
+ * repo can't take a clean PR (not git, or a file connect edits already has the person's own changes).
+ */
+export async function startBranch(run: Runner, editPaths: string[]): Promise<GitStart | { skip: string }> {
+  const inside = await git(run, ["rev-parse", "--is-inside-work-tree"]);
+  if (inside.code !== 0 || inside.stdout.trim() !== "true") return { skip: "not a git repo" };
+  const dirty = await dirtyPaths(run);
+  const mixed = editPaths.filter((p) => dirty.has(p));
+  if (mixed.length > 0)
+    return { skip: `${mixed[0]} already has your own uncommitted changes, so the edits stay uncommitted` };
+  const head = await git(run, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+  const base = head.code === 0 && head.stdout.trim() ? head.stdout.trim() : null;
+  for (let n = 1; n <= 20; n++) {
+    const branch = n === 1 ? BRANCH : `${BRANCH}-${n}`;
+    const exists = await git(run, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
+    if (exists.code === 0) continue;
+    const sw = await git(run, ["switch", "-c", branch]);
+    if (sw.code !== 0) return { skip: `couldn't make branch ${branch}: ${last(sw.stderr)}` };
+    return { branch, base, dirty };
+  }
+  return { skip: `branches ${BRANCH} to ${BRANCH}-20 already exist` };
+}
+
+/**
+ * After edits and installs: commits what connect changed (edits plus lockfiles the installs touched),
+ * pushes, opens the PR. `secretPaths` (env files holding a server key) are never added.
+ */
+export async function commitAndOpenPr(
+  run: Runner,
+  start: GitStart,
+  o: { editPaths: string[]; secretPaths: string[]; title: string; body: string },
+): Promise<PrResult> {
+  const secret = new Set(o.secretPaths);
+  const now = await dirtyPaths(run);
+  const ours = [...new Set([...o.editPaths, ...[...now].filter((p) => !start.dirty.has(p))])].filter(
+    (p) => now.has(p) && !secret.has(p),
+  );
+  if (ours.length === 0) return { state: "skipped", why: "nothing to commit" };
+  const add = await git(run, ["add", "--", ...ours]);
+  if (add.code !== 0) return { state: "skipped", why: `git add: ${last(add.stderr)}` };
+  // Belt and braces: whatever the plan said, a server key in the staged diff stops the commit.
+  const staged = await git(run, ["diff", "--cached"]);
+  if (SERVER_KEY.test(staged.stdout)) {
+    await git(run, ["reset", "--quiet", "--", ...ours]);
+    return { state: "skipped", why: "a secret key was in the changes, so nothing was committed" };
+  }
+  const commit = await git(run, ["commit", "--quiet", "--file", "-"], `${o.title}\n\n${o.body}\n`);
+  if (commit.code !== 0) return { state: "skipped", why: `git commit: ${last(commit.stderr)}` };
+
+  const by = (why: string): PrResult => ({ state: "committed", branch: start.branch, why });
+  const remote = await git(run, ["remote"]);
+  if (remote.code !== 0 || !remote.stdout.split(/\s+/).includes("origin")) return by("no origin remote to push to");
+  const push = await git(run, ["push", "--set-upstream", "origin", start.branch]);
+  if (push.code !== 0) return by(`git push: ${last(push.stderr)}`);
+  if (!(await run.has("gh"))) return by("pushed; install the GitHub CLI (gh) to have the PR opened for you");
+  const pr = await run.run(
+    "gh",
+    [
+      "pr",
+      "create",
+      "--head",
+      start.branch,
+      ...(start.base ? ["--base", start.base] : []),
+      "--title",
+      o.title,
+      "--body-file",
+      "-",
+    ],
+    { input: o.body },
+  );
+  if (pr.code !== 0) return by(`pushed; gh pr create: ${last(pr.stderr)}`);
+  const url = /https:\/\/\S+/.exec(pr.stdout)?.[0];
+  return url ? { state: "opened", url, branch: start.branch } : by("pushed; gh didn't print the PR link");
+}
+
+function last(t: string): string {
+  return t.trim().split("\n").at(-1)?.slice(0, 200) || "failed";
+}

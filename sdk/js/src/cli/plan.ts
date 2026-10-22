@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type { CliCapabilities } from "@pagerless/schema/cli";
 import { type Change, changes, GO_MODULE, gitIgnores, ssmName } from "./codemod.js";
 import { alarmCount, type Detection, type Job, type Unit } from "./detect.js";
@@ -24,6 +25,11 @@ export type KeyTarget =
   | { kind: "env-file"; path: string; ignored: boolean }
   /** Apps on people's devices: a client key (publishable) written into the app's own start call. */
   | { kind: "in-code"; path: string }
+  /**
+   * Browser apps: a client key (publishable, never the secret one) as a build-time variable in the app's
+   * .env.production. Regression: proofsource's dashboard was told to bake the server key into its bundle.
+   */
+  | { kind: "build-env"; path: string; name: string }
   | { kind: "none"; why: string };
 
 const DEFAULT_EVENTS = "https://events.pagerless.dev";
@@ -59,10 +65,10 @@ export function slug(s: string): string {
 function keyTarget(repo: Repo, d: Detection, u: Unit, projectSlug: string, hasVercel: boolean): KeyTarget {
   if (isDevice(u.runtime))
     return u.entry ? { kind: "in-code", path: u.entry } : { kind: "none", why: "client key by hand" };
-  if (u.framework?.startsWith("browser app")) {
-    return { kind: "none", why: "VITE_PAGERLESS_KEY at build" };
-  }
-  if (u.framework === "expo") return { kind: "none", why: "EXPO_PUBLIC_PAGERLESS_KEY at build" };
+  if (u.framework?.startsWith("browser app"))
+    return { kind: "build-env", path: join(u.dir, ".env.production"), name: "VITE_PAGERLESS_KEY" };
+  if (u.framework === "expo")
+    return { kind: "build-env", path: join(u.dir, ".env.production"), name: "EXPO_PUBLIC_PAGERLESS_KEY" };
   if (u.framework === "react-native") return { kind: "none", why: "PAGERLESS_KEY inlined at build" };
   if (u.framework === "pages (static)") return { kind: "none", why: "static files" };
   switch (u.deploy.kind) {
@@ -199,6 +205,8 @@ export function keyWhere(t: KeyTarget): string {
       return `${t.path}${t.ignored ? "" : " (+ .gitignore)"}`;
     case "in-code":
       return `client key in ${t.path} (publishable: it ships in the app)`;
+    case "build-env":
+      return `client key as ${t.name} in ${t.path} (publishable, never the secret key)`;
     case "none":
       return `no key: ${t.why}`;
   }
@@ -259,6 +267,8 @@ function keyShort(t: KeyTarget | undefined): string {
       return t.path;
     case "in-code":
       return `client key · ${t.path}`;
+    case "build-env":
+      return `client key · ${t.name}`;
     case "none":
       return `— ${t.why}`;
   }

@@ -161,6 +161,7 @@ const ARGS: ConnectArgs = {
   awsProfile: null,
   install: true,
   open: false,
+  pr: true,
 };
 
 function deps(o: { repo: Repo; files: Files; term: Term; run: Runner; fetch: typeof fetch }): ConnectDeps {
