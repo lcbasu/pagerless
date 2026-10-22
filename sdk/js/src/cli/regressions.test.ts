@@ -364,3 +364,51 @@ describe("proofsource connect run (0.2.1)", () => {
     expect(detect(repo, "proofsource").awsRegion).toBe("us-east-1");
   });
 });
+
+describe("proofsource PR 1528 (0.2.5)", () => {
+  it("builds every edited Go module, type-checks edited packages, bundles Pages Functions, checks Terraform format", async () => {
+    const { buildChecks } = await import("./plan.js");
+    const repo = memoryRepo({
+      "cloud/api/go.mod": "module x/api\n",
+      "cloud/api/main.go": "package main\n",
+      "apps/shopify/package.json": JSON.stringify({ scripts: { typecheck: "tsc --noEmit" } }),
+      "apps/shopify/app/entry.server.tsx": "",
+      "apps/marketing/package.json": "{}",
+      "apps/marketing/functions/_middleware.ts": "",
+      "infra/prod/pagerless.tf": "",
+    });
+    const e = (path: string) => ({ path, before: "", after: "", why: "" });
+    const checks = buildChecks(
+      repo,
+      {
+        edits: [
+          e("cloud/api/main.go"),
+          e("apps/shopify/app/entry.server.tsx"),
+          e("apps/marketing/functions/_middleware.ts"),
+          e("infra/prod/pagerless.tf"),
+        ],
+        manual: [],
+      },
+      "npm",
+    );
+    expect(checks.map((c) => `${c.cwd}: ${c.cmd} ${c.args.slice(0, 2).join(" ")}`)).toEqual([
+      "cloud/api: go build -o",
+      "apps/shopify: npm run typecheck",
+      "apps/marketing: npx --yes wrangler",
+      ".: terraform fmt -check",
+    ]);
+    // Go writes nothing into the repo (go build of a main package would drop a binary there).
+    expect(checks[0]?.args.slice(0, 3)).toEqual(["build", "-o", expect.stringMatching(/null|nul/i)]);
+  });
+
+  it("names the repo's own deploy step after merging (make deploy, not 'deploy as usual')", async () => {
+    const { deployCommand } = await import("./plan.js");
+    expect(
+      deployCommand(memoryRepo({ Makefile: "PROD_ENV ?= grovio\nprod-deploy: guard\n\t@x\ndeploy:\n\t@y\n" }), "npm"),
+    ).toBe("make deploy");
+    expect(
+      deployCommand(memoryRepo({ "package.json": JSON.stringify({ scripts: { deploy: "wrangler deploy" } }) }), "pnpm"),
+    ).toBe("pnpm run deploy");
+    expect(deployCommand(memoryRepo({ Makefile: "deploy := yes\n" }), "npm")).toBeNull();
+  });
+});

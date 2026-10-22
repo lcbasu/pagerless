@@ -1,3 +1,4 @@
+import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CliCapabilities } from "@pagerless/schema/cli";
 import { type Change, changes, GO_MODULE, gitIgnores, ssmName } from "./codemod.js";
@@ -43,6 +44,13 @@ export type Plan = {
   /** One per SNS topic the alarms notify. */
   alarms: KeyTarget[];
   installs: Command[];
+  /**
+   * Builds of what connect changed, run after the installs and before the commit: a PR that doesn't
+   * build never opens (proofsource has no CI on PRs, so nothing else would catch it).
+   */
+  checks: Command[];
+  /** The repo's own deploy command ("make deploy"), for what to do after merging; null when unknown. */
+  deploy: string | null;
   /** null = not known yet (dry run without signing in). */
   caps: CliCapabilities | null;
   projectSlug: string;
@@ -53,6 +61,56 @@ export type Plan = {
   /** How to send each monitoring tool's alerts here. */
   tools: Hookup[];
 };
+
+/** Compile what was edited, with the repo's own tools; never writes into the repo (Go output to the null device). */
+export function buildChecks(repo: Repo, change: Change, pm: string): Command[] {
+  const out: Command[] = [];
+  const goDirs = new Set(change.edits.filter((e) => e.path.endsWith(".go")).map((e) => goModDir(repo, dirOf(e.path))));
+  // `go build` also records the new modules' sums (go.work.sum in a workspace), which then go in the PR.
+  for (const dir of goDirs) out.push({ cmd: "go", args: ["build", "-o", devNull, "./..."], cwd: dir, why: "build" });
+  const pkgDirs = new Set<string>();
+  for (const e of change.edits) {
+    if (!/\.(m?[jt]sx?)$/.test(e.path) && !e.path.endsWith("package.json")) continue;
+    let dir = dirOf(e.path);
+    while (dir !== "." && repo.read(joinPath(dir, "package.json")) === null) dir = dirOf(dir);
+    pkgDirs.add(dir);
+  }
+  for (const dir of pkgDirs) {
+    const scripts = (
+      JSON.parse(repo.read(joinPath(dir, "package.json")) ?? "{}") as { scripts?: Record<string, string> }
+    ).scripts;
+    if (scripts?.typecheck) out.push({ cmd: pm, args: ["run", "typecheck"], cwd: dir, why: "type-check" });
+  }
+  for (const e of change.edits.filter((x) => /(^|\/)functions\/_middleware\.[jt]s$/.test(x.path))) {
+    const dir = dirOf(dirOf(e.path));
+    const outdir = join(tmpdir(), `pagerless-check-${dir.replace(/[^\w-]/g, "_")}`);
+    out.push({
+      cmd: "npx",
+      args: ["--yes", "wrangler", "pages", "functions", "build", "--outdir", outdir],
+      cwd: dir,
+      why: "bundle the Pages Functions",
+    });
+  }
+  const tf = change.edits.filter((e) => e.path.endsWith(".tf"));
+  if (tf.length > 0)
+    out.push({
+      cmd: "terraform",
+      args: ["fmt", "-check", ...tf.map((e) => e.path)],
+      cwd: ".",
+      why: "Terraform format",
+    });
+  return out;
+}
+
+/** The repo's own deploy step, so "what now" names it instead of "deploy as usual". */
+export function deployCommand(repo: Repo, pm: string): string | null {
+  const mk = repo.read("Makefile") ?? "";
+  for (const t of ["deploy", "prod-deploy", "deploy-prod", "release"])
+    if (new RegExp(`^${t}\\s*:(?!=)`, "m").test(mk)) return `make ${t}`;
+  const scripts = (JSON.parse(repo.read("package.json") ?? "{}") as { scripts?: Record<string, string> }).scripts;
+  if (scripts?.deploy) return `${pm} run deploy`;
+  return null;
+}
 
 export function slug(s: string): string {
   return (
@@ -169,6 +227,7 @@ export function buildPlan(
       if (c) installs.push(c);
     }
   }
+  const checks = o.install ? buildChecks(repo, change, d.packageManager ?? "npm") : [];
   const wired = (t: string | null) => (t ?? "").includes("pagerlesstemporal.New(");
   const temporalWired =
     change.edits.some((e) => wired(e.after)) || repo.files.some((f) => f.endsWith(".go") && wired(repo.read(f)));
@@ -183,6 +242,8 @@ export function buildPlan(
     caps: o.caps,
     projectSlug,
     snsEndpoint: endpoint,
+    checks,
+    deploy: deployCommand(repo, d.packageManager ?? "npm"),
     temporalWired,
     tools,
   };

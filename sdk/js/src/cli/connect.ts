@@ -216,30 +216,47 @@ export async function connect(args: ConnectArgs, deps: ConnectDeps): Promise<num
         );
     }
 
+    // A PR that doesn't build never opens: build what changed with the repo's own tools first.
+    const broken: string[] = [];
+    for (const c of plan.checks) {
+      if (c.cmd === "terraform" && !(await run.has("terraform"))) continue;
+      const r = await run.run(c.cmd, c.args, { cwd: c.cwd });
+      const where = c.cwd === "." ? "" : ` (${c.cwd})`;
+      if (r.code === 0) say(`${s.green("✓")} ${c.why}${where}`);
+      else {
+        broken.push(`${c.why}${where}`);
+        say(`${s.red("✗")} ${c.why}${where}: ${lastLine(r.stderr || r.stdout)}`);
+      }
+    }
+
     await connectHosts(api, plan, project, caps, args, term, s);
 
     if (branch && !("quiet" in branch && branch.quiet)) {
       const pr: PrResult =
         "skip" in branch
           ? { state: "skipped", why: branch.skip }
-          : await commitAndOpenPr(run, branch, {
-              editPaths: [...new Set([...editPaths, ...owned])],
-              secretPaths: plan.keys.flatMap((k) => (k.target.kind === "env-file" ? [k.target.path] : [])),
-              publicPaths: plan.keys.flatMap((k) =>
-                k.target.kind === "build-env" && onlyClientKeys(deps.files.read(k.target.path)) ? [k.target.path] : [],
-              ),
-              title: "Connect to Pagerless",
-              body: prBody(plan),
-              // One question, default no, never under --yes: the hook belongs to the repo's owners.
-              skipHook:
-                term.interactive && !args.yes
-                  ? (why) =>
-                      term.confirm(
-                        `Your commit hook stopped the commit (${why}). Commit connect's changes without it? Your CI still checks the PR.`,
-                        false,
-                      )
-                  : undefined,
-            });
+          : broken.length > 0
+            ? { state: "skipped", why: `${broken.join(", ")} failed, so nothing was committed` }
+            : await commitAndOpenPr(run, branch, {
+                editPaths: [...new Set([...editPaths, ...owned])],
+                secretPaths: plan.keys.flatMap((k) => (k.target.kind === "env-file" ? [k.target.path] : [])),
+                publicPaths: plan.keys.flatMap((k) =>
+                  k.target.kind === "build-env" && onlyClientKeys(deps.files.read(k.target.path))
+                    ? [k.target.path]
+                    : [],
+                ),
+                title: "Connect to Pagerless",
+                body: prBody(plan),
+                // One question, default no, never under --yes: the hook belongs to the repo's owners.
+                skipHook:
+                  term.interactive && !args.yes
+                    ? (why) =>
+                        term.confirm(
+                          `Your commit hook stopped the commit (${why}). Commit connect's changes without it? Your CI still checks the PR.`,
+                          false,
+                        )
+                    : undefined,
+              });
       if (pr.state === "opened") say(`${s.green("✓")} Pull request: ${pr.url}`);
       else if (pr.state === "committed")
         say(`${s.amber("·")} Committed on ${pr.branch}, no pull request yet: ${pr.why}`);
@@ -272,7 +289,7 @@ function sameIgnoringVersion(a: string | null, b: string): boolean {
   return a !== null && norm(a) === norm(b);
 }
 
-const LOCKFILE = /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|go\.mod|go\.sum)$/;
+const LOCKFILE = /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|go\.mod|go\.sum|go\.work\.sum)$/;
 const dirOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : ".");
 
 /**
@@ -525,11 +542,12 @@ export function nextSteps(plan: Plan): string[] {
   const d = plan.detection;
   const out: string[] = [];
   const tf = plan.change.edits.some((e) => e.path.endsWith(".tf"));
-  if (tf && d.tfDir) out.push(`Next: terraform apply in ${d.tfDir}/ (gives ECS its key)`);
-  if (plan.change.edits.some((e) => !e.path.endsWith(".tf")))
-    out.push("Then deploy as usual. Your setup screen lights up when the first service checks in.");
+  const deploy = plan.deploy ? `run ${plan.deploy}` : "deploy as usual";
+  const lit = "Your setup screen lights up when the first service checks in.";
+  if (tf && d.tfDir) out.push(`After merging: terraform apply in ${d.tfDir}/ (gives ECS its key), then ${deploy}.`);
+  else if (plan.change.edits.length > 0) out.push(`After merging: ${deploy}.`);
   const keys = [...new Set(plan.keys.map((k) => keyWhere(k.target)))];
-  if (keys.length > 0 && out.length === 0)
-    out.push("Deploy as usual. Your setup screen lights up when the first service checks in.");
+  if (keys.length > 0 && out.length === 0) out.push(`${deploy[0]?.toUpperCase()}${deploy.slice(1)}.`);
+  if (out.length > 0) out.push(lit);
   return out;
 }
