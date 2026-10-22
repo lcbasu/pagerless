@@ -101,3 +101,7 @@ test("with pagerless.dev: app + marketing on web, events on ingest, passkeys on 
   assert.equal(renderConfig("core", base("core"), d).vars.WEBAUTHN_RP_ID, "pagerless.dev");
   assert.equal(renderConfig("api", base("api"), d).routes, undefined, "the api has no public address of its own");
 });
+
+test("the web Worker runs before static assets, or the marketing-site redirects never run", () => {
+  assert.equal(renderConfig("web", base("web"), ctx).assets.run_worker_first, true);
+});

@@ -12,7 +12,9 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/v1/*", "/v1", "/mcp", "/mcp/*", "/ingest/*", "/health"]
+    // The Worker runs first on every request: it forwards api paths and decides which host serves
+    // what (pagerless.dev is the marketing site; app paths there move to app.pagerless.dev).
+    "run_worker_first": true
   },
   "services": [{ "binding": "API", "service": "pl-api" }]
 }
