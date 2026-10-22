@@ -9,8 +9,8 @@ import { lcdDuration, lcdText, type ProblemPhase } from "./format";
  */
 export type PagerView = { lines: string[]; tone: Tone };
 
-/** The most characters that fit on one line of the small pager without wrapping. */
-export const LCD_MAX = 22;
+/** Characters per line on the small pager (22 fit at 20px VT323; one is left for the cursor). */
+export const LCD_MAX = 21;
 
 /** Upper-case LCD text cut at a word boundary so it fits one line. */
 export function fitLine(s: string, max = LCD_MAX): string {

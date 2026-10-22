@@ -35,7 +35,7 @@ describe("fitLine", () => {
   it("upper-cases and cuts at a word, never mid-word", () => {
     expect(fitLine("Payments stopped working right now")).toBe("PAYMENTS STOPPED");
     expect(fitLine("Maya's Shop")).toBe("MAYAS SHOP");
-    expect(fitLine("ABCDEFGHIJKLMNOPQRSTUVWXYZ")).toBe("ABCDEFGHIJKLMNOPQRSTUV");
+    expect(fitLine("ABCDEFGHIJKLMNOPQRSTUVWXYZ")).toBe("ABCDEFGHIJKLMNOPQRSTU");
   });
 });
 
