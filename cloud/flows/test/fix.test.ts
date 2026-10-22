@@ -40,7 +40,7 @@ describe("FixWorkflow", () => {
     expect((await hostState(a.target?.resource ?? "")).calls).toEqual(["undo:v1"]);
   });
 
-  it("verify fails: puts the update back, marks reverted, reopens and escalates", async () => {
+  it("verify fails after an undo: keeps the undo (never re-deploys the bad update), fails it, reopens and escalates", async () => {
     const acc = uid("acc");
     const prb = uid("prb");
     const act = uid("act");
@@ -53,16 +53,19 @@ describe("FixWorkflow", () => {
 
     const out = await runFix(acc, prb, act);
 
-    expect(out.outcome).toBe("reverted");
+    expect(out.outcome).toBe("failed_verify");
     const st = await account(acc).state();
-    expect(st.actionStates).toEqual(["running", "verifying", "reverted"]);
-    expect(st.action?.result?.detail).toContain("didn't stop the errors (5 in the last");
-    expect(st.action?.result?.detail).toContain("We put things back");
-    expect((await hostState(a.target?.resource ?? "")).calls).toEqual(["undo:v1", "undo:v2"]);
+    expect(st.actionStates).toEqual(["running", "verifying", "failed"]);
+    expect(st.action?.result?.ok).toBe(false);
+    expect(st.action?.result?.detail).toMatch(
+      /^The undo didn't stop the errors; I left it in place and woke you\. \(5 in the last /,
+    );
+    // Only the undo: v2 (the known-bad update) is never put back live.
+    expect((await hostState(a.target?.resource ?? "")).calls).toEqual(["undo:v1"]);
     expect(st.reopened).toHaveLength(1);
 
     const [esc] = await escalations.get();
-    if (!esc) throw new Error("expected an Escalate run after the revert");
+    if (!esc) throw new Error("expected an Escalate run after the failed verify");
     await esc.waitForStatus("complete");
     expect(((await esc.getOutput()) as EscalateResult).outcome).toBe("exhausted");
     const after = await account(acc).state();
@@ -129,7 +132,7 @@ describe("FixWorkflow", () => {
     expect((await account(acc).state()).reopened).toHaveLength(1);
   });
 
-  it("add capacity alone: scales by the factor; reverting scales back", async () => {
+  it("add capacity, verify fails: keeps the capacity (no scale back), fails it and escalates", async () => {
     const acc = uid("acc");
     const prb = uid("prb");
     const act = uid("act");
@@ -146,10 +149,52 @@ describe("FixWorkflow", () => {
       await m.disableSleeps();
     });
     const out = await runFix(acc, prb, act);
-    expect(out.outcome).toBe("reverted");
+    expect(out.outcome).toBe("failed_verify");
+    expect(out.detail).toMatch(/^The extra capacity didn't stop the errors; I left it in place and woke you\./);
     const h = await hostState(a.target?.resource ?? "");
-    expect(h.calls).toEqual(["scale:2", "scale:0.5"]);
-    expect(h.replicas).toBe(1);
+    expect(h.calls).toEqual(["scale:2"]);
+    expect(h.replicas).toBe(2);
+    expect((await account(acc).state()).reopened).toHaveLength(1);
+  });
+
+  it("add capacity, recovered: capacity stays on and the result says a person may scale it back", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const act = uid("act");
+    const a = action(act, prb, {
+      kind: "add_capacity",
+      title: "Add capacity",
+      params: { factor: 2 },
+      policy: "alone",
+      state: "proposed",
+    });
+    await seed(acc, { problem: problem(prb), ...team(), action: a, script: { rates: [0] } });
+    const out = await runFix(acc, prb, act);
+    expect(out.outcome).toBe("done");
+    expect(out.detail).toContain("scale it back when you're ready");
+    expect((await hostState(a.target?.resource ?? "")).calls).toEqual(["scale:2"]);
+  });
+
+  it("restart, verify fails: nothing to put back; fails with a plain message and escalates", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const act = uid("act");
+    const resource = uid("shop");
+    const a = action(act, prb, {
+      kind: "restart",
+      title: "Restart the shop",
+      target: { hostId: "fake", connectionId: "con_test", resource },
+    });
+    await seed(acc, { problem: problem(prb), ...team(), action: a, script: { rates: [3] } });
+    await using escalations = await introspectWorkflow(env.ESCALATE);
+    await escalations.modifyAll(async (m) => {
+      await m.disableSleeps();
+    });
+    const out = await runFix(acc, prb, act);
+    expect(out.outcome).toBe("failed_verify");
+    expect(out.detail).toMatch(/^The restart didn't stop the errors; I woke you\./);
+    expect((await hostState(resource)).calls).toEqual(["restart"]);
+    expect(await escalations.get()).toHaveLength(1);
   });
 
   it("not approved yet: nothing runs", async () => {

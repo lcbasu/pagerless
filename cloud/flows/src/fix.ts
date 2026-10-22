@@ -35,12 +35,47 @@ export type ActionView = {
   problemOpenedAt: number | null;
 };
 
-/** How to put things back if the fix doesn't help. */
-export type RevertPlan = { op: "undo"; toVersionId: string; label: string } | { op: "scale"; factor: number };
+export type ExecResult = { ok: true; detail: string } | { ok: false; detail: string; notSupported: boolean };
 
-export type ExecResult =
-  | { ok: true; detail: string; revert: RevertPlan | null }
-  | { ok: false; detail: string; notSupported: boolean };
+/** The fixes Pagerless runs on a host itself. Anything else is guided (a person does it). */
+export type RunnableKind = Extract<ActionKind, "undo_update" | "restart" | "add_capacity">;
+export const RUNNABLE_KINDS: readonly RunnableKind[] = ["undo_update", "restart", "add_capacity"];
+const isRunnable = (k: ActionKind): k is RunnableKind => (RUNNABLE_KINDS as readonly ActionKind[]).includes(k);
+
+/**
+ * What may be put back, per kind. One rule for all: a fix that ran but didn't stop the errors is
+ * never reverted. Reverting is only safe when it returns to a state known to be healthy, and a
+ * failed verify proves nothing about the state before the fix except that it was already failing:
+ * - undo_update: reverting re-deploys the release we just took down because it was bad.
+ * - restart: there is nothing to put back.
+ * - add_capacity: scaling back while errors continue removes headroom mid-incident. It may be scaled
+ *   back only after recovery is confirmed, and then by a person (the result says so).
+ */
+export type RevertRule = {
+  /** Always "keep": the change stays live and a person is woken. */
+  onFailedVerify: "keep";
+  /** After a confirmed recovery: nothing to put back, or a scale-back is allowed (left to a person). */
+  onRecovered: "nothing" | "scale_back_allowed";
+  /** Plain message for the failed verify: what we did, what we left, that we woke someone. */
+  kept: string;
+};
+export const REVERT_RULES: Readonly<Record<RunnableKind, RevertRule>> = {
+  undo_update: {
+    onFailedVerify: "keep",
+    onRecovered: "nothing",
+    kept: "The undo didn't stop the errors; I left it in place and woke you.",
+  },
+  restart: {
+    onFailedVerify: "keep",
+    onRecovered: "nothing",
+    kept: "The restart didn't stop the errors; I woke you.",
+  },
+  add_capacity: {
+    onFailedVerify: "keep",
+    onRecovered: "scale_back_allowed",
+    kept: "The extra capacity didn't stop the errors; I left it in place and woke you.",
+  },
+};
 
 export type FixOutcome =
   | "missing"
@@ -49,8 +84,8 @@ export type FixOutcome =
   | "done"
   | "failed"
   | "not_supported"
-  | "reverted"
-  | "revert_failed";
+  /** The fix ran but the errors continued: the change stays live and a person is woken. */
+  | "failed_verify";
 
 export type FixResult = { outcome: FixOutcome; detail: string; rates: number[] };
 
@@ -233,8 +268,8 @@ export async function runFix(
   let exec: ExecResult;
   if (verdict === "verify") {
     // Done elsewhere (the customer's agent reported it): nothing to run, and nothing we can revert.
-    exec = { ok: true, detail: action.reported ?? `${action.title}: done by your agent.`, revert: null };
-  } else if (!target || !["undo_update", "restart", "add_capacity"].includes(action.kind)) {
+    exec = { ok: true, detail: action.reported ?? `${action.title}: done by your agent.` };
+  } else if (!target || !isRunnable(action.kind)) {
     exec = { ok: false, notSupported: true, detail: guidedFixFor(action.kind, target?.hostId ?? null) };
   } else {
     try {
@@ -276,8 +311,13 @@ export async function runFix(
   }
   const lastCount = rates[rates.length - 1] ?? 0;
 
+  const rule = verdict === "run" && isRunnable(action.kind) ? REVERT_RULES[action.kind] : null;
   if (lastCount === 0) {
-    const detail = `${exec.detail} No new errors for ${plainDuration(sliceS)} after the fix.`;
+    const scaleBack =
+      rule?.onRecovered === "scale_back_allowed"
+        ? " The extra capacity is still on; scale it back when you're ready."
+        : "";
+    const detail = `${exec.detail} No new errors for ${plainDuration(sliceS)} after the fix.${scaleBack}`;
     await setState("done", { ok: true, detail });
     await step.do("resolve", WRITE, async () => {
       await account().resolve(problemId, verifyOnly ? "agent" : "helper", `${action.title}: worked. ${detail}`);
@@ -286,38 +326,14 @@ export async function runFix(
     return { outcome: "done", detail, rates };
   }
 
-  const stillFailing = `${action.title} didn't stop the errors (${lastCount} in the last ${plainDuration(sliceS)}).`;
-  const revert = exec.revert;
-  if (action.reversible && revert && target) {
-    let reverted: ExecResult;
-    try {
-      const cfg = actConfig(revert.op === "scale" ? "add_capacity" : "undo_update");
-      reverted = await step.do<ExecResult>("revert", cfg, async () => {
-        try {
-          return await withConnector(deps, env, target, (c, ctx) => applyRevert(c, ctx, target.resource, revert));
-        } catch (e) {
-          return classify(e, action.kind, target.hostId);
-        }
-      });
-    } catch (e) {
-      reverted = { ok: false, notSupported: false, detail: errorText(e).slice(0, 300) };
-    }
-    if (reverted.ok) {
-      const detail = `${stillFailing} We put things back as they were. Someone needs to look.`;
-      await setState("reverted", { ok: false, detail });
-      await escalate(detail);
-      return { outcome: "reverted", detail, rates };
-    }
-    const detail = `${stillFailing} We tried to put things back and couldn't. Someone needs to look now.`;
-    await setState("failed", { ok: false, detail });
-    await escalate(detail);
-    return { outcome: "revert_failed", detail, rates };
-  }
-
-  const detail = `${stillFailing} Someone needs to look.`;
+  // Never revert on a failed verify (REVERT_RULES): keep the change, mark it, wake a person.
+  const seen = `(${lastCount} in the last ${plainDuration(sliceS)})`;
+  const detail = rule
+    ? `${rule.kept} ${seen}`
+    : `${action.title} didn't stop the errors ${seen}. Someone needs to look.`;
   await setState("failed", { ok: false, detail });
   await escalate(detail);
-  return { outcome: "failed", detail, rates };
+  return { outcome: rule ? "failed_verify" : "failed", detail, rates };
 }
 
 /**
@@ -347,7 +363,7 @@ async function undoPointInTime(
   if ("error" in t) return { ok: false, notSupported: false, detail: t.error };
   const r = await c.undo(ctx, resource, t.versionId);
   if (!r.ok) return { ok: false, notSupported: false, detail: `Your host refused the undo: ${r.detail}` };
-  return { ok: true, detail: `Put the database back to ${t.plain}. ${r.detail}`.trim(), revert: null };
+  return { ok: true, detail: `Put the database back to ${t.plain}. ${r.detail}`.trim() };
 }
 
 async function execute(c: Connector, ctx: ConnectorContext, resource: string, a: ActionView): Promise<ExecResult> {
@@ -358,35 +374,20 @@ async function execute(c: Connector, ctx: ConnectorContext, resource: string, a:
       if ("error" in picked) return { ok: false, notSupported: false, detail: picked.error };
       const r = await c.undo(ctx, resource, picked.to.id);
       if (!r.ok) return { ok: false, notSupported: false, detail: `Your host refused the undo: ${r.detail}` };
-      return {
-        ok: true,
-        detail: `Went back to "${picked.to.label}".`,
-        revert: { op: "undo", toVersionId: picked.from.id, label: picked.from.label },
-      };
+      return { ok: true, detail: `Went back to "${picked.to.label}".` };
     }
     case "restart": {
       const r = await c.restart(ctx, resource);
       if (!r.ok) return { ok: false, notSupported: false, detail: `Your host refused the restart: ${r.detail}` };
-      return { ok: true, detail: "Restarted the app.", revert: null };
+      return { ok: true, detail: "Restarted the app." };
     }
     case "add_capacity": {
       const factor = capacityFactor(a);
       const r = await c.scale(ctx, resource, factor);
       if (!r.ok) return { ok: false, notSupported: false, detail: `Your host refused to add capacity: ${r.detail}` };
-      return { ok: true, detail: `Added capacity (${factor}×).`, revert: { op: "scale", factor: 1 / factor } };
+      return { ok: true, detail: `Added capacity (${factor}×).` };
     }
     default:
       return { ok: false, notSupported: true, detail: guidedFixFor(a.kind, c.hostId) };
   }
-}
-
-async function applyRevert(
-  c: Connector,
-  ctx: ConnectorContext,
-  resource: string,
-  plan: RevertPlan,
-): Promise<ExecResult> {
-  const r =
-    plan.op === "undo" ? await c.undo(ctx, resource, plan.toVersionId) : await c.scale(ctx, resource, plan.factor);
-  return r.ok ? { ok: true, detail: "Put back.", revert: null } : { ok: false, notSupported: false, detail: r.detail };
 }

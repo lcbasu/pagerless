@@ -2,7 +2,7 @@ import type { Channel, Person, Version } from "@pagerless/schema";
 import { describe, expect, it } from "vitest";
 import { envCredentials, MissingCredentials } from "./credentials.js";
 import { seconds } from "./env.js";
-import { type ActionView, capacityFactor, gate, pickUndoTarget } from "./fix.js";
+import { type ActionView, capacityFactor, gate, pickUndoTarget, REVERT_RULES, RUNNABLE_KINDS } from "./fix.js";
 import { channelsFor, escalationOrder, plainDuration, quietConfig, quietUntil } from "./plan.js";
 
 const person = (id: string, order: number): Person => ({
@@ -169,5 +169,23 @@ describe("helpers", () => {
     expect(plainDuration(9)).toBe("9 seconds");
     expect(plainDuration(300)).toBe("5 min");
     expect(plainDuration(3900)).toBe("1 h 5 min");
+  });
+});
+
+describe("REVERT_RULES", () => {
+  it("covers every kind Fix runs, and none is ever reverted on a failed verify", () => {
+    expect(Object.keys(REVERT_RULES).sort()).toEqual([...RUNNABLE_KINDS].sort());
+    for (const k of RUNNABLE_KINDS) expect(REVERT_RULES[k].onFailedVerify).toBe("keep");
+  });
+
+  it("only add_capacity may be scaled back, and only after recovery", () => {
+    expect(REVERT_RULES.undo_update.onRecovered).toBe("nothing");
+    expect(REVERT_RULES.restart.onRecovered).toBe("nothing");
+    expect(REVERT_RULES.add_capacity.onRecovered).toBe("scale_back_allowed");
+  });
+
+  it("says in plain words what was kept and that someone was woken", () => {
+    expect(REVERT_RULES.undo_update.kept).toBe("The undo didn't stop the errors; I left it in place and woke you.");
+    for (const k of RUNNABLE_KINDS) expect(REVERT_RULES[k].kept).toMatch(/woke you\.$/);
   });
 });
