@@ -119,7 +119,7 @@ describe("Deliverer with account secrets", () => {
     const { d, names } = make(stub({ "secret:telegram_bot:con_t": ACCOUNT_TOKEN }), [
       { status: 200, body: { ok: true, result: { message_id: 1 } } },
     ]);
-    expect((await d.test(tg, maya, "acc_9")).ok).toBe(true);
+    expect((await d.testChannel({ channel: tg, person: maya, accountId: "acc_9" })).ok).toBe(true);
     expect(names).toEqual(["acc_9"]);
   });
 

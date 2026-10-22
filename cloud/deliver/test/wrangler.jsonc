@@ -1,0 +1,10 @@
+// Test-only Worker config: pl-deliver's real entrypoint behind a real DELIVER service binding
+// (a self binding, so calls cross RPC), with a fake AccountDO for customer secrets.
+{
+  "name": "pl-deliver-test",
+  "main": "./worker.ts",
+  "compatibility_date": "2026-10-01",
+  "durable_objects": { "bindings": [{ "name": "ACCOUNT", "class_name": "FakeAccount" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FakeAccount"] }],
+  "services": [{ "binding": "DELIVER", "service": "pl-deliver-test" }]
+}

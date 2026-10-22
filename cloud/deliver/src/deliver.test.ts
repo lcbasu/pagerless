@@ -126,7 +126,7 @@ describe("Deliverer.send", () => {
 describe("Deliverer.test", () => {
   it("sends a clearly labelled test message", async () => {
     const { d, f } = make([{ status: 200, body: { ID: "m1" } }]);
-    const r = await d.test(channel("email", {}), maya);
+    const r = await d.testChannel({ channel: channel("email", {}), person: maya });
     expect(r).toEqual({ ok: true, providerId: "m1", at: NOW });
     const body = JSON.parse(f.calls[0]?.body ?? "{}");
     expect(body.Subject).toBe("Test from Pagerless");
@@ -135,9 +135,9 @@ describe("Deliverer.test", () => {
 
   it("labels test webhooks as channel.test and test calls with a confirm prompt", async () => {
     const { d, f } = make([{ status: 200 }, { status: 201, body: { sid: "CA1" } }]);
-    await d.test(allChannels[3] as Channel, maya);
+    await d.testChannel({ channel: allChannels[3] as Channel, person: maya });
     expect(JSON.parse(f.calls[0]?.body ?? "{}").type).toBe("channel.test");
-    await d.test(allChannels[4] as Channel, maya);
+    await d.testChannel({ channel: allChannels[4] as Channel, person: maya });
     const twiml = new URLSearchParams(f.calls[1]?.body).get("Twiml");
     expect(twiml).toContain("Test from Pagerless");
     expect(twiml).toContain("Press 1 to confirm you heard this.");
@@ -145,7 +145,7 @@ describe("Deliverer.test", () => {
 
   it("rejects a malformed channel", async () => {
     const { d } = make([]);
-    const r = await d.test({ id: "x" } as unknown as Channel, maya);
+    const r = await d.testChannel({ channel: { id: "x" } as unknown as Channel, person: maya });
     expect(r.ok).toBe(false);
   });
 });
@@ -271,7 +271,10 @@ describe("customer channel config can never reach platform or env secrets (regre
     const { env, reads } = spyEnv();
     const account = { calls: [] as string[] };
     const { d } = deliverer(env, account);
-    const r = await d.test(channel("telegram", { botToken: "secret:telegram_bot:con_t", chatId: "1" }), maya);
+    const r = await d.testChannel({
+      channel: channel("telegram", { botToken: "secret:telegram_bot:con_t", chatId: "1" }),
+      person: maya,
+    });
     expect(r.error).toBe("This channel's saved secrets can only be read for its account.");
     expect(reads).toEqual([]);
     expect(account.calls).toEqual([]);

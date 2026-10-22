@@ -1,5 +1,5 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { Channel, DeliverApi, DeliveryRequest, DeliveryResult, Person } from "@pagerless/schema";
+import type { ChannelTestRequest, DeliverApi, DeliveryRequest, DeliveryResult } from "@pagerless/schema";
 import { Deliverer } from "./deliver.js";
 import type { DeliverEnv } from "./env.js";
 import { customerSecretsFor } from "./resolver.js";
@@ -9,22 +9,13 @@ import { TokenCache } from "./tokens.js";
 const tokens = new TokenCache();
 
 /**
- * DeliverApi has a `test(channel, person)` method, and workers-types declares
- * `WorkerEntrypoint.test(controller)` for workerd's test runner. The runtime class must be
- * WorkerEntrypoint for RPC, and `test` is not a reserved RPC name
- * (developers.cloudflare.com/workers/runtime-apis/rpc/reserved-methods), so only the type is
- * narrowed here to drop the conflicting declaration.
- */
-const RpcEntrypoint = WorkerEntrypoint as unknown as new (
-  ctx: ExecutionContext,
-  env: DeliverEnv,
-) => { readonly ctx: ExecutionContext; readonly env: DeliverEnv };
-
-/**
  * pl-deliver. Reached only through the DELIVER service binding (RPC); it has no public routes.
  *   const r = await env.DELIVER.send(req)
+ *   const t = await env.DELIVER.testChannel({ channel, person, accountId })
+ * There is deliberately no `test` method: workerd reserves that name for its test handler, and RPC
+ * calls to it only deliver the first argument (DeliverApi.test is deprecated for that reason).
  */
-export default class DeliverEntrypoint extends RpcEntrypoint implements DeliverApi {
+export default class DeliverEntrypoint extends WorkerEntrypoint<DeliverEnv> implements Omit<DeliverApi, "test"> {
   private deliverer(): Deliverer {
     return new Deliverer({ env: this.env, secrets: (accountId) => customerSecretsFor(this.env, accountId), tokens });
   }
@@ -33,11 +24,11 @@ export default class DeliverEntrypoint extends RpcEntrypoint implements DeliverA
     return this.deliverer().send(req);
   }
 
-  async test(channel: Channel, person: Person, accountId?: string): Promise<DeliveryResult> {
-    return this.deliverer().test(channel, person, accountId);
+  async testChannel(req: ChannelTestRequest): Promise<DeliveryResult> {
+    return this.deliverer().testChannel(req);
   }
 
-  async fetch(): Promise<Response> {
+  override async fetch(): Promise<Response> {
     return new Response("Not found", { status: 404 });
   }
 }

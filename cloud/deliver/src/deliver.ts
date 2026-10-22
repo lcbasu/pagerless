@@ -1,6 +1,7 @@
 import {
   Channel,
   type ChannelKind,
+  type ChannelTestRequest,
   type DeliverApi,
   type DeliveryRequest,
   type DeliveryResult,
@@ -45,6 +46,12 @@ const DeliveryRequestSchema = z.object({
   buttons: z.array(z.enum(["approve", "ack", "open", "take_over"])).max(4),
   actionId: z.string().max(64).optional(),
   deepLink: z.string().url().max(2000),
+});
+
+const ChannelTestRequestSchema = z.object({
+  channel: Channel,
+  person: Person,
+  accountId: z.string().min(1).max(64).optional(),
 });
 
 export type DelivererDeps = {
@@ -97,21 +104,27 @@ export class Deliverer implements DeliverApi {
     return this.dispatch(parsed.data, parsed.data.accountId);
   }
 
-  async test(channel: Channel, person: Person, accountId?: string): Promise<DeliveryResult> {
-    const c = Channel.safeParse(channel);
-    const p = Person.safeParse(person);
-    if (!c.success || !p.success) {
-      return { ok: false, error: "The channel or person was malformed. This is our bug, not yours.", at: this.now() };
+  async testChannel(input: ChannelTestRequest): Promise<DeliveryResult> {
+    const parsed = ChannelTestRequestSchema.safeParse(input);
+    if (!parsed.success) {
+      const path = parsed.error.issues[0]?.path.join(".") || "request";
+      this.log("deliver.invalid", { field: path });
+      return {
+        ok: false,
+        error: `The channel test was malformed (${path}). This is our bug, not yours.`,
+        at: this.now(),
+      };
     }
-    const copy = testCopy(c.data.kind);
-    const account = typeof accountId === "string" && accountId.length > 0 && accountId.length <= 64 ? accountId : null;
+    const { channel, person, accountId } = parsed.data;
+    const copy = testCopy(channel.kind);
+    const account = accountId ?? null;
     return this.dispatch(
       {
         accountId: account ?? "test",
         problemId: TEST_PROBLEM_ID,
         level: "tell",
-        person: p.data,
-        channel: c.data,
+        person,
+        channel,
         title: copy.title,
         body: copy.body,
         buttons: [],
@@ -119,6 +132,11 @@ export class Deliverer implements DeliverApi {
       },
       account,
     );
+  }
+
+  /** @deprecated Library-only shim for DeliverApi.test; pl-deliver exposes testChannel over RPC. */
+  async test(channel: Channel, person: Person, accountId?: string): Promise<DeliveryResult> {
+    return this.testChannel({ channel, person, accountId });
   }
 
   private async dispatch(req: DeliveryRequest, secretsAccount: string | null): Promise<DeliveryResult> {
