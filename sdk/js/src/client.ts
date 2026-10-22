@@ -320,6 +320,17 @@ export class Client {
     }
   }
 
+  /**
+   * The page or app is going away (pagehide, app to background): closes the open windows and starts
+   * sending everything now, in requests that outlive the page. Returns at once; never throws.
+   */
+  sendAllNow(): void {
+    this.guard("sendAllNow", () => {
+      this.tick(true);
+      this.transport.sendAllNow();
+    });
+  }
+
   /** Reports the current window and sends it; then stops timers. Safe to call more than once. */
   close(timeoutMs = 2000): Promise<boolean> {
     try {

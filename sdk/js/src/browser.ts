@@ -2,13 +2,15 @@
  * `pagerless/browser`: errors from web pages (React dashboards, single-page apps). Opt-in: call
  * `init({ key })` once; a page has no environment variables to start from.
  *
- * It reports uncaught errors and unhandled promise rejections from `window`, grouped like everywhere
- * else, and sends what it has when the page is hidden. The page behaves exactly as before: nothing
- * is prevented, nothing is patched. It sends no heartbeats and no deploy markers (a closed tab is
- * not an outage, and every page load is not a deploy).
+ * It reports uncaught errors, unhandled promise rejections and failing fetches (network errors, 5xx,
+ * 429) from the page, grouped like everywhere else, and sends what it has when the page is hidden or
+ * closed. The page behaves exactly as before: nothing is prevented, fetch returns and throws what it
+ * always did. It sends no heartbeats and no deploy markers (a closed tab is not an outage, and every
+ * page load is not a deploy).
  */
 import type { Client } from "./client.js";
-import { capture, close, event, flush, getClient, init as initClient } from "./global.js";
+import { instrumentGlobalFetch } from "./edge.js";
+import { alreadyReported, capture, close, event, flush, getClient, init as initClient } from "./global.js";
 import type { CaptureContext, PagerlessOptions } from "./types.js";
 
 export * from "./api.js";
@@ -16,6 +18,8 @@ export * from "./api.js";
 export interface BrowserOptions extends PagerlessOptions {
   /** Listen for window errors and unhandled rejections. Default true. */
   instrument?: boolean;
+  /** Report the page's fetch calls that fail (network error, 5xx, 429). Default true. */
+  instrumentFetch?: boolean;
 }
 
 /** The parts of `window` the SDK uses; injectable for tests. */
@@ -23,6 +27,8 @@ export interface BrowserTarget {
   addEventListener(type: string, listener: (event: Event) => void): void;
   removeEventListener(type: string, listener: (event: Event) => void): void;
   location?: { pathname?: string };
+  fetch?: typeof fetch;
+  navigator?: { onLine?: boolean };
   document?: {
     visibilityState?: string;
     addEventListener(type: string, listener: (event: Event) => void): void;
@@ -38,9 +44,9 @@ const EXTENSION_IN_FRAME = /(^|[\s(@])(chrome|moz|safari(-web)?|ms-browser)-exte
 
 /** Starts Pagerless in the browser and, unless `instrument: false`, listens for page errors. */
 export function init(options: BrowserOptions = {}): Client | undefined {
-  const { instrument, ...rest } = options;
+  const { instrument, instrumentFetch, ...rest } = options;
   const client = initClient({ heartbeat: false, deployMarker: false, timers: true, ...rest });
-  if (client && instrument !== false) installBrowser();
+  if (client && instrument !== false) installBrowser(undefined, { fetch: instrumentFetch !== false });
   return client;
 }
 
@@ -73,10 +79,19 @@ export function errorFromEvent(ev: ErrorEventLike): unknown {
 }
 
 /**
- * Listens for page errors on `target` (default: `window`). Installed once per page; returns a
- * function that removes the listeners (for tests and hot reload).
+ * A failed fetch that says nothing about the app: the request was cancelled (navigation, an
+ * AbortController) or the device is offline.
  */
-export function installBrowser(target?: BrowserTarget): () => void {
+export function ignorableFetchError(err: unknown, nav?: { onLine?: boolean }): boolean {
+  const name = (err as { name?: unknown } | null)?.name;
+  return name === "AbortError" || nav?.onLine === false;
+}
+
+/**
+ * Listens for page errors on `target` (default: `window`) and, unless `fetch: false`, wraps its
+ * fetch. Installed once per page; returns a function that removes it all (for tests and hot reload).
+ */
+export function installBrowser(target?: BrowserTarget, options: { fetch?: boolean } = {}): () => void {
   try {
     const win = target ?? (globalThis as { window?: BrowserTarget }).window;
     if (!win || typeof win.addEventListener !== "function") return () => undefined;
@@ -84,13 +99,9 @@ export function installBrowser(target?: BrowserTarget): () => void {
     if (marked[INSTALLED]) return () => undefined;
     marked[INSTALLED] = true;
 
-    const reported = new WeakSet<object>();
     const report = (err: unknown, origin: string): void => {
       try {
-        if (typeof err === "object" && err !== null) {
-          if (reported.has(err)) return;
-          reported.add(err);
-        }
+        if (alreadyReported(err)) return;
         const ctx: CaptureContext = { tags: { handled: "no", origin } };
         const path = win.location?.pathname;
         if (path) ctx.route = path;
@@ -107,13 +118,11 @@ export function installBrowser(target?: BrowserTarget): () => void {
     const onRejection = (ev: Event): void => {
       report((ev as unknown as { reason?: unknown }).reason, "unhandledrejection");
     };
-    // Send now when the page may be going away; keepalive lets the request outlive it.
+    // The page may be going away: send everything now, in keepalive requests that outlive it.
+    // (Not navigator.sendBeacon: it cannot send the Authorization header ingest needs.)
     const sendNow = (): void => {
       try {
-        const c = getClient();
-        if (!c) return;
-        c.tick(true);
-        void c.flush();
+        getClient()?.sendAllNow();
       } catch {
         // nothing to do
       }
@@ -126,8 +135,16 @@ export function installBrowser(target?: BrowserTarget): () => void {
     win.addEventListener("unhandledrejection", onRejection);
     win.addEventListener("pagehide", sendNow);
     win.document?.addEventListener("visibilitychange", onVisibility);
+    const nav = win.navigator ?? (globalThis as { navigator?: { onLine?: boolean } }).navigator;
+    // A test window without fetch leaves the real global alone.
+    const fetchTarget = typeof win.fetch === "function" ? win : target ? undefined : globalThis;
+    const unfetch =
+      options.fetch === false || !fetchTarget
+        ? () => undefined
+        : instrumentGlobalFetch({ target: fetchTarget, ignore: (err) => ignorableFetchError(err, nav) });
 
     return () => {
+      unfetch();
       win.removeEventListener("error", onError);
       win.removeEventListener("unhandledrejection", onRejection);
       win.removeEventListener("pagehide", sendNow);

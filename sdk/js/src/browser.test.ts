@@ -140,6 +140,64 @@ describe("page errors", () => {
   });
 });
 
+describe("fetch and page hide", () => {
+  it("reports the page's failing fetches (5xx, network errors), relative URLs included; not aborts or offline", async () => {
+    const win = new FakeWindow() as FakeWindow & { fetch?: typeof fetch; navigator?: { onLine: boolean } };
+    let mode: "500" | "down" | "abort" | "ok" = "500";
+    win.fetch = (async () => {
+      if (mode === "down") throw new TypeError("Failed to fetch");
+      if (mode === "abort") throw Object.assign(new Error("The user aborted a request."), { name: "AbortError" });
+      return new Response(null, { status: mode === "500" ? 502 : 200 });
+    }) as typeof fetch;
+    win.navigator = { onLine: true };
+    const ingest = start(win);
+    const pageFetch = win.fetch;
+    await pageFetch("https://api.shop.dev/orders");
+    mode = "down";
+    await expect(pageFetch("https://api.shop.dev/cart")).rejects.toThrow("Failed to fetch");
+    mode = "abort";
+    await expect(pageFetch("https://api.shop.dev/search")).rejects.toThrow();
+    win.navigator.onLine = false;
+    mode = "down";
+    await expect(pageFetch("https://api.shop.dev/offline")).rejects.toThrow();
+    mode = "ok";
+    expect((await pageFetch("https://api.shop.dev/ok")).status).toBe(200);
+    getClient()?.tick(true);
+    await getClient()?.flush();
+    const out = ingest.events().filter((e) => e.tags?.kind === "outbound");
+    expect(out.map((e) => e.error?.type)).toEqual(["HTTP 502", "TypeError"]);
+    uninstall();
+    expect(win.fetch).not.toBe(pageFetch); // the original is back
+  });
+
+  it("pagehide sends everything at once, even while a send is in flight", async () => {
+    const win = new FakeWindow();
+    const bodies: number[] = [];
+    let release: () => void = () => undefined;
+    const slow = new Promise<void>((r) => (release = r));
+    let calls = 0;
+    const f = (async (_u: RequestInfo | URL, init?: RequestInit) => {
+      calls++;
+      bodies.push((JSON.parse(String(init?.body)) as { events: unknown[] }).events.length);
+      if (calls === 1) await slow;
+      return new Response(null, { status: 202 });
+    }) as typeof fetch;
+    init({ key: "pl_test_abcdefgh1234", endpoint: "http://ingest.invalid/v1/events", timers: false, instrument: false, fetch: f, envSource: {} });
+    uninstall = installBrowser(win as unknown as BrowserTarget, { fetch: false });
+    getClient()?.capture(new Error("first"));
+    const inFlight = getClient()?.flush();
+    getClient()?.capture(new TypeError("second"));
+    getClient()?.event({ title: "checkout started" });
+    win.dispatchEvent(new Event("pagehide"));
+    // Started synchronously, inside pagehide: the page may be gone after this tick.
+    expect(calls).toBe(2);
+    expect(bodies[1]).toBe(2);
+    release();
+    await inFlight;
+    expect(getClient()?.stats.queued).toBe(0);
+  });
+});
+
 describe("errorFromEvent", () => {
   it("builds an error from message and location when the browser gives no error object", () => {
     expect(

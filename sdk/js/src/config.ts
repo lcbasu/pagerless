@@ -8,7 +8,16 @@ export const INGEST_PATH = "/v1/events";
 export const DEFAULT_EVENTS_URL: string = `${INGEST_BASE_URL}${INGEST_PATH}`;
 export const LOCAL_EVENTS_URL = "http://localhost:8787/ingest/v1/events";
 
-export type Runtime = "node" | "workerd" | "edge-light" | "deno" | "bun" | "browser" | "unknown";
+export type Runtime =
+  | "node"
+  | "workerd"
+  | "edge-light"
+  | "deno"
+  | "bun"
+  | "electron"
+  | "react-native"
+  | "browser"
+  | "unknown";
 
 export interface Config {
   key: string;
@@ -101,14 +110,17 @@ export function detectRuntime(): Runtime {
       EdgeRuntime?: unknown;
       Deno?: unknown;
       Bun?: unknown;
-      navigator?: { userAgent?: string };
-      process?: { versions?: { node?: string } };
+      navigator?: { userAgent?: string; product?: string };
+      process?: { versions?: { node?: string; electron?: string }; type?: string };
       window?: unknown;
     };
     if (typeof g.EdgeRuntime === "string") return "edge-light";
     if (g.navigator?.userAgent === "Cloudflare-Workers") return "workerd";
     if (g.Deno !== undefined) return "deno";
     if (g.Bun !== undefined) return "bun";
+    if (g.navigator?.product === "ReactNative") return "react-native";
+    // Electron's main process (a renderer with node integration reports itself as "renderer").
+    if (typeof g.process?.versions?.electron === "string" && g.process.type === "browser") return "electron";
     if (typeof g.process?.versions?.node === "string") return "node";
     if (g.window !== undefined) return "browser";
   } catch {
@@ -140,7 +152,7 @@ export function resolveConfig(options: PagerlessOptions = {}): Config | null {
   const key = options.key ?? readEnv("PAGERLESS_KEY", src);
   if (!key) return null;
   const runtime = detectRuntime();
-  const serverRuntime = runtime === "node" || runtime === "bun" || runtime === "deno";
+  const serverRuntime = runtime === "node" || runtime === "bun" || runtime === "deno" || runtime === "electron";
   return {
     key,
     url: ingestUrl(options.endpoint ?? readEnv("PAGERLESS_ENDPOINT", src) ?? DEFAULT_EVENTS_URL),

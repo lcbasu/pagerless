@@ -8,10 +8,11 @@ import type { CaptureContext, EventInput, PagerlessOptions } from "./types.js";
  */
 const CLIENT = Symbol.for("pagerless.client");
 const LAZY_TRIED = Symbol.for("pagerless.lazyTried");
+const REPORTED = Symbol.for("pagerless.reported");
 /** Set on a wrapped global fetch, pointing at the original, so our own sends are never instrumented. */
 export const ORIGINAL_FETCH: unique symbol = Symbol.for("pagerless.originalFetch") as never;
 
-type Store = { [CLIENT]?: Client; [LAZY_TRIED]?: boolean };
+type Store = { [CLIENT]?: Client; [LAZY_TRIED]?: boolean; [REPORTED]?: WeakSet<object> };
 
 function store(): Store {
   return globalThis as unknown as Store;
@@ -19,6 +20,20 @@ function store(): Store {
 
 export function getClient(): Client | undefined {
   return store()[CLIENT];
+}
+
+/**
+ * True when this error object was already reported. A framework hook and a process hook can both see
+ * the same error (Next's onRequestError, then an unhandled rejection): it is sent once. Shared by
+ * every build through globalThis, like the client.
+ */
+export function alreadyReported(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const s = store();
+  const seen = (s[REPORTED] ??= new WeakSet<object>());
+  if (seen.has(err)) return true;
+  seen.add(err);
+  return false;
 }
 
 export function platformFetch(): typeof fetch | undefined {

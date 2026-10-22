@@ -1,6 +1,6 @@
 {
   "name": "pagerless",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Pagerless: wake the right person when your app breaks. One import groups, scrubs and sends errors.",
   "keywords": [
     "error-tracking",
@@ -9,14 +9,37 @@
     "incident",
     "cloudflare-workers",
     "nodejs",
-    "monitoring"
+    "monitoring",
+    "nextjs",
+    "nuxt",
+    "sveltekit",
+    "astro",
+    "remix",
+    "react-router",
+    "nestjs",
+    "hono",
+    "express",
+    "fastify",
+    "koa",
+    "trpc",
+    "bun",
+    "deno",
+    "electron",
+    "react-native",
+    "expo",
+    "react"
   ],
   "homepage": "https://pagerless.dev",
   "license": "MIT",
   "type": "module",
   "sideEffects": [
     "./dist/auto.*",
-    "./dist/auto-node.*"
+    "./dist/auto-node.*",
+    "./dist/*-node.*",
+    "./dist/nestjs.*",
+    "./dist/express.*",
+    "./dist/fastify.*",
+    "./dist/koa.*"
   ],
   "files": [
     "dist",
@@ -49,6 +72,14 @@
         "default": "./dist/index.js"
       },
       "browser": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "bun": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "deno": {
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
       },
@@ -88,6 +119,14 @@
         "types": "./dist/auto.d.ts",
         "default": "./dist/auto.js"
       },
+      "bun": {
+        "types": "./dist/auto.d.ts",
+        "default": "./dist/auto.js"
+      },
+      "deno": {
+        "types": "./dist/auto.d.ts",
+        "default": "./dist/auto.js"
+      },
       "node": {
         "import": {
           "types": "./dist/auto-node.d.ts",
@@ -117,6 +156,438 @@
         "default": "./dist/browser.cjs"
       }
     },
+    "./next": {
+      "workerd": {
+        "types": "./dist/next.d.ts",
+        "default": "./dist/next.js"
+      },
+      "edge-light": {
+        "types": "./dist/next.d.ts",
+        "default": "./dist/next.js"
+      },
+      "worker": {
+        "types": "./dist/next.d.ts",
+        "default": "./dist/next.js"
+      },
+      "browser": {
+        "types": "./dist/next.d.ts",
+        "default": "./dist/next.js"
+      },
+      "bun": {
+        "types": "./dist/next.d.ts",
+        "default": "./dist/next.js"
+      },
+      "deno": {
+        "types": "./dist/next.d.ts",
+        "default": "./dist/next.js"
+      },
+      "node": {
+        "import": {
+          "types": "./dist/next.d.ts",
+          "default": "./dist/next-node.js"
+        },
+        "require": {
+          "types": "./dist/next.d.cts",
+          "default": "./dist/next-node.cjs"
+        }
+      },
+      "import": {
+        "types": "./dist/next.d.ts",
+        "default": "./dist/next.js"
+      },
+      "require": {
+        "types": "./dist/next.d.cts",
+        "default": "./dist/next.cjs"
+      }
+    },
+    "./nuxt": {
+      "workerd": {
+        "types": "./dist/nuxt.d.ts",
+        "default": "./dist/nuxt.js"
+      },
+      "edge-light": {
+        "types": "./dist/nuxt.d.ts",
+        "default": "./dist/nuxt.js"
+      },
+      "worker": {
+        "types": "./dist/nuxt.d.ts",
+        "default": "./dist/nuxt.js"
+      },
+      "browser": {
+        "types": "./dist/nuxt.d.ts",
+        "default": "./dist/nuxt.js"
+      },
+      "bun": {
+        "types": "./dist/nuxt.d.ts",
+        "default": "./dist/nuxt.js"
+      },
+      "deno": {
+        "types": "./dist/nuxt.d.ts",
+        "default": "./dist/nuxt.js"
+      },
+      "node": {
+        "import": {
+          "types": "./dist/nuxt.d.ts",
+          "default": "./dist/nuxt-node.js"
+        },
+        "require": {
+          "types": "./dist/nuxt.d.cts",
+          "default": "./dist/nuxt-node.cjs"
+        }
+      },
+      "import": {
+        "types": "./dist/nuxt.d.ts",
+        "default": "./dist/nuxt.js"
+      },
+      "require": {
+        "types": "./dist/nuxt.d.cts",
+        "default": "./dist/nuxt.cjs"
+      }
+    },
+    "./sveltekit": {
+      "workerd": {
+        "types": "./dist/sveltekit.d.ts",
+        "default": "./dist/sveltekit.js"
+      },
+      "edge-light": {
+        "types": "./dist/sveltekit.d.ts",
+        "default": "./dist/sveltekit.js"
+      },
+      "worker": {
+        "types": "./dist/sveltekit.d.ts",
+        "default": "./dist/sveltekit.js"
+      },
+      "browser": {
+        "types": "./dist/sveltekit.d.ts",
+        "default": "./dist/sveltekit.js"
+      },
+      "bun": {
+        "types": "./dist/sveltekit.d.ts",
+        "default": "./dist/sveltekit.js"
+      },
+      "deno": {
+        "types": "./dist/sveltekit.d.ts",
+        "default": "./dist/sveltekit.js"
+      },
+      "node": {
+        "import": {
+          "types": "./dist/sveltekit.d.ts",
+          "default": "./dist/sveltekit-node.js"
+        },
+        "require": {
+          "types": "./dist/sveltekit.d.cts",
+          "default": "./dist/sveltekit-node.cjs"
+        }
+      },
+      "import": {
+        "types": "./dist/sveltekit.d.ts",
+        "default": "./dist/sveltekit.js"
+      },
+      "require": {
+        "types": "./dist/sveltekit.d.cts",
+        "default": "./dist/sveltekit.cjs"
+      }
+    },
+    "./astro": {
+      "workerd": {
+        "types": "./dist/astro.d.ts",
+        "default": "./dist/astro.js"
+      },
+      "edge-light": {
+        "types": "./dist/astro.d.ts",
+        "default": "./dist/astro.js"
+      },
+      "worker": {
+        "types": "./dist/astro.d.ts",
+        "default": "./dist/astro.js"
+      },
+      "browser": {
+        "types": "./dist/astro.d.ts",
+        "default": "./dist/astro.js"
+      },
+      "bun": {
+        "types": "./dist/astro.d.ts",
+        "default": "./dist/astro.js"
+      },
+      "deno": {
+        "types": "./dist/astro.d.ts",
+        "default": "./dist/astro.js"
+      },
+      "node": {
+        "import": {
+          "types": "./dist/astro.d.ts",
+          "default": "./dist/astro-node.js"
+        },
+        "require": {
+          "types": "./dist/astro.d.cts",
+          "default": "./dist/astro-node.cjs"
+        }
+      },
+      "import": {
+        "types": "./dist/astro.d.ts",
+        "default": "./dist/astro.js"
+      },
+      "require": {
+        "types": "./dist/astro.d.cts",
+        "default": "./dist/astro.cjs"
+      }
+    },
+    "./remix": {
+      "workerd": {
+        "types": "./dist/remix.d.ts",
+        "default": "./dist/remix.js"
+      },
+      "edge-light": {
+        "types": "./dist/remix.d.ts",
+        "default": "./dist/remix.js"
+      },
+      "worker": {
+        "types": "./dist/remix.d.ts",
+        "default": "./dist/remix.js"
+      },
+      "browser": {
+        "types": "./dist/remix.d.ts",
+        "default": "./dist/remix.js"
+      },
+      "bun": {
+        "types": "./dist/remix.d.ts",
+        "default": "./dist/remix.js"
+      },
+      "deno": {
+        "types": "./dist/remix.d.ts",
+        "default": "./dist/remix.js"
+      },
+      "node": {
+        "import": {
+          "types": "./dist/remix.d.ts",
+          "default": "./dist/remix-node.js"
+        },
+        "require": {
+          "types": "./dist/remix.d.cts",
+          "default": "./dist/remix-node.cjs"
+        }
+      },
+      "import": {
+        "types": "./dist/remix.d.ts",
+        "default": "./dist/remix.js"
+      },
+      "require": {
+        "types": "./dist/remix.d.cts",
+        "default": "./dist/remix.cjs"
+      }
+    },
+    "./react-router": {
+      "workerd": {
+        "types": "./dist/react-router.d.ts",
+        "default": "./dist/react-router.js"
+      },
+      "edge-light": {
+        "types": "./dist/react-router.d.ts",
+        "default": "./dist/react-router.js"
+      },
+      "worker": {
+        "types": "./dist/react-router.d.ts",
+        "default": "./dist/react-router.js"
+      },
+      "browser": {
+        "types": "./dist/react-router.d.ts",
+        "default": "./dist/react-router.js"
+      },
+      "bun": {
+        "types": "./dist/react-router.d.ts",
+        "default": "./dist/react-router.js"
+      },
+      "deno": {
+        "types": "./dist/react-router.d.ts",
+        "default": "./dist/react-router.js"
+      },
+      "node": {
+        "import": {
+          "types": "./dist/react-router.d.ts",
+          "default": "./dist/react-router-node.js"
+        },
+        "require": {
+          "types": "./dist/react-router.d.cts",
+          "default": "./dist/react-router-node.cjs"
+        }
+      },
+      "import": {
+        "types": "./dist/react-router.d.ts",
+        "default": "./dist/react-router.js"
+      },
+      "require": {
+        "types": "./dist/react-router.d.cts",
+        "default": "./dist/react-router.cjs"
+      }
+    },
+    "./hono": {
+      "workerd": {
+        "types": "./dist/hono.d.ts",
+        "default": "./dist/hono.js"
+      },
+      "edge-light": {
+        "types": "./dist/hono.d.ts",
+        "default": "./dist/hono.js"
+      },
+      "worker": {
+        "types": "./dist/hono.d.ts",
+        "default": "./dist/hono.js"
+      },
+      "browser": {
+        "types": "./dist/hono.d.ts",
+        "default": "./dist/hono.js"
+      },
+      "bun": {
+        "types": "./dist/hono.d.ts",
+        "default": "./dist/hono.js"
+      },
+      "deno": {
+        "types": "./dist/hono.d.ts",
+        "default": "./dist/hono.js"
+      },
+      "node": {
+        "import": {
+          "types": "./dist/hono.d.ts",
+          "default": "./dist/hono-node.js"
+        },
+        "require": {
+          "types": "./dist/hono.d.cts",
+          "default": "./dist/hono-node.cjs"
+        }
+      },
+      "import": {
+        "types": "./dist/hono.d.ts",
+        "default": "./dist/hono.js"
+      },
+      "require": {
+        "types": "./dist/hono.d.cts",
+        "default": "./dist/hono.cjs"
+      }
+    },
+    "./trpc": {
+      "workerd": {
+        "types": "./dist/trpc.d.ts",
+        "default": "./dist/trpc.js"
+      },
+      "edge-light": {
+        "types": "./dist/trpc.d.ts",
+        "default": "./dist/trpc.js"
+      },
+      "worker": {
+        "types": "./dist/trpc.d.ts",
+        "default": "./dist/trpc.js"
+      },
+      "browser": {
+        "types": "./dist/trpc.d.ts",
+        "default": "./dist/trpc.js"
+      },
+      "bun": {
+        "types": "./dist/trpc.d.ts",
+        "default": "./dist/trpc.js"
+      },
+      "deno": {
+        "types": "./dist/trpc.d.ts",
+        "default": "./dist/trpc.js"
+      },
+      "node": {
+        "import": {
+          "types": "./dist/trpc.d.ts",
+          "default": "./dist/trpc-node.js"
+        },
+        "require": {
+          "types": "./dist/trpc.d.cts",
+          "default": "./dist/trpc-node.cjs"
+        }
+      },
+      "import": {
+        "types": "./dist/trpc.d.ts",
+        "default": "./dist/trpc.js"
+      },
+      "require": {
+        "types": "./dist/trpc.d.cts",
+        "default": "./dist/trpc.cjs"
+      }
+    },
+    "./nestjs": {
+      "import": {
+        "types": "./dist/nestjs.d.ts",
+        "default": "./dist/nestjs.js"
+      },
+      "require": {
+        "types": "./dist/nestjs.d.cts",
+        "default": "./dist/nestjs.cjs"
+      }
+    },
+    "./express": {
+      "import": {
+        "types": "./dist/express.d.ts",
+        "default": "./dist/express.js"
+      },
+      "require": {
+        "types": "./dist/express.d.cts",
+        "default": "./dist/express.cjs"
+      }
+    },
+    "./fastify": {
+      "import": {
+        "types": "./dist/fastify.d.ts",
+        "default": "./dist/fastify.js"
+      },
+      "require": {
+        "types": "./dist/fastify.d.cts",
+        "default": "./dist/fastify.cjs"
+      }
+    },
+    "./koa": {
+      "import": {
+        "types": "./dist/koa.d.ts",
+        "default": "./dist/koa.js"
+      },
+      "require": {
+        "types": "./dist/koa.d.cts",
+        "default": "./dist/koa.cjs"
+      }
+    },
+    "./electron": {
+      "import": {
+        "types": "./dist/electron.d.ts",
+        "default": "./dist/electron.js"
+      },
+      "require": {
+        "types": "./dist/electron.d.cts",
+        "default": "./dist/electron.cjs"
+      }
+    },
+    "./react-native": {
+      "import": {
+        "types": "./dist/react-native.d.ts",
+        "default": "./dist/react-native.js"
+      },
+      "require": {
+        "types": "./dist/react-native.d.cts",
+        "default": "./dist/react-native.cjs"
+      }
+    },
+    "./react": {
+      "import": {
+        "types": "./dist/react.d.ts",
+        "default": "./dist/react.js"
+      },
+      "require": {
+        "types": "./dist/react.d.cts",
+        "default": "./dist/react.cjs"
+      }
+    },
+    "./electron/renderer": {
+      "import": {
+        "types": "./dist/electron-renderer.d.ts",
+        "default": "./dist/electron-renderer.js"
+      },
+      "require": {
+        "types": "./dist/electron-renderer.d.cts",
+        "default": "./dist/electron-renderer.cjs"
+      }
+    },
     "./package.json": "./package.json"
   },
   "scripts": {
@@ -125,6 +596,18 @@
     "test": "vitest run",
     "prepublishOnly": "pnpm run typecheck && pnpm run test && pnpm run build",
     "leak-check": "node scripts/leak-check.mjs"
+  },
+  "peerDependencies": {
+    "@nestjs/core": ">=9",
+    "react": ">=16.8"
+  },
+  "peerDependenciesMeta": {
+    "@nestjs/core": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@pagerless/schema": "workspace:*",
