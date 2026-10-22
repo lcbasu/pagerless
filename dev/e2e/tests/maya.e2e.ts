@@ -18,6 +18,7 @@ import {
 } from "../src/clients/dev.js";
 import { fakeHostProjectId, people, timing, urls } from "../src/config.js";
 import { HttpFailure } from "../src/http.js";
+import { newPasskey, readTestPasskeys, testPasskeysToRemove, writeTestPasskeys } from "../src/passkeys.js";
 import { waitFor } from "../src/poll.js";
 import { readSeededEnv, runSeed, type SeededEnv } from "../src/seed.js";
 import { signIn } from "../src/session.js";
@@ -302,13 +303,21 @@ describe("Maya's night", () => {
     const action = need(night.action, "step 4");
     const { page } = web;
 
-    // A fresh virtual authenticator per run: remove passkeys earlier runs registered (as Maya would
-    // remove an old phone), so the web app offers "Save a passkey".
-    for (const pk of (await api.me()).passkeys) await api.removePasskey(pk.id);
+    // A fresh virtual authenticator per run: remove only the passkeys earlier runs saved (as Maya
+    // would remove an old phone). Her own passkeys on this local account (Touch ID) stay.
+    const onAccount = (await api.me()).passkeys.map((pk) => pk.id);
+    for (const id of testPasskeysToRemove(onAccount, readTestPasskeys())) await api.removePasskey(id);
+    const before = (await api.me()).passkeys.map((pk) => pk.id);
     await page.goto("/setup/people");
-    await page.getByRole("button", { name: "Save a passkey" }).click();
-    await page.getByText("passkey saved").waitFor({ timeout: 15_000 });
-    expect((await api.me()).passkeys, "the api stored Maya's passkey").toHaveLength(1);
+    await page.getByRole("button", { name: /save a passkey|add a passkey for this device/i }).click();
+    const afterIds = await waitFor(
+      async () => (await api.me()).passkeys.map((pk) => pk.id),
+      (ids) => ids.length === before.length + 1,
+      { what: "the api to store the new passkey", timeoutMs: 15_000 },
+    );
+    const saved = newPasskey(before, afterIds);
+    expect(saved, "the api stored exactly one new passkey for Maya").not.toBeNull();
+    if (saved) writeTestPasskeys([...readTestPasskeys().filter((id) => afterIds.includes(id)), saved]);
 
     // Approve on the problem page; keep the exact approve request body to replay it afterwards.
     await page.goto(`/problems/${encodeURIComponent(problem.id)}`);
