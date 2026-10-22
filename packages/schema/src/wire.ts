@@ -146,6 +146,8 @@ export const Action = z.object({
   target: ActionTarget.nullable(),
   proposedBy: z.enum(["helper", "agent", "human"]),
   policy: PolicyMode,
+  /** Plain-words reason for the policy verdict, from `evaluatePolicy`. */
+  policyReason: z.string().max(300).optional(),
   state: ActionState,
   reversible: z.boolean(),
   approval: Approval.nullable(),

@@ -45,6 +45,7 @@ export const IdPrefix = {
   channel: "chn",
   key: "key",
   connection: "con",
+  question: "qst",
 } as const;
 
 export type ProposeActionInput = {
@@ -55,6 +56,8 @@ export type ProposeActionInput = {
   target: ActionTarget | null;
   proposedBy: "helper" | "agent" | "human";
   reversible: boolean;
+  /** Audit actor, e.g. `agent:<tokenId>`. Defaults to `proposedBy` when absent. */
+  actor?: string;
 };
 
 export type ApprovalChallenge = { actionId: string; challenge: string; expiresAt: number };
