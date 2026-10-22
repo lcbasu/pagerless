@@ -53,6 +53,17 @@ describe("channelsFor", () => {
     expect(channelsFor(chans, p, "wake", { includeShared: true, calls: true }).map((c) => c.id)).toEqual(["call"]);
     expect(channelsFor(chans, p, "tell", { includeShared: true, calls: true })).toEqual([]);
   });
+  it("#7: skips channel kinds deliver can't send (web), so they are neither sent nor failed", () => {
+    const withWeb = [ch("web", "p", "web", ["wake", "tell"]), ...chans];
+    expect(channelsFor(withWeb, p, "wake", { includeShared: false, calls: false }).map((c) => c.id)).toEqual([
+      "push",
+      "mail",
+    ]);
+    expect(channelsFor(withWeb, p, "tell", { includeShared: false, calls: false }).map((c) => c.id)).toEqual([
+      "push",
+      "mail",
+    ]);
+  });
 });
 
 describe("quietConfig", () => {

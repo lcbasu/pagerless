@@ -52,7 +52,6 @@ export type ChannelPlan = {
 /** What Maya sets up on the "who gets woken up" screen. Secret values are references. */
 export function shopChannels(cfg: SeedConfig, twilioTokenRef: string): ChannelPlan[] {
   return [
-    { kind: "web", person: "maya", config: {}, levels: ["wake", "tell"] },
     {
       kind: "push_ios",
       person: "maya",
@@ -137,7 +136,7 @@ export async function seed(cfg: SeedConfig, d: SeedDeps): Promise<SeedResult> {
   for (const c of shopChannels(cfg, twilioRef)) {
     await ensureChannel(maya, { ...c, personId: c.person ? ids[c.person] : null });
   }
-  d.log("people, Balanced rules and channels (web, push, email, call) set");
+  d.log("people, Balanced rules and channels (push, email, call) set");
 
   // 5. Host: connect the fake host and route its deploy webhooks to Pagerless; v1 is live.
   const conn = await maya.createConnection({

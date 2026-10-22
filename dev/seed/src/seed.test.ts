@@ -139,7 +139,8 @@ describe("seed", () => {
       ]),
     );
     const kinds = maya?.channels.map((c) => `${c.kind}`).sort();
-    expect(kinds).toEqual(["call", "call", "email", "email", "push_ios", "web"]);
+    // #7: no `web` channel; deliver has no web adapter, so it only ever showed as a failed alert.
+    expect(kinds).toEqual(["call", "call", "email", "email", "push_ios"]);
     // Channel config holds the reference, never the raw Twilio token.
     expect(JSON.stringify(maya?.channels)).not.toContain(cfg.twilio.authToken);
     expect(maya?.secrets.get("twilio_auth_token:dev")).toBe(cfg.twilio.authToken);
@@ -175,7 +176,7 @@ describe("seed", () => {
     const maya = api.accounts.get(MAYA.email);
     expect(maya?.projects).toHaveLength(1);
     expect(maya?.people.filter((p) => p.email === SAM.email)).toHaveLength(1);
-    expect(maya?.channels).toHaveLength(6);
+    expect(maya?.channels).toHaveLength(5);
     expect(api.accounts.get(CANARY.email)?.channels).toHaveLength(1);
   });
 

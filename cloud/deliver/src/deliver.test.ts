@@ -1,6 +1,6 @@
-import { AccountError, type Channel } from "@pagerless/schema";
+import { AccountError, type Channel, DELIVERABLE_CHANNEL_KINDS } from "@pagerless/schema";
 import { describe, expect, it } from "vitest";
-import { Deliverer } from "./deliver.js";
+import { adapters, Deliverer } from "./deliver.js";
 import type { DeliverEnv } from "./env.js";
 import { customerSecretsFor } from "./resolver.js";
 import { envBindingName, PlatformSecretResolver, parseSecretRef, ScopedSecrets } from "./secrets.js";
@@ -103,6 +103,10 @@ describe("Deliverer.send", () => {
     const { d } = make([]);
     const r = await d.send(request(channel("web", {})));
     expect(r).toEqual({ ok: false, error: "Pagerless cannot send web alerts yet.", at: NOW });
+  });
+
+  it("#7: DELIVERABLE_CHANNEL_KINDS (what Escalate sends to) is exactly the kinds with an adapter", () => {
+    expect(Object.keys(adapters).sort()).toEqual([...DELIVERABLE_CHANNEL_KINDS].sort());
   });
 
   it("does not echo unexpected error text", async () => {

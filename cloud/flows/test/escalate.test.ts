@@ -57,6 +57,26 @@ describe("EscalateWorkflow", () => {
     }
   });
 
+  it("#7: a web channel (no deliver adapter) is skipped, not recorded as a failed delivery", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const t = team();
+    await seed(acc, {
+      problem: problem(prb),
+      people: t.people,
+      channels: [channel("chn_maya_web", maya.id, "web"), ...t.channels],
+      script: { ackAfterSends: 1 },
+    });
+    const run = await start(acc, prb);
+    await using wf = await introspectWorkflowInstance(env.ESCALATE, run.id);
+    await wf.modify(async (m) => {
+      await m.disableSleeps();
+    });
+    await run.create();
+    await wf.waitForStatus("complete");
+    expect(await sendsOf(acc)).toEqual(["per_maya:push_ios:ok"]);
+  });
+
   it("no pending fix: plain I'm on it / Open buttons", async () => {
     const acc = uid("acc");
     const prb = uid("prb");

@@ -79,6 +79,18 @@ describe("ChannelCheckWorkflow", () => {
     expect(st.deliveries[0]?.title).toBe("We can't reach Sam");
   });
 
+  it("#7: channel kinds deliver can't send (web) are not tested, so they never show as broken", async () => {
+    const acc = uid("acc");
+    await seed(acc, {
+      problem: problem(uid("prb")),
+      people: [maya],
+      channels: [ch(acc, "chn_maya_web", maya.id, "web"), ch(acc, "chn_maya_push", maya.id, "push_ios")],
+    });
+    const out = await runCheck(acc);
+    expect(out.tested.map((t) => t.channelId)).toEqual(["chn_maya_push"]);
+    expect((await account(acc).state()).tests).toEqual(["chn_maya_push"]);
+  });
+
   it("nothing broken: no messages", async () => {
     const acc = uid("acc");
     await seed(acc, {

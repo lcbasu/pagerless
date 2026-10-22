@@ -1,4 +1,12 @@
-import type { ActionKind, Channel, Level, Person, QuietHours, WeekStats } from "@pagerless/schema";
+import {
+  type ActionKind,
+  type Channel,
+  isDeliverableKind,
+  type Level,
+  type Person,
+  type QuietHours,
+  type WeekStats,
+} from "@pagerless/schema";
 
 /** Pure helpers for the flows: who to reach, on which channel, and what to say. */
 
@@ -23,6 +31,7 @@ export function escalationOrder(people: Person[]): Person[] {
 /**
  * Channels for one person at this level. Shared channels (no person: Slack, webhook) go with the
  * first person only, so a team channel hears about it once. Order: phone push first, then the rest.
+ * Kinds deliver can't send (e.g. `web`) are skipped: sending them would only record a failure (#7).
  */
 export function channelsFor(
   channels: Channel[],
@@ -41,6 +50,7 @@ export function channelsFor(
     call: 5,
   };
   return channels
+    .filter((c) => isDeliverableKind(c.kind))
     .filter((c) => c.personId === person.id || (opts.includeShared && c.personId === null))
     .filter((c) => c.levels.includes(level))
     .filter((c) => (opts.calls ? c.kind === "call" : c.kind !== "call"))

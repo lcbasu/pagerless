@@ -1,5 +1,5 @@
 import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
-import type { Channel, ChannelCheckParams, Person } from "@pagerless/schema";
+import { type Channel, type ChannelCheckParams, isDeliverableKind, type Person } from "@pagerless/schema";
 import { digestTargets } from "./digest.js";
 import { appUrl, type FlowDeps, type FlowsEnv } from "./env.js";
 import { DeliveryFailed, failureReason, SEND } from "./escalate.js";
@@ -87,6 +87,8 @@ export async function runChannelCheck(
   });
 
   for (const channel of channels) {
+    // No deliver adapter for this kind (e.g. web): a test would only report it broken (#7).
+    if (!isDeliverableKind(channel.kind)) continue;
     const person = ownerOf(channel, people);
     if (!person) continue;
     let rec: ChannelTest;
