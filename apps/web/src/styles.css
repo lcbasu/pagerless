@@ -939,7 +939,7 @@ a:hover {
   background: #4a4f54;
 }
 /* Light colours: one meaning everywhere (red = needs you, amber = watching, green = good, off = quiet).
-   The whole right key is the light: lit plastic with a glow, like a real beeper. */
+   The whole centre key is the light: lit plastic with a glow, like a real beeper. */
 .tone-red {
   --lit: #ff4b2b;
   --lit-hi: #ff8a6b;
