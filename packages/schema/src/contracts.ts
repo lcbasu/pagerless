@@ -470,6 +470,8 @@ export const Ingest = {
   heartbeatPath: "/v1/heartbeat",
   otlpLogsPath: "/v1/otlp/v1/logs",
   otlpTracesPath: "/v1/otlp/v1/traces",
+  /** AWS SNS HTTPS subscription (CloudWatch alarms, EventBridge). Key via basic auth or ?key=. */
+  awsSnsPath: "/v1/aws/sns",
   /** Local dev: ingest runs inside the api dev session on :8787 under /ingest. */
   localEventsUrl: "http://localhost:8787/ingest/v1/events",
 } as const;

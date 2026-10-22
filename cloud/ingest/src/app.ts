@@ -1,19 +1,23 @@
 import { Ingest, IngestBatch, IngestEvent, type IngestKeyRecord } from "@pagerless/schema";
 import { z } from "zod";
 import { type Accepted, acceptEvents, oversized, QueueUnavailable } from "./accept.js";
-import { createKeyResolver, KeyRecordCorrupt, type KeyResolver, parseBearer } from "./auth.js";
+import { createKeyResolver, KeyRecordCorrupt, type KeyResolver, parseBasicKey, parseBearer } from "./auth.js";
 import { mediaKind, readBody } from "./body.js";
+import { mapNotification, rulesFromQuery } from "./cloudwatch.js";
 import type { Env } from "./env.js";
 import { Limits } from "./limits.js";
 import { Lru } from "./lru.js";
 import { mapLogs, mapTraces, OtlpLogsRequest, OtlpTracesRequest } from "./otlp.js";
 import { bindingLimiter, type Limiter, tokenBucketLimiter } from "./ratelimit.js";
+import { createSnsVerifier, isAwsSubscribeUrl, SnsEnvelope } from "./sns.js";
 
 export type Deps = {
   now: () => number;
   randomId: () => string;
   /** Overrides limiter selection (tests). Default: RATE_LIMIT binding, else token bucket. */
   limiter?: (env: Env) => Limiter;
+  /** Outbound HTTP for SNS (signing certificates, SubscribeURL). Default: global fetch. */
+  fetch?: typeof fetch;
 };
 
 const CORS: Record<string, string> = {
@@ -36,8 +40,9 @@ function json(status: number, body: unknown, headers: Record<string, string> = {
 const fail = (status: number, error: string, headers?: Record<string, string>) => json(status, { error }, headers);
 
 // Paths come from the contract. Locally pl-api forwards /ingest/* here with the prefix stripped.
-const ROUTES: Record<string, "events" | "logs" | "traces" | "heartbeat"> = {
+const ROUTES: Record<string, "events" | "logs" | "traces" | "heartbeat" | "sns"> = {
   [Ingest.eventsPath]: "events",
+  [Ingest.awsSnsPath]: "sns",
   [Ingest.otlpLogsPath]: "logs",
   [Ingest.otlpTracesPath]: "traces",
   [Ingest.heartbeatPath]: "heartbeat",
@@ -70,6 +75,8 @@ export function createIngest(deps: Deps) {
   const resolvers = new WeakMap<KVNamespace, KeyResolver>();
   const limiters = new WeakMap<Env, Limiter>();
   let fallbackLimiter: Limiter | undefined;
+  const outbound = deps.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
+  const verifySns = createSnsVerifier({ fetch: outbound, now: deps.now });
 
   const resolverFor = (kv: KVNamespace): KeyResolver => {
     let r = resolvers.get(kv);
@@ -109,16 +116,26 @@ export function createIngest(deps: Deps) {
     if (route === undefined)
       return fail(
         404,
-        "Not found. Ingest accepts POST /v1/events, /v1/otlp/v1/logs, /v1/otlp/v1/traces and /v1/heartbeat.",
+        "Not found. Ingest accepts POST /v1/events, /v1/otlp/v1/logs, /v1/otlp/v1/traces, /v1/heartbeat and /v1/aws/sns.",
       );
     if (req.method !== "POST") return fail(405, "Use POST.", { allow: "POST, OPTIONS" });
 
     // Auth. Keys are write-only: nothing below reads data back to the caller.
-    const rawKey = parseBearer(req.headers.get("authorization"));
-    if (rawKey === null) {
-      return fail(401, "Missing ingest key. Send it as: Authorization: Bearer <key>.", {
-        "www-authenticate": "Bearer",
-      });
+    // SNS cannot set headers: its subscription URL carries the key as basic auth or ?key=.
+    const sns = route === "sns";
+    const authHeader = req.headers.get("authorization");
+    const rawKey = sns
+      ? (parseBasicKey(authHeader) ?? parseBearer(authHeader) ?? url.searchParams.get("key"))
+      : parseBearer(authHeader);
+    const challenge = sns ? 'Basic realm="pagerless"' : "Bearer";
+    if (rawKey === null || rawKey === "") {
+      return fail(
+        401,
+        sns
+          ? "Missing ingest key. Put it in the subscription URL: https://pagerless:<key>@events.pagerless.dev/v1/aws/sns."
+          : "Missing ingest key. Send it as: Authorization: Bearer <key>.",
+        { "www-authenticate": challenge },
+      );
     }
     const auth = await resolverFor(env.KEYS)(rawKey);
     if (!auth.ok) {
@@ -126,7 +143,7 @@ export function createIngest(deps: Deps) {
         auth.reason === "revoked"
           ? "This ingest key was revoked. Create a new one in Settings, Ingest keys."
           : "This ingest key is not valid. Copy it again from Settings, Ingest keys.";
-      return fail(401, msg, { "www-authenticate": 'Bearer error="invalid_token"' });
+      return fail(401, msg, { "www-authenticate": sns ? challenge : 'Bearer error="invalid_token"' });
     }
 
     if (!(await limiterFor(env)(auth.keyHash))) {
@@ -154,7 +171,56 @@ export function createIngest(deps: Deps) {
       case "logs":
       case "traces":
         return handleOtlp(route, parsedJson.value, auth.record, env);
+      case "sns":
+        return handleSns(parsedJson.value, url, auth.record, env);
     }
+  }
+
+  /**
+   * AWS SNS HTTPS delivery. Every message is signature-checked against AWS's certificate before
+   * anything else; SNS retries on non-2xx, so a message we choose to ignore still gets 200.
+   */
+  async function handleSns(value: unknown, url: URL, key: IngestKeyRecord, env: Env): Promise<Response> {
+    const rules = rulesFromQuery(url.searchParams);
+    if (!rules.success) {
+      return json(400, { error: "The subscription URL has a bad loudness rule.", issues: issues(rules.error) });
+    }
+    const parsed = SnsEnvelope.safeParse(value);
+    if (!parsed.success) {
+      return json(400, {
+        error: "Not an SNS message. Turn off raw message delivery on the subscription.",
+        issues: issues(parsed.error),
+      });
+    }
+    const m = parsed.data;
+    const verified = await verifySns(m);
+    if (!verified.ok) {
+      console.error(JSON.stringify({ msg: "ingest.sns_unverified", reason: verified.reason, topic: m.TopicArn }));
+      return fail(403, "This message is not signed by AWS SNS, so it was not accepted.");
+    }
+
+    if (m.Type === "UnsubscribeConfirmation") return json(200, { ok: true });
+    if (m.Type === "SubscriptionConfirmation") {
+      if (!isAwsSubscribeUrl(m.SubscribeURL)) {
+        return fail(400, "The subscribe link does not point at AWS SNS, so it was not followed.");
+      }
+      let ok = false;
+      try {
+        ok = (await outbound(m.SubscribeURL, { redirect: "error" })).ok;
+      } catch {
+        ok = false;
+      }
+      if (!ok) return fail(502, "Could not confirm the subscription with AWS. SNS will retry.");
+      console.log(JSON.stringify({ msg: "ingest.sns_confirmed", topic: m.TopicArn, projectId: key.projectId }));
+      return json(200, { confirmed: true });
+    }
+
+    const mapped = await mapNotification(m, rules.data, deps.now());
+    if (mapped.kind === "ignored") return json(200, { accepted: 0, duplicates: 0, ignored: mapped.reason });
+    const event = IngestEvent.safeParse(mapped.event);
+    if (!event.success) return json(400, { error: "This alarm could not be read.", issues: issues(event.error) });
+    if (oversized([event.data]).length > 0) return fail(400, "This alarm is larger than 120 KB.");
+    return json(200, await enqueue([event.data], key, env));
   }
 
   async function handleEvents(value: unknown, key: IngestKeyRecord, env: Env): Promise<Response> {
