@@ -161,6 +161,17 @@ export const messages = {
     const names = missed.map((m) => m.name).join(" and ");
     return { title: p.title, body: `${names || "The first person"} hasn't answered. ${whatOf(p)}` };
   },
+  /**
+   * A push that carries Approve / Take over: the body names the fix and the two choices, never
+   * 'Tap "I'm on it"' (#21). `missed`: people who didn't answer before this one.
+   */
+  pendingFix(p: ProblemView, actionTitle: string, missed: Person[]): Message {
+    const names = missed.map((m) => m.name).join(" and ");
+    const lead = names ? `${names} hasn't answered. ` : "";
+    const t = actionTitle.trim().replace(/\.+$/, "");
+    const fix = t ? `${t.charAt(0).toLowerCase()}${t.slice(1)}` : "make a fix";
+    return { title: p.title, body: `${lead}${whatOf(p)} Your helper wants to ${fix}. Approve it, or take over.` };
+  },
   tell(p: ProblemView): Message {
     // A floor signal (payments etc.) is never played down, even at tell level (#19).
     if (p.floor) return { title: p.title, body: `${whatOf(p)} Take a look as soon as you can.` };

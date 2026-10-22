@@ -51,6 +51,9 @@ describe("EscalateWorkflow", () => {
     const push = sent.find((d) => d.kind === "push_ios");
     expect(push?.buttons).toEqual(["approve", "take_over"]);
     expect(push?.actionId).toBe(act);
+    // #21: the body matches the buttons.
+    expect(push?.body).toContain("Your helper wants to undo the 3:08 update. Approve it, or take over.");
+    expect(push?.body).not.toContain("I'm on it");
     for (const call of sent.filter((d) => d.kind === "call")) {
       expect(call.buttons).toEqual([]);
       expect(call.actionId).toBeNull();

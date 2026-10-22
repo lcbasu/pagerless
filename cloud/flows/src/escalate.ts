@@ -116,24 +116,38 @@ export async function runEscalate(
    * The fix waiting for a yes, if any. Looked up per send (its own step), because the helper usually
    * proposes the fix seconds after the problem opens, between escalation steps.
    */
-  const pendingAction = (name: string) =>
-    step.do<string | null>(`pending:${name}`, READ, async () => {
+  const pendingAction = async (name: string): Promise<{ id: string; title: string } | null> => {
+    // Older runs cached just the id (a string) for this step; read both shapes.
+    const r = await step.do<{ id: string; title: string } | string | null>(`pending:${name}`, READ, async () => {
       const actions = await account().listActions(problemId);
-      return actions.find((a) => a.state === "awaiting_approval")?.id ?? null;
+      const a = actions.find((x) => x.state === "awaiting_approval");
+      return a ? { id: a.id, title: a.title } : null;
     });
+    return typeof r === "string" ? { id: r, title: "" } : r;
+  };
 
-  const sendOne = async (name: string, person: Person, channel: Channel, msg: Message, level: Level) => {
+  const sendOne = async (
+    name: string,
+    person: Person,
+    channel: Channel,
+    msg: Message,
+    level: Level,
+    missed: Person[],
+  ) => {
     // Regression (walkthrough, 22 Oct): pushes never offered Approve, so a fix could only be approved by
     // opening the dashboard. A pending fix now rides on every non-call alert as Approve / Take over.
-    const actionId = channel.kind === "call" ? null : await pendingAction(`${name}:${channel.id}`);
+    const pending = channel.kind === "call" ? null : await pendingAction(`${name}:${channel.id}`);
+    const actionId = pending?.id ?? null;
+    // The body must match the buttons (#21): with a pending fix, name it and the two choices.
+    const copy = pending ? messages.pendingFix(problem, pending.title, missed) : msg;
     const req: DeliveryRequest = {
       accountId,
       problemId,
       level,
       person,
       channel,
-      title: msg.title,
-      body: msg.body,
+      title: copy.title,
+      body: copy.body,
       buttons: channel.kind === "call" ? [] : actionId ? ["approve", "take_over"] : ["ack", "open"],
       ...(actionId ? { actionId } : {}),
       deepLink: `${appUrl(env)}/problems/${encodeURIComponent(problemId)}`,
@@ -177,10 +191,17 @@ export async function runEscalate(
   };
 
   /** Sends on every channel; true if at least one delivered. */
-  const sendAll = async (name: string, person: Person, chans: Channel[], msg: Message, level: Level) => {
+  const sendAll = async (
+    name: string,
+    person: Person,
+    chans: Channel[],
+    msg: Message,
+    level: Level,
+    missed: Person[] = [],
+  ) => {
     let any = false;
     for (const c of chans) {
-      if (await sendOne(name, person, c, msg, level)) any = true;
+      if (await sendOne(name, person, c, msg, level, missed)) any = true;
     }
     return any;
   };
@@ -204,7 +225,7 @@ export async function runEscalate(
     if (!first && isHandled(await check(`${i}:push`))) return { outcome: "handled", sends };
     const pushMsg = first ? messages.wakePush(problem, stepS) : messages.backupPush(problem, missed);
     const pushChans = channelsFor(loaded.channels, person, "wake", { includeShared: first, calls: false });
-    const pushed = await sendAll(`${i}:push`, person, pushChans, pushMsg, "wake");
+    const pushed = await sendAll(`${i}:push`, person, pushChans, pushMsg, "wake", [...missed]);
 
     // Louder, never quieter: if the push reached nobody, call now instead of waiting.
     if (pushed) {

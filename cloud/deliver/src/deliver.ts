@@ -18,7 +18,7 @@ import { fcmAdapter } from "./adapters/fcm.js";
 import { slackAdapter } from "./adapters/slack.js";
 import { telegramAdapter } from "./adapters/telegram.js";
 import { webhookAdapter } from "./adapters/webhook.js";
-import { TEST_PROBLEM_ID, testCopy } from "./copy.js";
+import { bodyForButtons, TEST_PROBLEM_ID, testCopy } from "./copy.js";
 import type { DeliverEnv } from "./env.js";
 import { platformSecretsFor } from "./resolver.js";
 import { ScopedSecrets, SecretError, type SecretResolver, SecretUnavailableError } from "./secrets.js";
@@ -162,7 +162,8 @@ export class Deliverer implements DeliverApi {
       timeoutMs: this.timeoutMs,
     };
     try {
-      const out = await adapter.send(req, ctx);
+      // The body must match the buttons (#21): no "Tap I'm on it" on an Approve / Take over alert.
+      const out = await adapter.send({ ...req, body: bodyForButtons(req.body, req.buttons) }, ctx);
       this.log("deliver.ok", { ...base, ms: this.now() - started });
       return out.providerId ? { ok: true, providerId: out.providerId, at: this.now() } : { ok: true, at: this.now() };
     } catch (e) {

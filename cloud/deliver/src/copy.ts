@@ -40,6 +40,20 @@ export const ButtonLabel: Record<Button, string> = {
   take_over: "Take over",
 };
 
+/**
+ * Drops sentences that tell the person to tap a button this alert doesn't carry (e.g. 'Tap "I'm on it"'
+ * on an Approve / Take over push, #21). The body must match the buttons whatever the caller wrote.
+ */
+export function bodyForButtons(body: string, buttons: readonly Button[]): string {
+  let out = body;
+  for (const b of Object.keys(ButtonLabel) as Button[]) {
+    if (buttons.includes(b)) continue;
+    const label = ButtonLabel[b].replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/'/g, "['\u2019]");
+    out = out.replace(new RegExp(`\\s*Tap ["\u201c]${label}["\u201d][^.!?\\n]*[.!?]?`, "gi"), "");
+  }
+  return out.trim();
+}
+
 /** Link for a button: the deep link with `do=<button>` so the app/web opens on the right step. */
 export function buttonLink(deepLink: string, button: Button): string {
   try {

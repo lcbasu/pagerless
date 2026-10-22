@@ -109,6 +109,21 @@ describe("Deliverer.send", () => {
     expect(Object.keys(adapters).sort()).toEqual([...DELIVERABLE_CHANNEL_KINDS].sort());
   });
 
+  it("#21: an Approve / Take over alert never tells the person to tap a button it doesn't have", async () => {
+    const { d, f } = make([{ status: 200, body: "ok" }]);
+    const r = await d.send(
+      request(allChannels[0] as Channel, {
+        body: `People can't pay right now. Tap "I'm on it" to stop the alerts. We'll call you in 5 min if no one does.`,
+        buttons: ["approve", "take_over"],
+      }),
+    );
+    expect(r.ok).toBe(true);
+    const sent = f.calls[0]?.body ?? "";
+    expect(sent).toContain("People can't pay right now.");
+    expect(sent).not.toContain("I'm on it");
+    expect(sent).toContain("call you in 5 min");
+  });
+
   it("does not echo unexpected error text", async () => {
     const { d, lines } = make([{ status: 200 }]);
     const ch = channel("slack", { botToken: "secret:slack_bot:con_s", channel: "C1" });

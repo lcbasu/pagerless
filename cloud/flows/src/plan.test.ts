@@ -246,6 +246,16 @@ describe("messages", () => {
     );
   });
 
+  it("#21: a push carrying Approve / Take over says so, using the fix's title", () => {
+    expect(messages.pendingFix(view(), "Undo the 3:08 update", []).body).toBe(
+      "4 in 10 people who try to pay see an error. Your helper wants to undo the 3:08 update. Approve it, or take over.",
+    );
+    const backup = messages.pendingFix(view(), "Undo the 3:08 update", [person("Maya", 0)]);
+    expect(backup.title).toBe("Payments are failing");
+    expect(backup.body).toMatch(/^Maya hasn't answered\. /);
+    expect(backup.body).not.toContain("I'm on it");
+  });
+
   it("#19: with no real diagnosis, a floor's wake push says the floor's plain words", () => {
     expect(messages.wakePush(view({ what: null }), 300).body).toMatch(/^People can't pay right now\. /);
   });
