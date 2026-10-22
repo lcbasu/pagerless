@@ -8,7 +8,35 @@ const call = (extra: Record<string, string> = {}) =>
 const env = { TWILIO_BASE_URL: "http://localhost:3300", API_BASE_URL: "http://localhost:8787" };
 
 describe("TwiML", () => {
-  it("says the problem twice inside a 1-digit gather pointing at the api", () => {
+  it("#8: says the message once, then only the call to action again after a pause", () => {
+    const twiml = buildTwiml(
+      request(call(), { title: "Payments are failing", body: "4 in 10 people who try to pay see an error." }),
+      "https://a/b",
+    );
+    expect(twiml).toBe(
+      '<Response><Gather input="dtmf" numDigits="1" timeout="8" method="POST" action="https://a/b">' +
+        "<Say>This is Pagerless. Payments are failing. 4 in 10 people who try to pay see an error. Press 1 if you are on it.</Say>" +
+        '<Pause length="2"/><Say>Press 1 if you are on it.</Say>' +
+        "</Gather><Say>We did not hear a key. Goodbye.</Say></Response>",
+    );
+  });
+
+  it("#8: a body that already carries the intro, title or call to action is not doubled", () => {
+    const twiml = buildTwiml(
+      request(call(), {
+        title: "Payments are failing",
+        body: "This is Pagerless. Payments are failing. 4 in 10 people who try to pay see an error. Press 1 if you're on it.",
+      }),
+      "https://a/b",
+    );
+    const count = (s: string) => twiml.split(s).length - 1;
+    expect(count("This is Pagerless")).toBe(1);
+    expect(count("Payments are failing")).toBe(1);
+    expect(count("4 in 10 people")).toBe(1);
+    expect(count("Press 1")).toBe(2);
+  });
+
+  it("says the problem once inside a 1-digit gather pointing at the api", () => {
     const twiml = buildTwiml(request(call()), "http://localhost:8787/v1/hooks/twilio/gather?a=acc_1&p=prb_1");
     expect(twiml).toMatchSnapshot();
     expect(twiml).toContain('numDigits="1"');

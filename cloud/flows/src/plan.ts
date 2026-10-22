@@ -132,11 +132,9 @@ export const messages = {
       body: `${p.what ?? fallbackWhat} Tap "I'm on it" to stop the alerts. We'll call you in ${plainDuration(nextCallS)} if no one does.`,
     };
   },
+  /** Call bodies are only the message: deliver speaks the intro, the title and "Press 1" itself (#8). */
   wakeCall(p: ProblemView): Message {
-    return {
-      title: p.title,
-      body: `This is Pagerless. ${p.title}. ${p.what ?? fallbackWhat} Press 1 if you're on it.`,
-    };
+    return { title: p.title, body: p.what ?? fallbackWhat };
   },
   backupPush(p: ProblemView, missed: Person[]): Message {
     const names = missed.map((m) => m.name).join(" and ");
@@ -147,10 +145,7 @@ export const messages = {
   },
   backupCall(p: ProblemView, missed: Person[]): Message {
     const names = missed.map((m) => m.name).join(" and ");
-    return {
-      title: p.title,
-      body: `This is Pagerless. ${names || "The first person"} hasn't answered. ${p.title}. ${p.what ?? fallbackWhat} Press 1 if you're on it.`,
-    };
+    return { title: p.title, body: `${names || "The first person"} hasn't answered. ${p.what ?? fallbackWhat}` };
   },
   tell(p: ProblemView): Message {
     return { title: p.title, body: `${p.what ?? fallbackWhat} No need to drop everything; take a look when you can.` };

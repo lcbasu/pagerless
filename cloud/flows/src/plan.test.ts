@@ -3,7 +3,15 @@ import { describe, expect, it } from "vitest";
 import { envCredentials, MissingCredentials } from "./credentials.js";
 import { seconds } from "./env.js";
 import { type ActionView, capacityFactor, gate, pickUndoTarget, REVERT_RULES, RUNNABLE_KINDS } from "./fix.js";
-import { channelsFor, escalationOrder, plainDuration, quietConfig, quietUntil } from "./plan.js";
+import {
+  channelsFor,
+  escalationOrder,
+  messages,
+  type ProblemView,
+  plainDuration,
+  quietConfig,
+  quietUntil,
+} from "./plan.js";
 
 const person = (id: string, order: number): Person => ({
   id,
@@ -198,5 +206,28 @@ describe("REVERT_RULES", () => {
   it("says in plain words what was kept and that someone was woken", () => {
     expect(REVERT_RULES.undo_update.kept).toBe("The undo didn't stop the errors; I left it in place and woke you.");
     for (const k of RUNNABLE_KINDS) expect(REVERT_RULES[k].kept).toMatch(/woke you\.$/);
+  });
+});
+
+describe("messages", () => {
+  const view = (over: Partial<ProblemView> = {}): ProblemView => ({
+    id: "prb_1",
+    state: "open",
+    level: "wake",
+    title: "Payments are failing",
+    what: "4 in 10 people who try to pay see an error.",
+    ...over,
+  });
+
+  it("#8: call bodies carry only the message; deliver adds the intro, title and Press 1 once", () => {
+    for (const m of [messages.wakeCall(view()), messages.backupCall(view(), [person("Maya", 0)])]) {
+      expect(m.body).not.toContain("This is Pagerless");
+      expect(m.body).not.toContain("Payments are failing");
+      expect(m.body).not.toContain("Press 1");
+      expect(m.body).toContain("4 in 10 people who try to pay see an error.");
+    }
+    expect(messages.backupCall(view(), [person("Maya", 0)]).body).toBe(
+      "Maya hasn't answered. 4 in 10 people who try to pay see an error.",
+    );
   });
 });

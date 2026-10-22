@@ -5,7 +5,7 @@ import { clip, Limits, TEST_PROBLEM_ID } from "../copy.js";
 
 /**
  * Phone call through the customer's own Twilio account (decision 7). Calls API with inline TwiML:
- * <Say> the problem, <Gather numDigits=1>; pressing 1 posts to cloud/api, which verifies Twilio's
+ * <Say> the problem once, then the prompt again, inside <Gather numDigits=1>; pressing 1 posts to cloud/api, which verifies Twilio's
  * X-Twilio-Signature with the same auth token and acks the problem.
  * Channel config: accountSid, authToken (secret ref), from (E.164), to (optional, else person.phoneE164).
  * TWILIO_BASE_URL overrides https://api.twilio.com (local: dev/fake-twilio at :3300).
@@ -43,17 +43,37 @@ export function callbackUrl(apiBase: string, path: string, req: DeliveryRequest)
   return u.toString();
 }
 
+const INTRO = "This is Pagerless.";
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * The body without anything the call adds itself: a leading intro or title, and a trailing
+ * "Press 1 ..." prompt. Callers that already put those in the body would otherwise be heard twice (#8).
+ */
+export function callBody(title: string, body: string): string {
+  let b = speakable(body);
+  b = b.replace(new RegExp(`^${escapeRe(INTRO)}\\s*`, "i"), "");
+  const t = speakable(title).replace(/\.+$/, "");
+  if (t) b = b.replace(new RegExp(`^${escapeRe(t)}\\.?\\s*`, "i"), "");
+  return b.replace(/\s*Press 1\b[^.]*\.?\s*$/i, "").trim();
+}
+
+/**
+ * The message once, then (after a pause) only the call to action again, inside one 1-digit
+ * <Gather> so a key press at any point counts.
+ */
 export function buildTwiml(req: DeliveryRequest, gatherUrl: string): string {
   const isTest = req.problemId === TEST_PROBLEM_ID;
   const prompt = isTest ? "Press 1 to confirm you heard this." : "Press 1 if you are on it.";
-  const spoken = clip(speakable(`This is Pagerless. ${req.title}. ${req.body}`), Limits.callSpoken);
-  const say = `<Say>${escapeXml(`${spoken} ${prompt}`)}</Say>`;
+  const title = speakable(req.title).replace(/\.+$/, "");
+  const body = callBody(req.title, req.body);
+  const spoken = clip(speakable(`${INTRO} ${title}. ${body}`), Limits.callSpoken);
   return [
     "<Response>",
     `<Gather input="dtmf" numDigits="1" timeout="8" method="POST" action="${escapeXml(gatherUrl)}">`,
-    say,
-    '<Pause length="1"/>',
-    say,
+    `<Say>${escapeXml(`${spoken} ${prompt}`)}</Say>`,
+    '<Pause length="2"/>',
+    `<Say>${escapeXml(prompt)}</Say>`,
     "</Gather>",
     "<Say>We did not hear a key. Goodbye.</Say>",
     "</Response>",
