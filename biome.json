@@ -13,6 +13,7 @@
       "!apps/ios",
       "!apps/android",
       "!sdk/go",
+      "!sdk/js/fixtures",
       "!infra",
       "!**/*.md",
       "!**/*.yaml",

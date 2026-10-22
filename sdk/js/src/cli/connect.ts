@@ -1,0 +1,404 @@
+import { join } from "node:path";
+import { type CliCapabilities, type CliReport, connectedLine } from "@pagerless/schema";
+import { SDK_VERSION } from "../version.js";
+import { type CliApi, CliApiError, cliApi, DEFAULT_API } from "./api.js";
+import { alarmCount, detect } from "./detect.js";
+import { type Files, type Runner, redacting, type Term } from "./io.js";
+import { hasKey, type KeyEnv, type Placement, placeKey, targetId } from "./keys.js";
+import { buildPlan, keyWhere, type Plan, renderDiff, renderPlan, style } from "./plan.js";
+import type { Repo } from "./repo.js";
+
+export type ConnectArgs = {
+  dryRun: boolean;
+  yes: boolean;
+  api: string;
+  project: string | null;
+  awsProfile: string | null;
+  install: boolean;
+  open: boolean;
+};
+
+export type ConnectDeps = {
+  /** Absolute path of the repo. */
+  root: string;
+  repoName: string;
+  repo: Repo;
+  files: Files;
+  term: Term;
+  run: Runner;
+  fetch: typeof fetch;
+  sleep: (ms: number) => Promise<void>;
+  hostname: string;
+};
+
+export const USAGE: string = `Usage: npx pagerless connect [options]
+
+Connects every service in this repo to Pagerless: signs you in, finds your services, alarms and
+scheduled jobs, shows the exact changes, and applies them when you say yes.
+
+Options
+  --dry-run            Show the plan and diff; change nothing, no sign-in
+  --yes                Apply without asking (CI). Sign-in still needs your approval in the browser
+  --project <name>     Pagerless app to connect to (default: the repo's folder name)
+  --aws-profile <p>    AWS CLI profile for SSM (default: your current one)
+  --api <url>          Pagerless server (default: ${DEFAULT_API}, or PAGERLESS_API)
+  --no-install         Don't run npm/pnpm install or go get
+  --no-open            Print links instead of opening the browser
+`;
+
+export function parseArgs(
+  argv: string[],
+  env: Record<string, string | undefined>,
+): { command: "connect"; args: ConnectArgs } | { command: "help" | "version" } | { error: string } {
+  const [cmd, ...rest] = argv;
+  if (cmd === undefined || cmd === "help" || cmd === "--help" || cmd === "-h") return { command: "help" };
+  if (cmd === "--version" || cmd === "-v" || cmd === "version") return { command: "version" };
+  if (cmd !== "connect") return { error: `Unknown command "${cmd}". Try: npx pagerless connect` };
+  const args: ConnectArgs = {
+    dryRun: false,
+    yes: false,
+    api: env.PAGERLESS_API ?? DEFAULT_API,
+    project: null,
+    awsProfile: env.AWS_PROFILE ?? null,
+    install: true,
+    open: true,
+  };
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i] ?? "";
+    const value = (): string | null => {
+      const [, inline] = a.split("=", 2);
+      if (inline !== undefined) return inline;
+      const v = rest[i + 1];
+      i++;
+      return v ?? null;
+    };
+    const flag = a.split("=")[0];
+    if (flag === "--dry-run") args.dryRun = true;
+    else if (flag === "--yes" || flag === "-y") args.yes = true;
+    else if (flag === "--no-install") args.install = false;
+    else if (flag === "--no-open") args.open = false;
+    else if (flag === "--api" || flag === "--project" || flag === "--aws-profile") {
+      const v = value();
+      if (!v) return { error: `${flag} needs a value.` };
+      if (flag === "--api") {
+        if (!/^https?:\/\/[^\s/]+/.test(v)) return { error: "--api must be a URL like https://app.pagerless.dev" };
+        args.api = v;
+      } else if (flag === "--project") args.project = v;
+      else args.awsProfile = v;
+    } else if (flag === "--help" || flag === "-h") return { command: "help" };
+    else return { error: `Unknown option ${a}. See npx pagerless --help` };
+  }
+  return { command: "connect", args };
+}
+
+/** Runs `connect`. Returns the process exit code. */
+export async function connect(args: ConnectArgs, deps: ConnectDeps): Promise<number> {
+  const term = redacting(deps.term);
+  const s = style(term.color);
+  const say = (t = "") => term.out(`${t}\n`);
+  // Child processes run from the repo; plan paths are repo-relative.
+  const run: Runner = {
+    run: (c, a, o = {}) => deps.run.run(c, a, { ...o, cwd: join(deps.root, ...(o.cwd ?? ".").split("/")) }),
+    has: (c) => deps.run.has(c),
+  };
+  let token: string | null = null;
+  const api = cliApi({ base: args.api, fetch: deps.fetch, token: () => token });
+
+  say(`${s.bold("pagerless connect")} ${s.dim(`· ${deps.repoName} · v${SDK_VERSION}`)}`);
+  say();
+
+  try {
+    let caps: CliCapabilities | null = null;
+    let project: { id: string; name: string } | null = null;
+    if (!args.dryRun) {
+      const signed = await signIn(api, args, deps, term, s);
+      if (!signed) return 2;
+      token = signed.token;
+      term.hide(signed.token);
+      project = await chooseProject(api, args.project ?? deps.repoName, term, s);
+      caps = await api.capabilities();
+      say(`${s.green("✓")} Signed in to ${signed.account}. App: ${project.name}`);
+      say();
+    }
+
+    const d = detect(deps.repo, deps.repoName);
+    if (d.units.length === 0 && d.alarms.length === 0 && d.jobs.length === 0) {
+      say("Didn't find a service here (Node, Go, Cloudflare, Python or Terraform for AWS).");
+      say(
+        "Run this from the root of your repo, or add Pagerless by hand: npm i pagerless, then import 'pagerless/auto'.",
+      );
+      return 1;
+    }
+    const hasVercel = !args.dryRun && (await run.has("vercel"));
+    const plan = buildPlan(deps.repo, d, {
+      caps,
+      projectName: project?.name ?? args.project ?? deps.repoName,
+      hasVercel,
+      install: args.install,
+    });
+    say(renderPlan(plan, s));
+    const diff = renderDiff(plan, s);
+    if (diff) {
+      say(s.bold(`Changes (${plan.change.edits.length} file${plan.change.edits.length === 1 ? "" : "s"})`));
+      term.out(diff);
+      say();
+    }
+
+    if (args.dryRun) {
+      say(s.dim("Dry run: nothing was changed and nothing was sent. Run without --dry-run to sign in and apply."));
+      return 0;
+    }
+
+    const env: KeyEnv = { endpoint: caps?.eventsUrl ?? null, awsProfile: args.awsProfile };
+    const missing = await missingKeys(plan, run, deps.files, env);
+    const pendingJobs = caps?.checkins ? d.jobs.length : 0;
+    if (plan.change.edits.length === 0 && missing.length === 0 && pendingJobs === 0) {
+      say(`${s.green("✓")} Already connected. Nothing to change.`);
+      await report(api, plan, project);
+      return 0;
+    }
+    if (!args.yes) {
+      if (!term.interactive) {
+        say("Not a terminal, so not applying. Rerun with --yes to apply without asking.");
+        return 1;
+      }
+      if (!(await term.confirm("Apply these changes?", true))) {
+        say("Nothing changed.");
+        return 0;
+      }
+    }
+
+    for (const e of plan.change.edits) deps.files.write(e.path, e.after);
+    say(`${s.green("✓")} Edited ${plan.change.edits.length} file${plan.change.edits.length === 1 ? "" : "s"}`);
+
+    const placements = await placeKeys(api, project, missing, run, deps.files, env, term);
+    for (const p of placements) {
+      const mark = p.state === "placed" ? s.green("✓") : p.state === "failed" ? s.red("✗") : s.dim("·");
+      say(`${mark} Key → ${p.detail}`);
+    }
+
+    for (const c of plan.installs) {
+      const r = await run.run(c.cmd, c.args, { cwd: c.cwd });
+      const where = c.cwd === "." ? "" : ` (${c.cwd})`;
+      if (r.code === 0) say(`${s.green("✓")} ${c.cmd} ${c.args.join(" ")}${where}`);
+      else
+        say(
+          `${s.red("✗")} ${c.cmd} ${c.args.join(" ")}${where}: ${lastLine(r.stderr)}. Run it yourself, then you're done.`,
+        );
+    }
+
+    let jobs = 0;
+    if (caps?.checkins && project) {
+      for (const j of d.jobs) {
+        try {
+          await api.checkin({ projectId: project.id, name: j.name, schedule: j.schedule, source: j.source });
+          jobs++;
+        } catch (e) {
+          say(`${s.red("✗")} Check-in for ${j.name}: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
+      say(`${s.green("✓")} ${jobs} scheduled job${jobs === 1 ? "" : "s"} registered as check-ins`);
+    }
+
+    await connectHosts(api, plan, project, caps, args, term, s);
+
+    const r = await report(api, plan, project, jobs);
+    say();
+    say(s.bold(`${connectedLine(r)}.`));
+    for (const line of nextSteps(plan)) say(`  ${line}`);
+    if (placements.some((p) => p.state === "failed")) {
+      say(
+        s.amber("Some keys weren't placed (see ✗ above). Fix that, then run connect again: it only does what's left."),
+      );
+      return 1;
+    }
+    return 0;
+  } catch (e) {
+    if (e instanceof CliApiError) {
+      term.err(`${s.red("✗")} ${e.message}\n`);
+      return 1;
+    }
+    throw e;
+  }
+}
+
+function lastLine(t: string): string {
+  return t.trim().split("\n").at(-1)?.slice(0, 200) ?? "failed";
+}
+
+async function signIn(
+  api: CliApi,
+  args: ConnectArgs,
+  deps: ConnectDeps,
+  term: Term,
+  s: ReturnType<typeof style>,
+): Promise<{ token: string; account: string } | null> {
+  const start = await api.authorize({
+    client: { name: "pagerless-cli", version: SDK_VERSION },
+    host: deps.hostname.slice(0, 100) || null,
+    repo: deps.repoName.slice(0, 100) || null,
+  });
+  term.out(`Sign in: ${s.bold(start.verifyUrl)}\n`);
+  term.out(`Check the page shows ${s.bold(start.userCode)}, then Allow with your passkey.\n`);
+  if (args.open && term.interactive) await term.open(start.verifyUrl);
+  let interval = start.interval * 1000;
+  const deadline = start.expiresIn * 1000;
+  let waited = 0;
+  while (waited <= deadline) {
+    await deps.sleep(interval);
+    waited += interval;
+    const r = await api.poll(start.pollToken);
+    if (r.status === "approved") return { token: r.token, account: r.account.name };
+    if (r.status === "slow_down") interval = r.interval * 1000;
+    else if (r.status === "denied") {
+      term.out("Denied on the page. Nothing was changed.\n");
+      return null;
+    } else if (r.status === "expired" || r.status === "used") break;
+  }
+  term.out("The code expired. Run npx pagerless connect again.\n");
+  return null;
+}
+
+async function chooseProject(api: CliApi, name: string, term: Term, s: ReturnType<typeof style>) {
+  const list = await api.projects();
+  const same = list.find((p) => p.name.toLowerCase() === name.toLowerCase());
+  if (same) return same;
+  try {
+    return await api.createProject(name);
+  } catch (e) {
+    if (!(e instanceof CliApiError) || e.code !== "plan_limit" || list.length === 0) throw e;
+    // Free plan full: use an existing app rather than stop.
+    const first = list[0] as { id: string; name: string };
+    term.out(`${s.amber("!")} ${e.message} Using "${first.name}" instead (pass --project to choose).\n`);
+    return first;
+  }
+}
+
+async function missingKeys(plan: Plan, run: Runner, files: Files, env: KeyEnv) {
+  const seen = new Set<string>();
+  const out: Plan["keys"][number]["target"][] = [];
+  for (const { target } of plan.keys) {
+    const id = targetId(target);
+    if (seen.has(id) || target.kind === "none") continue;
+    seen.add(id);
+    if (!(await hasKey(target, run, files, env))) out.push(target);
+  }
+  return out;
+}
+
+/** One new key for whatever is missing a key; nothing minted when everything already has one. */
+async function placeKeys(
+  api: CliApi,
+  project: { id: string } | null,
+  targets: Plan["keys"][number]["target"][],
+  run: Runner,
+  files: Files,
+  env: KeyEnv,
+  term: ReturnType<typeof redacting>,
+): Promise<Placement[]> {
+  if (targets.length === 0 || !project) return [];
+  const { key } = await api.mintKey(project.id);
+  term.hide(key);
+  const out: Placement[] = [];
+  for (const t of targets) out.push(await placeKey(t, key, run, files, env));
+  return out;
+}
+
+/** Cloudflare: a token page with Workers/Pages edit filled in. AWS: CloudFormation quick-create. Clicks stay the person's. */
+async function connectHosts(
+  api: CliApi,
+  plan: Plan,
+  project: { id: string } | null,
+  caps: CliCapabilities | null,
+  args: ConnectArgs,
+  term: ReturnType<typeof redacting>,
+  s: ReturnType<typeof style>,
+): Promise<void> {
+  const say = (t: string) => term.out(`${t}\n`);
+  const cf = plan.detection.units.filter(
+    (u) => u.deploy.kind === "cloudflare-worker" || u.deploy.kind === "cloudflare-pages",
+  );
+  if (cf.length > 0 && project && term.interactive && !args.yes) {
+    if (
+      await term.confirm("Let Pagerless undo a bad Cloudflare deploy? Opens a token page, you paste the token.", true)
+    ) {
+      const url = cloudflareTokenUrl();
+      say(`  ${url}`);
+      if (args.open) await term.open(url);
+      const pasted = await term.secret("  Paste the token (hidden): ");
+      if (pasted) {
+        term.hide(pasted);
+        for (const u of cf) {
+          const resource =
+            u.deploy.kind === "cloudflare-worker"
+              ? u.deploy.name
+              : u.deploy.kind === "cloudflare-pages"
+                ? u.deploy.project
+                : u.name;
+          await api.connectHost({ projectId: project.id, hostId: "cloudflare", resource, accessToken: pasted });
+        }
+        say(`${s.green("✓")} Cloudflare connected for ${cf.length} service${cf.length === 1 ? "" : "s"}`);
+      }
+    }
+  } else if (cf.length > 0) {
+    say(`${s.dim("·")} Cloudflare undo: rerun connect in a terminal (without --yes) to add a token`);
+  }
+  const awsUnits = plan.detection.ecs.length > 0 || plan.detection.units.some((u) => u.deploy.kind === "lambda");
+  if (awsUnits && caps?.awsRole) {
+    const url = awsQuickCreateUrl(caps.awsRole, plan.detection.awsRegion);
+    say(`${s.dim("·")} AWS undo: create the role with one click (your AWS account, your click):`);
+    say(`  ${url}`);
+    if (args.open && term.interactive && !args.yes) await term.open(url);
+  }
+}
+
+export function cloudflareTokenUrl(): string {
+  const perms = JSON.stringify([
+    { key: "workers_scripts", type: "edit" },
+    { key: "page", type: "edit" },
+  ]);
+  return `https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=${encodeURIComponent(perms)}&name=${encodeURIComponent("Pagerless undo")}&accountId=*&zoneId=all`;
+}
+
+export function awsQuickCreateUrl(role: NonNullable<CliCapabilities["awsRole"]>, region: string | null): string {
+  const q = new URLSearchParams({
+    templateURL: role.templateUrl,
+    stackName: "pagerless-undo",
+    param_ExternalId: role.externalId,
+    param_PagerlessPrincipal: role.principalArn,
+  });
+  const r = region ?? "us-east-1";
+  return `https://${r}.console.aws.amazon.com/cloudformation/home?region=${r}#/stacks/quickcreate?${q.toString()}`;
+}
+
+async function report(api: CliApi, plan: Plan, project: { id: string } | null, jobs?: number): Promise<CliReport> {
+  const d = plan.detection;
+  const r: CliReport = {
+    projectId: project?.id ?? "local",
+    units: d.units
+      .slice(0, 100)
+      .map((u) => ({ name: u.name.slice(0, 100), runtime: u.runtime, framework: u.framework?.slice(0, 100) ?? null })),
+    services: d.units.length,
+    alarms: plan.caps?.alarmIntake ? alarmCount(d).n : 0,
+    jobs: jobs ?? (plan.caps?.checkins ? d.jobs.length : 0),
+  };
+  if (project) await api.report(r);
+  return r;
+}
+
+/** What the person does next: their usual deploys. */
+export function nextSteps(plan: Plan): string[] {
+  const d = plan.detection;
+  const out: string[] = [];
+  const tf = plan.change.edits.some((e) => e.path.endsWith(".tf"));
+  if (tf && d.tfDir)
+    out.push(
+      `Next: terraform apply in ${d.tfDir}/ (gives ECS its key${plan.caps?.alarmIntake ? ", subscribes your alarm topics" : ""})`,
+    );
+  if (plan.change.edits.some((e) => !e.path.endsWith(".tf")))
+    out.push("Then deploy as usual. Your setup screen lights up when the first service checks in.");
+  const keys = [...new Set(plan.keys.map((k) => keyWhere(k.target)))];
+  if (keys.length > 0 && out.length === 0)
+    out.push("Deploy as usual. Your setup screen lights up when the first service checks in.");
+  return out;
+}

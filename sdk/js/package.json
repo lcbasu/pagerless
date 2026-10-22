@@ -8,7 +8,8 @@
     "./dist/auto-node.*"
   ],
   "files": [
-    "dist"
+    "dist",
+    "bin"
   ],
   "engines": {
     "node": ">=18.19"
@@ -16,6 +17,9 @@
   "main": "./dist/index-node.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "bin": {
+    "pagerless": "./bin/pagerless.mjs"
+  },
   "exports": {
     ".": {
       "workerd": {
@@ -101,6 +105,7 @@
     "@types/node": "^22.10.0",
     "tsdown": "^0.23.1",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.5"
+    "vitest": "^5.0.5",
+    "zod": "^4.6.7"
   }
 }

@@ -5,7 +5,7 @@ import { defineConfig, type UserConfig } from "tsdown";
  * that also installs process and diagnostics_channel hooks. package.json "exports" picks by condition.
  * Declarations come from oxc isolated declarations (fast, no type-checker run; tsc checks types).
  */
-const config: UserConfig = defineConfig({
+const sdk: UserConfig = {
   entry: {
     index: "src/index.ts",
     "index-node": "src/index-node.ts",
@@ -22,6 +22,25 @@ const config: UserConfig = defineConfig({
   minify: true,
   outputOptions: { exports: "named" },
   deps: { neverBundle: [/^node:/] },
-});
+};
+
+/**
+ * `npx pagerless connect`: Node only, ESM, no declarations. zod and @pagerless/schema are bundled
+ * into this entry alone, so the SDK entries above stay dependency-free.
+ */
+const cli: UserConfig = {
+  entry: { cli: "src/cli.ts" },
+  format: ["esm"],
+  target: "node18",
+  platform: "node",
+  dts: false,
+  sourcemap: false,
+  clean: false,
+  treeshake: true,
+  minify: true,
+  deps: { neverBundle: [/^node:/], alwaysBundle: [/^zod/, /^@pagerless\/schema/] },
+};
+
+const config: UserConfig[] = defineConfig([sdk, cli]);
 
 export default config;
