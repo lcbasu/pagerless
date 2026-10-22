@@ -19,7 +19,7 @@ import { telegramAdapter } from "./adapters/telegram.js";
 import { webhookAdapter } from "./adapters/webhook.js";
 import { TEST_PROBLEM_ID, testCopy } from "./copy.js";
 import type { DeliverEnv } from "./env.js";
-import { ScopedSecrets, SecretError, type SecretResolver } from "./secrets.js";
+import { ScopedSecrets, SecretError, type SecretResolver, SecretUnavailableError } from "./secrets.js";
 import { TokenCache } from "./tokens.js";
 
 export const adapters: Partial<Record<ChannelKind, Adapter>> = {
@@ -48,7 +48,11 @@ const DeliveryRequestSchema = z.object({
 
 export type DelivererDeps = {
   env: DeliverEnv;
-  secrets: SecretResolver;
+  /**
+   * Secret resolution. A factory receives the account id (null for a channel test without one) so the
+   * Worker can resolve through that account's AccountDO first, then platform env.
+   */
+  secrets: SecretResolver | ((accountId: string | null) => SecretResolver);
   fetch?: typeof fetch;
   now?: () => number;
   randomId?: () => string;
@@ -87,32 +91,37 @@ export class Deliverer implements DeliverApi {
       this.log("deliver.invalid", { field: path });
       return { ok: false, error: `The alert was malformed (${path}). This is our bug, not yours.`, at: this.now() };
     }
-    return this.dispatch(parsed.data);
+    return this.dispatch(parsed.data, parsed.data.accountId);
   }
 
-  async test(channel: Channel, person: Person): Promise<DeliveryResult> {
+  async test(channel: Channel, person: Person, accountId?: string): Promise<DeliveryResult> {
     const c = Channel.safeParse(channel);
     const p = Person.safeParse(person);
     if (!c.success || !p.success) {
       return { ok: false, error: "The channel or person was malformed. This is our bug, not yours.", at: this.now() };
     }
     const copy = testCopy(c.data.kind);
-    return this.dispatch({
-      accountId: "test",
-      problemId: TEST_PROBLEM_ID,
-      level: "tell",
-      person: p.data,
-      channel: c.data,
-      title: copy.title,
-      body: copy.body,
-      buttons: [],
-      deepLink: this.deps.env.API_BASE_URL ?? "https://pagerless.dev",
-    });
+    const account = typeof accountId === "string" && accountId.length > 0 && accountId.length <= 64 ? accountId : null;
+    return this.dispatch(
+      {
+        accountId: account ?? "test",
+        problemId: TEST_PROBLEM_ID,
+        level: "tell",
+        person: p.data,
+        channel: c.data,
+        title: copy.title,
+        body: copy.body,
+        buttons: [],
+        deepLink: this.deps.env.API_BASE_URL ?? "https://pagerless.dev",
+      },
+      account,
+    );
   }
 
-  private async dispatch(req: DeliveryRequest): Promise<DeliveryResult> {
+  private async dispatch(req: DeliveryRequest, secretsAccount: string | null): Promise<DeliveryResult> {
     const started = this.now();
-    const secrets = new ScopedSecrets(this.deps.secrets);
+    const d = this.deps.secrets;
+    const secrets = new ScopedSecrets(typeof d === "function" ? d(secretsAccount) : d);
     const base = { channelId: req.channel.id, kind: req.channel.kind, problemId: req.problemId, level: req.level };
     const adapter = adapters[req.channel.kind];
     if (!adapter) {
@@ -144,7 +153,9 @@ export class Deliverer implements DeliverApi {
 
 function toPlainError(e: unknown): { message: string; retryable: boolean; status: number | null } {
   if (e instanceof DeliveryError) return { message: e.message, retryable: e.retryable, status: e.status };
-  if (e instanceof SecretError) return { message: e.message, retryable: false, status: null };
+  if (e instanceof SecretError) {
+    return { message: e.message, retryable: e instanceof SecretUnavailableError, status: null };
+  }
   // Unknown errors are our bugs; never echo their text (it may hold request data).
   return {
     message: "Pagerless hit an unexpected error sending this alert. This is our bug, not yours.",

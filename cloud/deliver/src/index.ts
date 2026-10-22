@@ -2,7 +2,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import type { Channel, DeliverApi, DeliveryRequest, DeliveryResult, Person } from "@pagerless/schema";
 import { Deliverer } from "./deliver.js";
 import type { DeliverEnv } from "./env.js";
-import { EnvSecretResolver } from "./secrets.js";
+import { secretResolverFor } from "./resolver.js";
 import { TokenCache } from "./tokens.js";
 
 /** Isolate-wide: APNs JWTs and FCM access tokens are reused across requests. */
@@ -26,19 +26,15 @@ const RpcEntrypoint = WorkerEntrypoint as unknown as new (
  */
 export default class DeliverEntrypoint extends RpcEntrypoint implements DeliverApi {
   private deliverer(): Deliverer {
-    return new Deliverer({
-      env: this.env,
-      secrets: new EnvSecretResolver(this.env as unknown as Record<string, unknown>),
-      tokens,
-    });
+    return new Deliverer({ env: this.env, secrets: (accountId) => secretResolverFor(this.env, accountId), tokens });
   }
 
   async send(req: DeliveryRequest): Promise<DeliveryResult> {
     return this.deliverer().send(req);
   }
 
-  async test(channel: Channel, person: Person): Promise<DeliveryResult> {
-    return this.deliverer().test(channel, person);
+  async test(channel: Channel, person: Person, accountId?: string): Promise<DeliveryResult> {
+    return this.deliverer().test(channel, person, accountId);
   }
 
   async fetch(): Promise<Response> {

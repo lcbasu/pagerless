@@ -1,50 +1,24 @@
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
   // pl-deliver: channel adapters behind the DELIVER service binding (RPC only, no routes).
+  // Deployed names (pl-<env>-deliver, pl-<env>-core) are set by infra/ (Terraform).
   "name": "pl-deliver",
   "main": "src/index.ts",
   "compatibility_date": "2026-10-01",
   "workers_dev": false,
   "observability": { "enabled": true },
-  // Top-level vars are the local-dev values (make dev). Secrets: wrangler secret put / .dev.vars.
-  //   APNS_PRIVATE_KEY, FCM_SERVICE_ACCOUNT, RESEND_API_KEY,
-  //   SECRET_<NAME>_<SCOPE> for channel refs like secret:twilio_auth_token:con_x.
-  "vars": {
-    "PUSH_MODE": "dev-bridge",
-    "DEV_PUSH_BRIDGE_URL": "http://localhost:3400",
-    "APNS_BUNDLE_ID": "dev.pagerless.app",
-    "APNS_ENV": "sandbox",
-    "EMAIL_MODE": "mailpit",
-    "MAILPIT_URL": "http://localhost:8025",
-    "EMAIL_FROM": "Pagerless <alerts@pagerless.local>",
-    "TWILIO_BASE_URL": "http://localhost:3300",
-    "API_BASE_URL": "http://localhost:8787",
-    "ALLOW_INSECURE_URLS": "1"
+  // Customer secret references resolve through the account's AccountDO (resolveSecret), then env.
+  "durable_objects": {
+    "bindings": [{ "name": "ACCOUNT", "class_name": "AccountDO", "script_name": "pl-core" }]
   },
-  "env": {
-    "staging": {
-      "name": "pl-deliver-staging",
-      "vars": {
-        "PUSH_MODE": "prod",
-        "APNS_BUNDLE_ID": "dev.pagerless.app",
-        "APNS_ENV": "sandbox",
-        "EMAIL_MODE": "resend",
-        "EMAIL_FROM": "Pagerless <alerts@staging.pagerless.dev>",
-        "TWILIO_BASE_URL": "https://api.twilio.com",
-        "API_BASE_URL": "https://api.staging.pagerless.dev"
-      }
-    },
-    "production": {
-      "name": "pl-deliver",
-      "vars": {
-        "PUSH_MODE": "prod",
-        "APNS_BUNDLE_ID": "dev.pagerless.app",
-        "APNS_ENV": "production",
-        "EMAIL_MODE": "resend",
-        "EMAIL_FROM": "Pagerless <alerts@pagerless.dev>",
-        "TWILIO_BASE_URL": "https://api.twilio.com",
-        "API_BASE_URL": "https://api.pagerless.dev"
-      }
-    }
+  // Prod-safe defaults only: anything pointing at localhost (dev push bridge, Mailpit, fake Twilio)
+  // lives in .dev.vars (see dev.vars.example), so a deploy can never send through a local fake.
+  // Prod sets APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID, FCM_PROJECT_ID, EMAIL_FROM, API_BASE_URL as
+  // vars and APNS_PRIVATE_KEY, FCM_SERVICE_ACCOUNT, RESEND_API_KEY with `wrangler secret put`.
+  // A missing one fails that delivery loudly ("Pagerless is missing its X setting").
+  "vars": {
+    "PUSH_MODE": "prod",
+    "APNS_ENV": "production",
+    "EMAIL_MODE": "resend"
   }
 }

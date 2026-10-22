@@ -7,6 +7,8 @@
  * credential; provider error bodies sometimes echo request fields).
  */
 
+import { type AccountSecretsApi, accountErrorCode, SECRET_REF_RE } from "@pagerless/schema";
+
 export const SECRET_PREFIX = "secret:";
 
 export type SecretRef = { name: string; scope: string };
@@ -23,7 +25,7 @@ export interface SecretResolver {
   resolve(ref: SecretRef): Promise<string>;
 }
 
-const REF_RE = /^secret:([a-z0-9_]{1,64}):([A-Za-z0-9_-]{1,64})$/;
+const REF_RE = SECRET_REF_RE;
 
 export function isSecretRef(value: string): boolean {
   return value.startsWith(SECRET_PREFIX);
@@ -96,5 +98,73 @@ export class ScopedSecrets {
     // Longest first so a value containing another is fully replaced.
     for (const s of [...this.seen].sort((a, b) => b.length - a.length)) out = out.split(s).join("[secret]");
     return out;
+  }
+}
+
+/** The secret store could not be reached (as opposed to the secret not existing). */
+export class SecretUnavailableError extends SecretError {
+  constructor(message: string) {
+    super(message);
+    this.name = "SecretUnavailableError";
+  }
+}
+
+export function formatSecretRef(ref: SecretRef): string {
+  return `${SECRET_PREFIX}${ref.name}:${ref.scope}`;
+}
+
+/** The slice of AccountSecretsApi (packages/schema) this resolver needs. */
+export type AccountSecretsStub = Pick<AccountSecretsApi, "resolveSecret">;
+
+/** Minimal Durable Object namespace shape, so tests can pass a fake without the workers runtime. */
+export type AccountNamespace = { idFromName(name: string): unknown; get(id: never): unknown };
+
+export function accountSecretsStub(ns: AccountNamespace, accountId: string): AccountSecretsStub {
+  // The cast is the RPC boundary: AccountDO in pl-core implements AccountSecretsApi.
+  return ns.get(ns.idFromName(accountId) as never) as AccountSecretsStub;
+}
+
+/**
+ * Customer secrets, held by the account's AccountDO (ACCOUNT binding, script pl-core). The value
+ * crosses RPC between our own Workers only and is never logged; RPC failures are reported without
+ * their error text, which could echo arguments.
+ */
+export class AccountSecretResolver implements SecretResolver {
+  constructor(private readonly stub: AccountSecretsStub) {}
+
+  async resolve(ref: SecretRef): Promise<string> {
+    let value: string | null;
+    try {
+      value = await this.stub.resolveSecret(formatSecretRef(ref));
+    } catch (e) {
+      // AccountDO throws AccountError "[not_found]" for an unknown reference; anything else is an outage.
+      if (accountErrorCode(e) === "not_found") throw new SecretError(`Secret ${ref.name} for ${ref.scope} is not set.`);
+      throw new SecretUnavailableError("Pagerless could not read this account's saved secrets right now.");
+    }
+    if (!value) throw new SecretError(`Secret ${ref.name} for ${ref.scope} is not set.`);
+    return value;
+  }
+}
+
+/**
+ * Tries resolvers in order (account first, then platform env). When none has the secret, an
+ * unreachable store is reported over "not set", so an outage reads as an outage.
+ */
+export class ChainSecretResolver implements SecretResolver {
+  constructor(private readonly resolvers: readonly SecretResolver[]) {}
+
+  async resolve(ref: SecretRef): Promise<string> {
+    let failure: SecretError | null = null;
+    for (const r of this.resolvers) {
+      try {
+        return await r.resolve(ref);
+      } catch (e) {
+        const err = e instanceof SecretError ? e : new SecretUnavailableError("A secret store failed unexpectedly.");
+        if (!failure || (err instanceof SecretUnavailableError && !(failure instanceof SecretUnavailableError))) {
+          failure = err;
+        }
+      }
+    }
+    throw failure ?? new SecretError(`Secret ${ref.name} for ${ref.scope} is not set.`);
   }
 }

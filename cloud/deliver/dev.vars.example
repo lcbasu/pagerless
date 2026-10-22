@@ -1,0 +1,16 @@
+# Copy to .dev.vars (gitignored) for wrangler dev. Local values only; never real secrets.
+# Pushes go to dev/push-bridge (:3400 → xcrun simctl push), email to the shared Mailpit,
+# calls to dev/fake-twilio (:3300). Twilio key presses come back to the api dev session (:8787).
+PUSH_MODE=dev-bridge
+DEV_PUSH_BRIDGE_URL=http://localhost:3400
+APNS_BUNDLE_ID=dev.pagerless.app
+APNS_ENV=sandbox
+EMAIL_MODE=mailpit
+MAILPIT_URL=http://localhost:8025
+EMAIL_FROM=Pagerless <alerts@pagerless.test>
+TWILIO_BASE_URL=http://localhost:3300
+API_BASE_URL=http://localhost:8787
+ALLOW_INSECURE_URLS=1
+# Dev-only secret references, e.g. channel config authToken=secret:twilio_auth_token:con_dev
+# (customer secrets normally resolve through AccountDO.resolveSecret):
+# SECRET_TWILIO_AUTH_TOKEN_CON_DEV=local-fake-twilio-token

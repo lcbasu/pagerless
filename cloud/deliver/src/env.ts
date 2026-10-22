@@ -1,3 +1,5 @@
+import type { AccountNamespace } from "./secrets.js";
+
 /**
  * Worker configuration. Top-level wrangler vars are the local-dev values; env.staging and
  * env.production override them. Provider keys (APNs .p8, FCM service account, Resend) are ours
@@ -5,6 +7,9 @@
  * secrets) are referenced from channel config and resolved through a SecretResolver.
  */
 export type DeliverEnv = {
+  /** AccountDO namespace (script pl-core); resolves customer secret references via resolveSecret. */
+  ACCOUNT?: AccountNamespace;
+
   /** "prod" talks to APNs/FCM. "dev-bridge" POSTs pushes to DEV_PUSH_BRIDGE_URL (dev/push-bridge). */
   PUSH_MODE?: string;
   DEV_PUSH_BRIDGE_URL?: string;
