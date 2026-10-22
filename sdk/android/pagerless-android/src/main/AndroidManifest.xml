@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application>
+        <!-- Sends queued events when the network is back, after the app went to the background. -->
+        <service
+            android:name="dev.pagerless.android.FlushJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- Starts Pagerless before Application.onCreate when the app sets meta-data dev.pagerless.KEY.
+             Without that meta-data it does nothing. -->
+        <provider
+            android:name="dev.pagerless.android.PagerlessInitProvider"
+            android:authorities="${applicationId}.pagerless-init"
+            android:exported="false"
+            android:initOrder="100" />
+    </application>
+</manifest>

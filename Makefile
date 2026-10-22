@@ -107,3 +107,31 @@ publish-sdk-dart:
 	cd $(DART_SDK) && flutter test
 	cd $(DART_SDK) && dart pub publish --dry-run
 	cd $(DART_SDK) && dart pub publish
+
+## make publish-sdk-android: tests sdk/android (core on the JVM, Android glue with Robolectric),
+##   leak-checks the sources and the built AAR/JAR contents, then uploads dev.pagerless:pagerless-core,
+##   pagerless-android and pagerless-compose to Maven Central and hands them to the Central Portal
+##   (publish them at central.sonatype.com → Deployments). Needs the Android SDK (ANDROID_HOME) and,
+##   in ~/.gradle/gradle.properties or the environment: signingKey/SIGNING_KEY,
+##   signingPassword/SIGNING_PASSWORD, centralUsername/CENTRAL_USERNAME,
+##   centralPassword/CENTRAL_PASSWORD. Nothing is stored in the repo.
+.PHONY: publish-sdk-android
+AND_SDK := sdk/android
+publish-sdk-android:
+	@test -n "$$ANDROID_HOME$$ANDROID_SDK_ROOT" || grep -q '^sdk.dir=' $(AND_SDK)/local.properties 2>/dev/null || { echo "Android SDK not found. Set ANDROID_HOME (Android Studio → Settings → Android SDK)."; exit 1; }
+	@v=$$(sed -n 's/^VERSION_NAME=//p' $(AND_SDK)/gradle.properties); \
+	  grep -q "VERSION = \"$$v\"" $(AND_SDK)/pagerless-core/src/main/kotlin/dev/pagerless/core/Client.kt || { echo "Version mismatch: gradle.properties says $$v, Sdk.VERSION in Client.kt differs."; exit 1; }; \
+	  if curl -fsS -o /dev/null "https://repo1.maven.org/maven2/dev/pagerless/pagerless-android/$$v/pagerless-android-$$v.pom"; then echo "pagerless-android $$v is already on Maven Central. Bump VERSION_NAME and Sdk.VERSION."; exit 1; fi
+	cd $(AND_SDK) && ./gradlew clean test
+	rm -rf $(AND_SDK)/build/leak-src && mkdir -p $(AND_SDK)/build/leak-src
+	rsync -a --exclude build --exclude .gradle --exclude .kotlin --exclude local.properties --exclude '*.jar' $(AND_SDK)/ $(AND_SDK)/build/leak-src/
+	node sdk/js/scripts/leak-check.mjs $(AND_SDK)/build/leak-src
+	cd $(AND_SDK) && ./gradlew publishAllPublicationsToStagingRepository
+	rm -rf $(AND_SDK)/build/leak && mkdir -p $(AND_SDK)/build/leak
+	cd $(AND_SDK)/build && for f in $$(find staging-repo -name '*.aar' -o -name '*.jar'); do \
+	  d=leak/$$(basename $$f); mkdir -p $$d && unzip -q -o $$f -d $$d; \
+	  if [ -f $$d/classes.jar ]; then unzip -q -o $$d/classes.jar -d $$d/classes && rm $$d/classes.jar; fi; \
+	done; cp $$(find staging-repo -name '*.pom') leak/
+	node sdk/js/scripts/leak-check.mjs $(AND_SDK)/build/leak
+	cd $(AND_SDK) && ./gradlew publishAllPublicationsToCentralRepository
+	cd $(AND_SDK) && ./gradlew releaseToCentral
