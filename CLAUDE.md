@@ -38,9 +38,11 @@ Decisions are in `docs/DECISIONS.md`. Read both before writing code.
 | Path | Package | Local |
 |---|---|---|
 | packages/schema | @pagerless/schema | — |
-| cloud/core | @pagerless/core (AccountDO, queue consumer, Workflows Escalate + Fix) | wrangler dev :8787 (primary is cloud/api) |
+| cloud/core | @pagerless/core (AccountDO, queue consumer; wires the Workflows from cloud/flows into its wrangler config) | wrangler dev, auxiliary of api |
+| cloud/flows | @pagerless/flows (Workflow classes Escalate, Fix, Digest; exported, bound by core) | — |
 | cloud/ingest | @pagerless/ingest | via api dev session |
-| cloud/api | @pagerless/api (REST, auth, MCP, webhooks) | :8787 |
+| cloud/api | @pagerless/api (REST, auth, approvals, ingest-key admin, signed webhooks; mounts MCP at /mcp) | :8787 (primary) |
+| cloud/mcp | @pagerless/mcp (MCP server handler, mounted by api) | — |
 | cloud/deliver | @pagerless/deliver | service binding |
 | cloud/decide | @pagerless/decide (library) | — |
 | cloud/connectors | @pagerless/connectors (library) | — |
@@ -50,6 +52,9 @@ Decisions are in `docs/DECISIONS.md`. Read both before writing code.
 | dev/sample-shop | @pagerless/sample-shop | :3100 |
 | dev/fake-host | @pagerless/fake-host | :3200 |
 | dev/fake-twilio | @pagerless/fake-twilio | :3300 |
+| dev/push-bridge | @pagerless/push-bridge (forwards dev pushes to `xcrun simctl push`) | :3400 |
+| sdk/go | Go module | — |
+| apps/ios | Xcode project (Swift) | Simulator |
 | dev/e2e | @pagerless/e2e | — |
 | Mailpit (shared) | scripts/dev-mailpit.sh | :8025 / SMTP :1025 |
 

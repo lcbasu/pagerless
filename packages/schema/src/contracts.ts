@@ -29,6 +29,8 @@ export const Bindings = {
   escalate: "ESCALATE",
   fix: "FIX",
   auditBucket: "AUDIT",
+  /** KV: sha256(ingest key) → { accountId, projectId, revoked }. Written by api, read by ingest. */
+  keys: "KEYS",
 } as const;
 
 /** ID prefixes. IDs are `${prefix}_${ulid}`. */
