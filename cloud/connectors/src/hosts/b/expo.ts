@@ -1,8 +1,8 @@
 import { type Connector, NotSupported } from "@pagerless/schema";
 
 /**
- * Expo EAS Update (docs.expo.dev/eas-update). Rolling an update back is only possible from the EAS CLI
- * (`eas update:republish`, `eas update:roll-back-to-embedded`); there is no documented public REST API for it,
+ * Expo EAS Update (docs.expo.dev/eas-update/rollbacks). Rolling an update back is only possible from the EAS CLI
+ * (interactive `eas update:rollback`); there is no documented public REST API for it,
  * and apps have no server to restart or scale. Every operation is NotSupported; the guided fix lives in
  * guides.ts (hostId "expo").
  */
