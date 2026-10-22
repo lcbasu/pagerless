@@ -8,7 +8,7 @@ import type { Meter } from "./meter.js";
 import {
   DIAGNOSE_SYSTEM,
   diagnoseSchema,
-  formatLocalTime,
+  localTimeOf,
   renderDiagnoseUser,
   SUMMARIZE_SYSTEM,
   untrustedBlock,
@@ -55,8 +55,8 @@ export type HelperDeps = {
   meter: Meter;
   now: () => number;
   log: (entry: HelperLog) => void;
-  /** Local time zone for "the 3:08 update". Default UTC. */
-  timeZone?: string;
+  /** IANA zone for "the 3:08 update". Unknown (null): no clock times, "the latest update". */
+  timeZone?: string | null;
 };
 
 const MAX_PLAN = 3;
@@ -125,7 +125,7 @@ export class ClaudeHelper implements Helper {
         model: Models.claude,
         effort: "high",
         system: DIAGNOSE_SYSTEM,
-        user: renderDiagnoseUser(input, this.deps.now(), this.deps.timeZone ?? "UTC"),
+        user: renderDiagnoseUser(input, this.deps.now(), this.deps.timeZone ?? null),
         schema: diagnoseSchema(input.allowedKinds),
         maxTokens: 16_000,
         timeoutMs: Timeouts.diagnoseMs,
@@ -133,7 +133,7 @@ export class ClaudeHelper implements Helper {
         replayInput: input,
       });
       await this.safeCharge({ model: reply.model, inputTokens: reply.inputTokens, outputTokens: reply.outputTokens });
-      const out = fillPlaceholders(readJson(reply, ModelDiagnosis), input, this.deps.timeZone ?? "UTC");
+      const out = fillPlaceholders(readJson(reply, ModelDiagnosis), input, this.deps.timeZone ?? null);
       const { plan, dropped } = sanitizePlan(out.plan, input.allowedKinds);
       const diagnosis = Diagnosis.parse({
         what: out.what.slice(0, 500),
@@ -248,20 +248,19 @@ export function sanitizePlan(
 /** Placeholder in replay fixtures for the latest deploy's local time ("3:08"). Live answers never carry it. */
 export const DEPLOY_TIME = "{deployTime}";
 
-/** "3:08" for the newest deploy in the input, in the account's time zone; null when there is none. */
-export function deployTimeOf(input: DiagnoseInput, timeZone: string): string | null {
+/**
+ * "3:08" for the newest deploy in the input, in the account's time zone; null when there is no
+ * deploy or no known zone (a UTC clock time would read as the wrong local time).
+ */
+export function deployTimeOf(input: DiagnoseInput, timeZone: string | null): string | null {
   const times = [...input.deploys.map((d) => d.at), ...(input.recentDeploy ? [input.recentDeploy.at] : [])];
   if (times.length === 0) return null;
-  const at = Math.max(...times);
-  let text: string;
-  try {
-    text = formatLocalTime(at, timeZone);
-  } catch {
-    // Unknown zone: UTC rather than no time at all.
-    text = formatLocalTime(at, "UTC");
-  }
-  return text.replace(/\s?(am|pm)$/, "");
+  const text = localTimeOf(Math.max(...times), timeZone);
+  return text === null ? null : text.replace(/\s?(am|pm)$/, "");
 }
+
+/** "the 4:32 update", "the 4:32 pm update": a clock time the model wrote for an update. */
+const UPDATE_CLOCK = /\bthe \d{1,2}:\d{2}(?:\s?[ap]\.?m\.?)?(?:\s?UTC)? update\b/gi;
 
 /**
  * Fills {deployTime} in a (replayed) answer with the real deploy time, so a fixture recorded for a
@@ -270,12 +269,16 @@ export function deployTimeOf(input: DiagnoseInput, timeZone: string): string | n
 export function fillPlaceholders<T extends { what: string; why: string; plan: Array<{ title: string }> }>(
   out: T,
   input: DiagnoseInput,
-  timeZone: string,
+  timeZone: string | null,
 ): T {
   const time = deployTimeOf(input, timeZone);
+  // No known zone: also drop any clock time the model wrote itself (it can only be UTC).
   const fill = (s: string) =>
     time === null
-      ? s.replaceAll(`the ${DEPLOY_TIME} update`, "the latest update").replaceAll(DEPLOY_TIME, "latest")
+      ? s
+          .replaceAll(`the ${DEPLOY_TIME} update`, "the latest update")
+          .replaceAll(DEPLOY_TIME, "latest")
+          .replace(UPDATE_CLOCK, "the latest update")
       : s.replaceAll(DEPLOY_TIME, time);
   return {
     ...out,

@@ -195,6 +195,8 @@ export class AccountDO
   now: () => number = () => Date.now();
   random: Random = cryptoRandom;
   decider: Decider | null = null;
+  /** What `ai()` built last and with which zone; injected (test) clients are never rebuilt. */
+  private aiBuilt: { zone: string | null; decider: Decider; helper: Helper } | null = null;
   helper: Helper | null = null;
   startWorkflow: WorkflowStarter = (binding, id, params) => this.startWorkflowDefault(binding, id, params);
   private draining: Promise<void> | null = null;
@@ -212,6 +214,14 @@ export class AccountDO
 
   /** Builds the decider and helper from @pagerless/decide; rules only if AI config is broken. */
   private ai(): { decider: Decider; helper: Helper | null } {
+    const zone = this.timeZone();
+    // The zone can come from alert settings or a channel, so rebuild when it changes.
+    const built0 = this.aiBuilt;
+    if (built0 && built0.zone !== zone) {
+      if (this.decider === built0.decider) this.decider = null;
+      if (this.helper === built0.helper) this.helper = null;
+      this.aiBuilt = null;
+    }
     if (this.decider) return { decider: this.decider, helper: this.helper };
     try {
       const meter = new SqlMeter(
@@ -219,9 +229,10 @@ export class AccountDO
         () => this.now(),
         this.envInt(this.env.AI_MONTHLY_ALLOWANCE_MICRO_USD, DEFAULT_MONTHLY_ALLOWANCE_MICRO_USD),
       );
-      const built = createDecide(this.env, { meter, now: () => this.now(), timeZone: this.timeZone() });
+      const built = createDecide(this.env, { meter, now: () => this.now(), timeZone: zone });
       this.decider = built.decider;
       this.helper = this.helper ?? built.helper;
+      this.aiBuilt = { zone, decider: built.decider, helper: built.helper };
     } catch (err) {
       console.error(JSON.stringify({ msg: "AI unavailable; rules only", error: errText(err) }));
       this.decider = rulesDecider;
@@ -229,12 +240,42 @@ export class AccountDO
     return { decider: this.decider, helper: this.helper };
   }
 
-  /** IANA time zone for plain-words times ("the 3:08 update"). Default UTC. */
-  private timeZone(): string {
-    return this.meta("time_zone") ?? "UTC";
+  /**
+   * IANA time zone for plain-words times ("the 3:08 update"): the account setting, else the quiet
+   * hours zone, else the first channel with a `tz`. Null when none is known: then text says "the
+   * latest update" or names UTC, never a bare UTC clock time that reads as local.
+   */
+  private timeZone(): string | null {
+    const candidates = [this.meta("time_zone"), this.storedQuietHoursZone(), ...this.channelZones()];
+    for (const tz of candidates) if (tz && isKnownZone(tz)) return tz;
+    return null;
   }
 
-  async getSettings(): Promise<{ timeZone: string }> {
+  private storedQuietHoursZone(): string | null {
+    const raw = this.meta("alert_settings");
+    if (!raw) return null;
+    try {
+      const parsed = AlertSettings.safeParse(JSON.parse(raw));
+      return parsed.success ? (parsed.data.quietHours?.tz ?? null) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private channelZones(): string[] {
+    const zones: string[] = [];
+    for (const r of this.rows<{ json: string }>("SELECT json FROM channels ORDER BY id")) {
+      try {
+        const tz = (JSON.parse(r.json) as { config?: Record<string, unknown> }).config?.tz;
+        if (typeof tz === "string" && tz.trim()) zones.push(tz.trim());
+      } catch {
+        // A broken row has no zone to offer; the rest still count.
+      }
+    }
+    return zones;
+  }
+
+  async getSettings(): Promise<{ timeZone: string | null }> {
     return { timeZone: this.timeZone() };
   }
 
@@ -2218,6 +2259,15 @@ export class AccountDO
 }
 
 /** The helper's "couldn't diagnose" answer (model "none", no plan). Replaceable by a real diagnosis. */
+function isKnownZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function isPlaceholderDiagnosis(stored: string): boolean {
   try {
     const d = JSON.parse(stored) as { model?: unknown };
