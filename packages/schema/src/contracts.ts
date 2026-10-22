@@ -220,6 +220,16 @@ export interface AccountSettingsApi {
   setTimeZone(timeZone: string, personId: string): Promise<AccountSettings>;
 }
 
+/**
+ * The app's display name per project ("Maya's Shop"), so alerts can say which app broke. The name is
+ * owned by cloud/api (DirectoryDO); api copies it here on create and rename. Separate from AccountApi so
+ * existing fakes stay valid. Unknown project: null, and alerts leave the name out.
+ */
+export interface AccountProjectNamesApi {
+  setProjectName(projectId: string, name: string): Promise<void>;
+  projectName(projectId: string): Promise<string | null>;
+}
+
 /** App liveness from heartbeats. */
 export interface AccountStatusApi {
   heartbeatStatus(): Promise<HeartbeatStatus[]>;
