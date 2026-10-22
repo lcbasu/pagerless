@@ -2,6 +2,7 @@ import {
   type AccountSettings,
   type Action,
   type Channel,
+  type CheckInView,
   type OutcomeCounts,
   type Person,
   type PolicyRule,
@@ -19,11 +20,37 @@ const at = (day: number, h: number, m: number, s = 0) => new Date(2026, 9, day, 
 
 export const SEED_NOW = at(22, 3, 10, 19);
 
+/** A scheduled job on Maya's Shop that last ran fine. */
+function job(slug: string, name: string, over: Partial<CheckInView>): CheckInView {
+  return {
+    projectId: "prj_shop",
+    slug,
+    name,
+    expectEverySeconds: null,
+    cron: null,
+    tz: null,
+    graceSeconds: 900,
+    level: "tell",
+    editedInApp: false,
+    paused: false,
+    createdAt: at(1, 0, 0),
+    lastAt: null,
+    lastStatus: "ok",
+    lastDurationMs: 95_000,
+    nextDueAt: null,
+    state: "ok",
+    problemId: null,
+    ...over,
+  };
+}
+
 export type MockState = {
   me: Me;
   people: Person[];
   channels: Channel[];
   projects: Project[];
+  /** Scheduled jobs per app. */
+  checkIns: CheckInView[];
   rules: PolicyRule[];
   problems: Problem[];
   actions: Action[];
@@ -180,6 +207,14 @@ export function seed(): MockState {
       { id: "prj_shop", name: "Maya's Shop", host: "vercel", state: "up", since: at(15, 3, 0) },
       { id: "prj_gift", name: "Gift card site", host: "railway", state: "up", since: at(22, 3, 0) - 30 * 86_400_000 },
       { id: "prj_blog", name: "Old blog", host: null, state: "paused", since: null },
+    ],
+    checkIns: [
+      job("nightly-backup", "Nightly backup", { cron: "30 3 * * *", lastAt: at(22, 3, 31), nextDueAt: at(23, 3, 30) }),
+      job("weekly-report", "Weekly report", {
+        expectEverySeconds: 7 * 86_400,
+        lastAt: at(19, 9, 0),
+        nextDueAt: at(26, 9, 0),
+      }),
     ],
     rules: PRESETS.balanced.map((r) => ({ ...r })),
     problems: [

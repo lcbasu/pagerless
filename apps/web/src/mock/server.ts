@@ -3,6 +3,7 @@ import {
   type Action,
   ALWAYS_NEVER,
   Channel,
+  CheckInEdit,
   PolicyPreset,
   PolicyRule,
   PRESETS,
@@ -164,6 +165,37 @@ export function createMockServer(opts: MockOptions = {}) {
           service: online ? "mayas-shop" : null,
           found: online ? ["checkout", "product pages", "payments (Stripe)", "emails"] : [],
         });
+      },
+    ],
+    [
+      "GET",
+      "/v1/projects/:id/checkins",
+      ({ params }) => json({ checkins: state.checkIns.filter((c) => c.projectId === params.id) }),
+    ],
+    [
+      "PUT",
+      "/v1/projects/:id/checkins/:slug",
+      ({ params, body }) => {
+        if (state.me.person.role !== "owner") return fail(403, "forbidden", "Only the owner can change this.");
+        const r = CheckInEdit.safeParse(body);
+        if (!r.success) return fail(400, "bad_request", r.error.issues[0]?.message ?? "That schedule isn't valid.");
+        const old = state.checkIns.find((c) => c.projectId === params.id && c.slug === params.slug);
+        if (!old) return fail(404, "not_found", "We couldn't find this job.");
+        const e = r.data;
+        const next = {
+          ...old,
+          name: e.name ?? old.name,
+          expectEverySeconds: e.expectEverySeconds ?? null,
+          cron: e.cron ?? null,
+          tz: e.tz ?? null,
+          graceSeconds: e.graceSeconds ?? old.graceSeconds,
+          level: e.level ?? old.level,
+          paused: e.paused ?? false,
+          state: e.paused ? ("paused" as const) : old.state === "paused" ? ("ok" as const) : old.state,
+          editedInApp: true,
+        };
+        state.checkIns = state.checkIns.map((c) => (c === old ? next : c));
+        return json({ checkin: next });
       },
     ],
     [

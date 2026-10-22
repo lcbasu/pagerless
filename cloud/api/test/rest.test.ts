@@ -110,6 +110,30 @@ describe("ingest keys", () => {
     expect(HomeView.parse(await json(await h.req("GET", "/v1/home"))).upDays).toBe(0);
   });
 
+  it("lists, edits and removes an app's scheduled-job check-ins", async () => {
+    const h = harness();
+    const me = await h.signIn(email());
+    const prj = await project(h);
+    expect(await json(await h.req("GET", `/v1/projects/${prj}/checkins`))).toEqual({ checkins: [] });
+    const bad = await h.req("PUT", `/v1/projects/${prj}/checkins/backup`, { json: { cron: "nope" } });
+    expect(bad.status).toBe(400);
+    const both = await h.req("PUT", `/v1/projects/${prj}/checkins/backup`, {
+      json: { cron: "@daily", expectEverySeconds: 3600 },
+    });
+    expect(both.status).toBe(400);
+    const ok = await h.req("PUT", `/v1/projects/${prj}/checkins/Backup`, {
+      json: { name: "Nightly backup", cron: "30 3 * * *", level: "wake" },
+    });
+    expect(ok.status).toBe(200);
+    expect((await json<{ checkin: { slug: string } }>(ok)).checkin.slug).toBe("backup");
+    const list = await json<{ checkins: Array<{ name: string }> }>(await h.req("GET", `/v1/projects/${prj}/checkins`));
+    expect(list.checkins.map((x) => x.name)).toEqual(["Nightly backup"]);
+    expect(me.acc.checkIns[0]).toMatchObject({ cron: "30 3 * * *", level: "wake" });
+    expect((await h.req("DELETE", `/v1/projects/${prj}/checkins/backup`)).status).toBe(200);
+    expect((await h.req("DELETE", `/v1/projects/${prj}/checkins/backup`)).status).toBe(404);
+    expect((await h.req("GET", "/v1/projects/prj_nope/checkins")).status).toBe(404);
+  });
+
   it("setup/connect makes the first app and a key in one step", async () => {
     const h = harness();
     await h.signIn(email());

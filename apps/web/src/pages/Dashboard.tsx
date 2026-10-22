@@ -1,5 +1,5 @@
 import type { Channel, OutcomeCounts, Problem } from "@pagerless/schema";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Link } from "react-router";
 import type { FeedItem, Home as HomeData, ProblemView, Project } from "../api";
 import { ScreenHead } from "../components/ScreenHead";
@@ -18,6 +18,7 @@ import {
   problemsPager,
   weeklyPager,
 } from "../lib/pager";
+import { Jobs } from "./Jobs";
 import { AskBox } from "./Problem";
 import { defaultLevels, PeopleList } from "./Setup";
 
@@ -447,17 +448,20 @@ export function Apps() {
       </ScreenHead>
       <ul className="box list">
         {projects.data.map((p) => (
-          <li key={p.id} className="row">
-            <span
-              className={`dot${p.state === "down" || openFor(p.id) > 0 ? " down" : p.state === "up" ? " up" : ""}`}
-              aria-hidden="true"
-            />
-            <div>
-              <b>{p.name}</b>
-              <p className="muted">{appLine(p, now(), openFor(p.id))}</p>
-            </div>
-            <span />
-          </li>
+          <Fragment key={p.id}>
+            <li className="row">
+              <span
+                className={`dot${p.state === "down" || openFor(p.id) > 0 ? " down" : p.state === "up" ? " up" : ""}`}
+                aria-hidden="true"
+              />
+              <div>
+                <b>{p.name}</b>
+                <p className="muted">{appLine(p, now(), openFor(p.id))}</p>
+              </div>
+              <span />
+            </li>
+            <Jobs projectId={p.id} />
+          </Fragment>
         ))}
       </ul>
     </>

@@ -3,6 +3,7 @@ import { createDecide } from "@pagerless/decide";
 import {
   type AccountAlertsApi,
   type AccountApi,
+  type AccountCheckInsApi,
   type AccountConnectionsApi,
   AccountError,
   type AccountEscalationApi,
@@ -27,6 +28,10 @@ import {
   type AuditEntry,
   Channel,
   ChannelKind,
+  CheckInEdit,
+  CheckInSlug,
+  type CheckInView,
+  checkInName,
   type DecideInput,
   type Decider,
   type Decision,
@@ -36,6 +41,7 @@ import {
   type EscalationClaim,
   evaluatePolicy,
   type FloorKind,
+  followingCheckInDue,
   type HeartbeatStatus,
   type Helper,
   HostConnection,
@@ -43,6 +49,7 @@ import {
   type HumanQuestion,
   type IngestEvent,
   type IngestResult,
+  nextCheckInDue,
   PasskeyCredential,
   Person,
   PolicyPreset,
@@ -66,6 +73,19 @@ import {
   whyNotReportable,
 } from "@pagerless/schema";
 import { appendAudit, readAudit, verifyChain } from "./audit.js";
+import {
+  type CheckInRow,
+  checkInKey,
+  failedRunText,
+  failedTitle,
+  levelReason,
+  MAX_CHECKINS_PER_PROJECT,
+  missedAgainText,
+  missedTitle,
+  ranText,
+  timingOf,
+  toCheckInView,
+} from "./checkins.js";
 import { migrate } from "./db.js";
 import { decideSafely, rulesDecider } from "./decider.js";
 import type { Env } from "./env.js";
@@ -190,6 +210,7 @@ export class AccountDO
   implements
     AccountApi,
     AgentLoopApi,
+    AccountCheckInsApi,
     AccountPasskeysApi,
     AccountSecretsApi,
     AccountConnectionsApi,
@@ -558,6 +579,8 @@ export class AccountDO
       return touched;
     }
 
+    if (e.type === "checkin") return this.recordCheckIn(projectId, e, at, touched) ? touched : null;
+
     if (e.type === "deploy") {
       if (!e.release) return null;
       const last = this.first<{ release: string }>(
@@ -865,7 +888,14 @@ export class AccountDO
     n: number,
     fp: string | null,
     touched: Map<string, boolean>,
-    opts: { floor: FloorKind | null; severity?: Decision["level"] },
+    opts: {
+      floor: FloorKind | null;
+      severity?: Decision["level"];
+      /** Plain-words reason for a `severity` decision. */
+      reason?: string;
+      /** False: no helper diagnosis (nothing to diagnose, e.g. a job that didn't run). Default true. */
+      diagnose?: boolean;
+    },
   ): void {
     const now = this.now();
     let row = this.openProblemByKey(key);
@@ -880,7 +910,7 @@ export class AccountDO
               level: opts.severity,
               confidence: 1,
               decidedBy: "rules",
-              reason: `The app sent this with level ${opts.severity}`,
+              reason: opts.reason ?? `The app sent this with level ${opts.severity}`,
               floor: null,
             }
           : { level: "tell", confidence: 0.5, decidedBy: "rules", reason: "New problem; deciding", floor: null };
@@ -909,7 +939,7 @@ export class AccountDO
       if (decision.decidedBy === "floor" || opts.severity) {
         if (decision.level !== "log") {
           this.enqueueEscalate(id);
-          this.enqueueDiagnose(id);
+          if (opts.diagnose !== false) this.enqueueDiagnose(id);
         }
       } else {
         this.enqueue("decide", id, null, { problemId: id });
@@ -1353,6 +1383,8 @@ export class AccountDO
          AND x.state != 'resolved')`,
     );
     if (hb?.t != null) candidates.push(hb.t + this.silentAfterMs() + 1000);
+    const checkIn = this.first<{ t: number | null }>("SELECT MIN(alert_at) AS t FROM checkins WHERE paused = 0");
+    if (checkIn?.t != null) candidates.push(checkIn.t);
     let maint = Number(this.meta("next_maintenance_at") ?? 0);
     if (!maint) {
       maint = now + DAY_MS;
@@ -1371,6 +1403,7 @@ export class AccountDO
   override async alarm(): Promise<void> {
     await this.drainOutbox();
     this.checkSilent();
+    this.checkCheckIns();
     this.scheduleRecurring();
     await this.drainOutbox();
     const now = this.now();
@@ -1434,6 +1467,246 @@ export class AccountDO
         });
       }
     });
+  }
+
+  // ───────────────────────────── check-ins ─────────────────────────────
+
+  private checkInRow(projectId: string, slug: string): CheckInRow | null {
+    return this.first<CheckInRow>("SELECT * FROM checkins WHERE project_id = ? AND slug = ?", projectId, slug);
+  }
+
+  /** Sets the next expected run after `fromMs` (none while paused or unscheduled). Call inside a transaction. */
+  private rescheduleCheckIn(projectId: string, slug: string, fromMs: number): void {
+    const r = this.checkInRow(projectId, slug);
+    if (!r) return;
+    const due = r.paused === 1 ? null : nextCheckInDue(timingOf(r), fromMs, this.timeZone());
+    this.sql.exec(
+      "UPDATE checkins SET due_at = ?, alert_at = ? WHERE project_id = ? AND slug = ?",
+      due?.dueAt ?? null,
+      due?.alertAt ?? null,
+      projectId,
+      slug,
+    );
+  }
+
+  /**
+   * A scheduled job reported a run. The first report creates the check-in (with the SDK's schedule, if
+   * any); later ones keep the schedule in step unless a person edited it in the app. "ok" closes the
+   * job's open problem; "failed" opens one at once (or notes it on the open one: one page per outage).
+   * Returns false when the event can't be recorded.
+   */
+  private recordCheckIn(projectId: string, e: IngestEvent, at: number, touched: Map<string, boolean>): boolean {
+    const c = e.checkin;
+    if (!c) return false;
+    const s = c.schedule;
+    let row = this.checkInRow(projectId, c.slug);
+    if (!row) {
+      const n = this.first<{ n: number }>("SELECT COUNT(*) AS n FROM checkins WHERE project_id = ?", projectId)?.n ?? 0;
+      if (n >= MAX_CHECKINS_PER_PROJECT) {
+        console.error(JSON.stringify({ msg: "check-in limit reached; new job ignored", projectId, limit: n }));
+        return false;
+      }
+      this.sql.exec(
+        `INSERT INTO checkins (project_id, slug, name, every_s, cron, tz, grace_s, level, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        projectId,
+        c.slug,
+        scrub(s?.name ?? checkInName(c.slug), 100),
+        s?.expectEverySeconds ?? null,
+        s?.cron ?? null,
+        s?.tz ?? null,
+        s?.graceSeconds ?? null,
+        s?.level ?? "tell",
+        at,
+      );
+      this.audit_("system", "checkin.created", { projectId, slug: c.slug, scheduled: s !== undefined });
+    } else if (s && row.edited === 0) {
+      const next = {
+        name: scrub(s.name ?? row.name, 100),
+        every: s.expectEverySeconds ?? null,
+        cron: s.cron ?? null,
+        tz: s.tz ?? null,
+        grace: s.graceSeconds ?? null,
+        level: s.level ?? "tell",
+      };
+      const same =
+        next.name === row.name &&
+        next.every === row.every_s &&
+        next.cron === row.cron &&
+        next.tz === row.tz &&
+        next.grace === row.grace_s &&
+        next.level === row.level;
+      if (!same) {
+        this.sql.exec(
+          `UPDATE checkins SET name = ?, every_s = ?, cron = ?, tz = ?, grace_s = ?, level = ?
+           WHERE project_id = ? AND slug = ?`,
+          next.name,
+          next.every,
+          next.cron,
+          next.tz,
+          next.grace,
+          next.level,
+          projectId,
+          c.slug,
+        );
+        this.audit_("system", "checkin.schedule", { projectId, slug: c.slug, every: next.every, cron: next.cron });
+      }
+    }
+    this.sql.exec(
+      `UPDATE checkins SET last_at = ?, last_status = ?, last_duration_ms = ? WHERE project_id = ? AND slug = ?`,
+      at,
+      c.status,
+      c.durationMs ?? null,
+      projectId,
+      c.slug,
+    );
+    row = this.checkInRow(projectId, c.slug);
+    if (!row) return false;
+    const tz = this.timeZone();
+    const key = checkInKey(projectId, c.slug);
+    const open = this.openProblemByKey(key);
+    if (c.status === "ok") {
+      if (open) {
+        this.resolveRow(open, "system", ranText(at, tz, c.durationMs));
+        touched.set(open.id, false);
+      }
+    } else if (open) {
+      this.event_(open.id, "checkin_failed", failedRunText(at, tz, c.message), { hot: true, at });
+      if (!touched.has(open.id)) touched.set(open.id, false);
+    } else {
+      this.openOrUpdate(projectId, key, failedTitle(row.name), at, 1, null, touched, {
+        floor: null,
+        severity: row.level,
+        reason: levelReason(row.name, row.level),
+        diagnose: false,
+      });
+      const opened = this.openProblemByKey(key);
+      if (opened) this.event_(opened.id, "checkin_failed", failedRunText(at, tz, c.message), { hot: true, at });
+    }
+    this.rescheduleCheckIn(projectId, c.slug, at);
+    return true;
+  }
+
+  /**
+   * Calls a miss for every check-in whose next run is overdue past its grace: one problem per job. A job
+   * that misses again while its problem is open only gets a timeline line, never a second page.
+   */
+  checkCheckIns(): void {
+    const now = this.now();
+    const overdue = this.rows<CheckInRow>(
+      "SELECT * FROM checkins WHERE paused = 0 AND alert_at IS NOT NULL AND alert_at <= ?",
+      now,
+    );
+    if (overdue.length === 0) return;
+    const tz = this.timeZone();
+    this.tx(() => {
+      for (const r of overdue) {
+        const alertAt = r.alert_at ?? now;
+        const dueAt = r.due_at ?? alertAt;
+        const key = checkInKey(r.project_id, r.slug);
+        const open = this.openProblemByKey(key);
+        if (open) {
+          this.event_(open.id, "checkin_missed", missedAgainText(dueAt, tz, now), {
+            hot: true,
+            dedupe: `${key}:${dueAt}`,
+          });
+        } else {
+          this.openOrUpdate(r.project_id, key, missedTitle(r.name, dueAt, tz, now), now, 1, null, new Map(), {
+            floor: null,
+            severity: r.level,
+            reason: levelReason(r.name, r.level),
+            diagnose: false,
+          });
+        }
+        this.audit_("system", "checkin.missed", { projectId: r.project_id, slug: r.slug, dueAt });
+        const next = followingCheckInDue(timingOf(r), { dueAt, alertAt }, now, tz);
+        this.sql.exec(
+          "UPDATE checkins SET due_at = ?, alert_at = ? WHERE project_id = ? AND slug = ?",
+          next?.dueAt ?? null,
+          next?.alertAt ?? null,
+          r.project_id,
+          r.slug,
+        );
+      }
+    });
+  }
+
+  async listCheckIns(projectId?: string): Promise<CheckInView[]> {
+    const rows =
+      projectId === undefined
+        ? this.rows<CheckInRow>("SELECT * FROM checkins ORDER BY project_id, name, slug")
+        : this.rows<CheckInRow>("SELECT * FROM checkins WHERE project_id = ? ORDER BY name, slug", projectId);
+    const tz = this.timeZone();
+    const now = this.now();
+    return rows.map((r) =>
+      toCheckInView(r, this.openProblemByKey(checkInKey(r.project_id, r.slug))?.id ?? null, tz, now),
+    );
+  }
+
+  async setCheckIn(projectId: string, slug: string, edit: CheckInEdit, personId: string): Promise<CheckInView> {
+    const id = String(projectId).trim();
+    if (!id || id.length > 64) throw new AccountError("invalid_input", "project id must be 1-64 characters");
+    const s = CheckInSlug.safeParse(slug);
+    if (!s.success)
+      throw new AccountError("invalid_input", "check-in name must be 1-64 letters, digits, '.', '_' or '-'");
+    const e = CheckInEdit.safeParse(edit);
+    if (!e.success)
+      throw new AccountError("invalid_input", e.error.issues[0]?.message ?? "check-in does not match the schema");
+    const d = e.data;
+    const now = this.now();
+    this.tx(() => {
+      const row = this.checkInRow(id, s.data);
+      if (!row) {
+        const n = this.first<{ n: number }>("SELECT COUNT(*) AS n FROM checkins WHERE project_id = ?", id)?.n ?? 0;
+        if (n >= MAX_CHECKINS_PER_PROJECT) {
+          throw new AccountError("invalid_input", `an app can have at most ${MAX_CHECKINS_PER_PROJECT} check-ins`);
+        }
+      }
+      this.sql.exec(
+        `INSERT INTO checkins (project_id, slug, name, every_s, cron, tz, grace_s, level, edited, paused, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+         ON CONFLICT(project_id, slug) DO UPDATE SET name = excluded.name, every_s = excluded.every_s,
+           cron = excluded.cron, tz = excluded.tz, grace_s = excluded.grace_s, level = excluded.level,
+           edited = 1, paused = excluded.paused`,
+        id,
+        s.data,
+        scrub(d.name ?? row?.name ?? checkInName(s.data), 100),
+        d.expectEverySeconds ?? null,
+        d.cron ?? null,
+        d.tz ?? null,
+        d.graceSeconds ?? null,
+        d.level ?? row?.level ?? "tell",
+        d.paused ? 1 : 0,
+        now,
+      );
+      // Counted from the last run; a job that never ran is counted from now.
+      this.rescheduleCheckIn(id, s.data, row?.last_at ?? now);
+      this.audit_(personId, "checkin.edited", {
+        projectId: id,
+        slug: s.data,
+        every: d.expectEverySeconds ?? null,
+        cron: d.cron ?? null,
+        level: d.level ?? null,
+        paused: d.paused ?? false,
+      });
+    });
+    await this.afterCommit();
+    const view = (await this.listCheckIns(id)).find((v) => v.slug === s.data);
+    if (!view) throw new AccountError("not_found", `check-in ${s.data} not found`);
+    return view;
+  }
+
+  async removeCheckIn(projectId: string, slug: string, personId: string): Promise<void> {
+    const s = CheckInSlug.safeParse(slug);
+    const row = s.success ? this.checkInRow(String(projectId), s.data) : null;
+    if (!row) throw new AccountError("not_found", `check-in ${String(slug).slice(0, 64)} not found`);
+    this.tx(() => {
+      this.sql.exec("DELETE FROM checkins WHERE project_id = ? AND slug = ?", row.project_id, row.slug);
+      const open = this.openProblemByKey(checkInKey(row.project_id, row.slug));
+      if (open) this.resolveRow(open, personId, `Stopped watching ${row.name}.`);
+      this.audit_(personId, "checkin.removed", { projectId: row.project_id, slug: row.slug });
+    });
+    await this.scheduleAlarm();
   }
 
   private pruneExpired(): void {
