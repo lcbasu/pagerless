@@ -12,6 +12,7 @@ const cfg: SeedConfig = {
   twilio: { accountSid: "AC1", authToken: "twilio-token-value", from: "+15005550006" },
   pushBridgeDeviceToken: "sim",
   canary: { ackUrl: "http://localhost:8790/canary/ack", ackSecret: "ack-secret-value" },
+  timeZone: "Asia/Kolkata",
 };
 
 type Rec = Record<string, unknown>;
@@ -28,6 +29,7 @@ function fakeApi() {
       channels: Rec[];
       secrets: Map<string, string>;
       preset: string | null;
+      timeZone?: string;
       connections: Rec[];
       keys: string[];
     }
@@ -83,6 +85,10 @@ function fakeApi() {
       a.people = a.people.filter((p) => p.id !== put[1]).concat({ ...body, id: put[1] });
       return Response.json(body);
     }
+    if (route === "PUT /v1/settings") {
+      a.timeZone = String(body.timeZone);
+      return Response.json({ timeZone: a.timeZone });
+    }
     if (route === "POST /v1/rules/preset") {
       a.preset = String(body.preset);
       return Response.json({ rules: [] });
@@ -132,6 +138,7 @@ describe("seed", () => {
     const maya = api.accounts.get(MAYA.email);
     expect(maya?.projects).toEqual([{ id: expect.any(String), name: "Maya's Shop" }]);
     expect(maya?.preset).toBe("balanced");
+    expect(maya?.timeZone).toBe("Asia/Kolkata");
     expect(maya?.people).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ email: MAYA.email, role: "owner", order: 0 }),
