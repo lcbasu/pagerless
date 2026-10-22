@@ -1,14 +1,21 @@
 import {
+  type AccountAlertsApi,
+  AccountError,
+  type AccountProblemsApi,
+  type AccountStatusApi,
   type Action,
   ActionNotReportable,
   type ActionResult,
+  type AlertSettings,
   type ApprovalChallenge,
   type ApprovalProof,
   type AskHumanInput,
   type AuditEntry,
   type Channel,
+  type DeliveryRecord,
   type Diagnosis,
   evaluatePolicy,
+  type HeartbeatStatus,
   type HumanAnswer,
   type HumanQuestion,
   type IngestResult,
@@ -17,11 +24,13 @@ import {
   type PolicyRule,
   PRESETS,
   type Problem,
+  type ProblemDetail,
   type ProblemRate,
   type ProblemSignal,
   type ProblemState,
   type ProposeActionInput,
   QuestionClosed,
+  type TimelineItem,
   type WeekStats,
   whyNotReportable,
 } from "@pagerless/schema";
@@ -40,7 +49,7 @@ const HASH = "0".repeat(64);
  * In-memory AccountApi & AgentLoopApi for tests of the MCP server (and api's /mcp mount).
  * Policy is the real `evaluatePolicy`; audit entries are recorded but not hash-chained.
  */
-export class FakeAccount implements AgentAccount {
+export class FakeAccount implements AgentAccount, AccountProblemsApi, AccountAlertsApi, AccountStatusApi {
   problems = new Map<string, Problem>();
   signals = new Map<string, ProblemSignal>();
   actions = new Map<string, Action>();
@@ -115,6 +124,7 @@ export class FakeAccount implements AgentAccount {
     const next: Problem = { ...p, state: "resolved", resolvedAt: this.now(), summary };
     this.problems.set(p.id, next);
     this.write(actor, "problem.resolved", { problemId, summary });
+    this.note(problemId, `Resolved: ${summary}`);
     return next;
   }
   async getProblemRate(problemId: string, windowS: number): Promise<ProblemRate> {
@@ -156,6 +166,7 @@ export class FakeAccount implements AgentAccount {
       kind: action.kind,
       policy: action.policy,
     });
+    this.note(action.problemId, `Fix proposed: ${action.title}`);
     return action;
   }
   async getAction(id: string): Promise<Action | null> {
@@ -172,6 +183,7 @@ export class FakeAccount implements AgentAccount {
     };
     this.actions.set(a.id, next);
     this.write(personId, "action.approved", { actionId });
+    this.note(a.problemId, `Approved by ${personId}: ${a.title}`);
     return next;
   }
   async reject(actionId: string, personId: string): Promise<Action> {
@@ -179,7 +191,81 @@ export class FakeAccount implements AgentAccount {
     const next: Action = { ...a, state: "rejected", updatedAt: this.now() };
     this.actions.set(a.id, next);
     this.write(personId, "action.rejected", { actionId });
+    this.note(a.problemId, `${personId} turned down: ${a.title}`);
     return next;
+  }
+
+  // ── AccountProblemsApi / AccountAlertsApi / AccountStatusApi (in-memory) ──
+
+  /** Per-problem timeline, written at the source like AccountDO's problem_events. */
+  timelines = new Map<string, TimelineItem[]>();
+  /** First ok delivery per problem. */
+  pagedAt = new Map<string, number>();
+  deliveries: Array<DeliveryRecord & { problemId: string }> = [];
+  alertSettings: AlertSettings = {
+    quietHours: null,
+    wakeFor: ["Payments down", "App down", "App keeps crashing", "Server errors"],
+    morningSummary: null,
+  };
+  beats: HeartbeatStatus[] = [];
+
+  note(problemId: string, text: string, hot = false): void {
+    const list = this.timelines.get(problemId) ?? [];
+    list.push({ at: this.now(), text: text.slice(0, 300), hot });
+    this.timelines.set(problemId, list);
+  }
+
+  async handleProblem(problemId: string, personId: string): Promise<{ problem: Problem; actions: Action[] }> {
+    const p = this.must(this.problems.get(problemId), problemId);
+    if (p.state === "resolved") throw new AccountError("invalid_state", "problem is already resolved");
+    const rejected: Action[] = [];
+    for (const a of await this.listActions(problemId)) {
+      if (a.state === "proposed" || a.state === "awaiting_approval") rejected.push(await this.reject(a.id, personId));
+    }
+    const problem: Problem =
+      p.ackedAt === null
+        ? { ...p, state: p.state === "open" ? "acked" : p.state, ackedAt: this.now(), ackedBy: personId }
+        : p;
+    this.problems.set(p.id, problem);
+    this.write(personId, "problem.handled", { problemId, rejected: rejected.map((a) => a.id) });
+    this.note(problemId, `${personId} will handle it`);
+    return { problem, actions: rejected };
+  }
+  async listActions(problemId: string): Promise<Action[]> {
+    return [...this.actions.values()]
+      .filter((a) => a.problemId === problemId)
+      .sort((a, b) => a.createdAt - b.createdAt);
+  }
+  async problemTimeline(problemId: string, limit = 100): Promise<TimelineItem[]> {
+    return (this.timelines.get(problemId) ?? []).slice(-limit);
+  }
+  async problemDetail(problemId: string, timelineLimit?: number): Promise<ProblemDetail | null> {
+    const problem = this.problems.get(problemId);
+    if (!problem) return null;
+    return {
+      problem,
+      actions: await this.listActions(problemId),
+      timeline: await this.problemTimeline(problemId, timelineLimit),
+      pagedAt: this.pagedAt.get(problemId) ?? null,
+    };
+  }
+  async recordDelivery(problemId: string, d: DeliveryRecord): Promise<void> {
+    this.must(this.problems.get(problemId), problemId);
+    this.deliveries.push({ ...d, problemId });
+    const first = this.pagedAt.get(problemId);
+    if (d.ok && (first === undefined || d.at < first)) this.pagedAt.set(problemId, d.at);
+    this.note(problemId, `${d.ok ? "Paged" : "Couldn't reach"} ${d.personId} by ${d.channelKind}`, true);
+  }
+  async getAlertSettings(): Promise<AlertSettings> {
+    return this.alertSettings;
+  }
+  async setAlertSettings(s: AlertSettings, personId: string): Promise<AlertSettings> {
+    this.alertSettings = s;
+    this.write(personId, "settings.alerts", {});
+    return s;
+  }
+  async heartbeatStatus(): Promise<HeartbeatStatus[]> {
+    return this.beats;
   }
   async setActionState(actionId: string, state: Action["state"], result?: Action["result"]): Promise<Action> {
     const a = this.must(this.actions.get(actionId), actionId);
