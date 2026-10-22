@@ -1,0 +1,187 @@
+import { env, introspectWorkflowInstance } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import type { EscalateResult } from "../src/index.js";
+import { account, channel, maya, problem, sam, seed, team, uid } from "./fixtures.js";
+
+async function start(accountId: string, problemId: string, id = uid("esc")) {
+  return { id, create: () => env.ESCALATE.create({ id, params: { accountId, problemId } }) };
+}
+
+const sendsOf = async (accountId: string) =>
+  (await account(accountId).state()).deliveries.map((d) => `${d.personId}:${d.kind}:${d.ok ? "ok" : "fail"}`);
+
+describe("EscalateWorkflow", () => {
+  it("stops as soon as the first person acks: one push, no call, no backup", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    await seed(acc, { problem: problem(prb), ...team(), script: { ackAfterSends: 1 } });
+    const run = await start(acc, prb);
+    await using wf = await introspectWorkflowInstance(env.ESCALATE, run.id);
+    await wf.modify(async (m) => {
+      await m.disableSleeps();
+    });
+    await run.create();
+    await wf.waitForStatus("complete");
+
+    const out = (await wf.getOutput()) as EscalateResult;
+    expect(out.outcome).toBe("handled");
+    expect(await sendsOf(acc)).toEqual(["per_maya:push_ios:ok"]);
+  });
+
+  it("stops before the call when the check step sees an ack (mockStepResult)", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    await seed(acc, { problem: problem(prb), ...team() });
+    const run = await start(acc, prb);
+    await using wf = await introspectWorkflowInstance(env.ESCALATE, run.id);
+    await wf.modify(async (m) => {
+      await m.disableSleeps();
+      await m.mockStepResult(
+        { name: "check:0:call" },
+        { id: prb, state: "acked", level: "wake", title: "Payments stopped", what: null },
+      );
+    });
+    await run.create();
+    await wf.waitForStatus("complete");
+
+    expect(((await wf.getOutput()) as EscalateResult).outcome).toBe("handled");
+    expect(await sendsOf(acc)).toEqual(["per_maya:push_ios:ok"]);
+  });
+
+  it("ignored problem: push then exactly one call to each person, in order", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    await seed(acc, { problem: problem(prb), ...team() });
+    const run = await start(acc, prb);
+    await using wf = await introspectWorkflowInstance(env.ESCALATE, run.id);
+    await wf.modify(async (m) => {
+      await m.disableSleeps();
+    });
+    await run.create();
+    await wf.waitForStatus("complete");
+
+    const out = (await wf.getOutput()) as EscalateResult;
+    expect(out.outcome).toBe("exhausted");
+    expect(await sendsOf(acc)).toEqual([
+      "per_maya:push_ios:ok",
+      "per_maya:call:ok",
+      "per_sam:push_ios:ok",
+      "per_sam:call:ok",
+    ]);
+    const calls = out.sends.filter((s) => s.kind === "call");
+    expect(calls.map((c) => c.personId)).toEqual([maya.id, sam.id]);
+
+    const st = await account(acc).state();
+    expect(st.deliveries[0]?.body).toContain("We'll call you in 5 min");
+    expect(st.deliveries[2]?.body).toContain("Maya hasn't answered");
+  });
+
+  it("every channel failing for a person jumps straight to the next person, without waiting", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    await seed(acc, {
+      problem: problem(prb),
+      ...team(),
+      script: { failChannels: ["chn_maya_push", "chn_maya_call"], ackAfterSends: 1 },
+    });
+    const run = await start(acc, prb);
+    await using wf = await introspectWorkflowInstance(env.ESCALATE, run.id);
+    // Only Sam's waits are skipped. If Maya's failures triggered a 300 s wait, this test would time out.
+    await wf.modify(async (m) => {
+      await m.disableSleeps([{ name: "wait:1:push" }, { name: "wait:1:call" }]);
+    });
+    await run.create();
+    await wf.waitForStatus("complete");
+
+    expect(((await wf.getOutput()) as EscalateResult).outcome).toBe("handled");
+    expect(await sendsOf(acc)).toEqual(["per_maya:push_ios:fail", "per_maya:call:fail", "per_sam:push_ios:ok"]);
+  });
+
+  it("a failed push makes the call happen now (louder, never quieter)", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    await seed(acc, {
+      problem: problem(prb),
+      ...team(),
+      script: { failChannels: ["chn_maya_push"], ackAfterSends: 1 },
+    });
+    const run = await start(acc, prb);
+    await using wf = await introspectWorkflowInstance(env.ESCALATE, run.id);
+    await wf.modify(async (m) => {
+      await m.disableSleeps([{ name: "wait:0:call" }]);
+    });
+    await run.create();
+    await wf.waitForStatus("complete");
+    expect(await sendsOf(acc)).toEqual(["per_maya:push_ios:fail", "per_maya:call:ok"]);
+  });
+
+  it("does nothing for a problem already acked, fixing or resolved", async () => {
+    for (const state of ["acked", "fixing", "resolved"] as const) {
+      const acc = uid("acc");
+      const prb = uid("prb");
+      await seed(acc, { problem: problem(prb, "wake", state), ...team() });
+      const run = await start(acc, prb);
+      await using wf = await introspectWorkflowInstance(env.ESCALATE, run.id);
+      await run.create();
+      await wf.waitForStatus("complete");
+      expect(((await wf.getOutput()) as EscalateResult).outcome).toBe("handled");
+      expect(await sendsOf(acc)).toEqual([]);
+    }
+  });
+
+  it("tell: messages the first person on non-call channels only, plus shared channels, then stops", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const { people, channels } = team();
+    await seed(acc, {
+      problem: problem(prb, "tell"),
+      people,
+      channels: [...channels, channel("chn_slack", null, "slack", ["tell"])],
+    });
+    const run = await start(acc, prb);
+    await using wf = await introspectWorkflowInstance(env.ESCALATE, run.id);
+    await run.create();
+    await wf.waitForStatus("complete");
+
+    expect(((await wf.getOutput()) as EscalateResult).outcome).toBe("told");
+    expect(await sendsOf(acc)).toEqual(["per_maya:push_ios:ok", "per_maya:slack:ok"]);
+    const st = await account(acc).state();
+    expect(st.deliveries.every((d) => d.level === "tell")).toBe(true);
+  });
+
+  it("tell in quiet hours waits until they end, then sends if still open", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    // Quiet all day except one minute; the sleep is skipped below.
+    const quiet = { quietStart: "00:00", quietEnd: "23:59", tz: "UTC" };
+    const now = new Date();
+    now.setUTCHours(12, 0, 0, 0);
+    await seed(acc, {
+      problem: problem(prb, "tell"),
+      people: [maya],
+      channels: [channel("chn_maya_push", maya.id, "push_ios", ["tell"], quiet)],
+    });
+    const run = await start(acc, prb);
+    await using wf = await introspectWorkflowInstance(env.ESCALATE, run.id);
+    await wf.modify(async (m) => {
+      await m.mockStepResult({ name: "clock:0" }, now.getTime());
+      await m.disableSleeps();
+    });
+    await run.create();
+    await wf.waitForStatus("complete");
+
+    expect(await sendsOf(acc)).toEqual(["per_maya:push_ios:ok"]);
+  });
+
+  it("log level sends nothing", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    await seed(acc, { problem: problem(prb, "log"), ...team() });
+    const run = await start(acc, prb);
+    await using wf = await introspectWorkflowInstance(env.ESCALATE, run.id);
+    await run.create();
+    await wf.waitForStatus("complete");
+    expect(((await wf.getOutput()) as EscalateResult).outcome).toBe("logged");
+    expect(await sendsOf(acc)).toEqual([]);
+  });
+});

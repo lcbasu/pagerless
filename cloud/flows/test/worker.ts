@@ -1,0 +1,247 @@
+import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import {
+  type Action,
+  type Channel,
+  type Connector,
+  type ConnectorContext,
+  type DeliveryRequest,
+  type DeliveryResult,
+  NotSupported,
+  type Person,
+  type Problem,
+  type ProblemRate,
+  type Version,
+  type WeekStats,
+} from "@pagerless/schema";
+import { createFlows, type FlowsEnv } from "../src/index.js";
+
+/**
+ * Test worker: the real Workflow classes, wired to in-memory fakes of the contract.
+ * - FakeAccount: AccountApi subset the flows call, plus test hooks (seed, state).
+ * - FakeDeliver: DeliverApi over a service binding; records into FakeAccount, fails scripted channels.
+ * - FakeHost: a tiny Vercel-like host over HTTP; the fake connector talks to it through ctx.fetch.
+ */
+
+export type Script = {
+  /** Channel IDs whose delivery fails. */
+  failChannels?: string[];
+  /** Ack the problem (by the person reached) after this many successful deliveries. */
+  ackAfterSends?: number;
+  /** getProblemRate returns these counts in order (last one repeats). */
+  rates?: number[];
+  stats?: WeekStats;
+};
+
+export type Seed = {
+  problem: Problem;
+  people: Person[];
+  channels: Channel[];
+  action?: Action;
+  script?: Script;
+};
+
+export type State = Seed & {
+  deliveries: Array<{
+    personId: string;
+    channelId: string;
+    kind: Channel["kind"];
+    level: string;
+    title: string;
+    body: string;
+    ok: boolean;
+  }>;
+  actionStates: Action["state"][];
+  rateCalls: number;
+  reopened: string[];
+  resolved: string[];
+};
+
+export class FakeAccount extends DurableObject {
+  private async load(): Promise<State> {
+    const s = await this.ctx.storage.get<State>("s");
+    if (!s) throw new Error("FakeAccount not seeded");
+    return s;
+  }
+  private save(s: State) {
+    return this.ctx.storage.put("s", s);
+  }
+
+  async seed(seed: Seed): Promise<void> {
+    await this.save({ ...seed, deliveries: [], actionStates: [], rateCalls: 0, reopened: [], resolved: [] });
+  }
+  async state(): Promise<State> {
+    return this.load();
+  }
+
+  async getProblem(id: string): Promise<Problem | null> {
+    const s = await this.load();
+    return s.problem.id === id ? s.problem : null;
+  }
+  async listPeople(): Promise<Person[]> {
+    return (await this.load()).people;
+  }
+  async listChannels(): Promise<Channel[]> {
+    return (await this.load()).channels;
+  }
+  async ack(problemId: string, personId: string): Promise<Problem> {
+    const s = await this.load();
+    if (s.problem.id !== problemId) throw new Error("no problem");
+    s.problem = { ...s.problem, state: "acked", ackedBy: personId, ackedAt: Date.now() };
+    await this.save(s);
+    return s.problem;
+  }
+  async resolve(problemId: string, _actor: string, summary: string): Promise<Problem> {
+    const s = await this.load();
+    s.problem = { ...s.problem, state: "resolved", resolvedAt: Date.now(), summary };
+    s.resolved.push(problemId);
+    await this.save(s);
+    return s.problem;
+  }
+  async reopen(problemId: string, _actor: string, reason: string): Promise<Problem> {
+    const s = await this.load();
+    s.problem = { ...s.problem, state: "open", ackedAt: null, ackedBy: null };
+    s.reopened.push(`${problemId}: ${reason}`);
+    await this.save(s);
+    return s.problem;
+  }
+  async getAction(id: string): Promise<Action | null> {
+    const s = await this.load();
+    return s.action?.id === id ? s.action : null;
+  }
+  async setActionState(actionId: string, state: Action["state"], result?: Action["result"]): Promise<Action> {
+    const s = await this.load();
+    if (!s.action || s.action.id !== actionId) throw new Error("no action");
+    s.action = { ...s.action, state, result: result ?? s.action.result };
+    s.actionStates.push(state);
+    // Mirrors core: a running fix owns the problem, so escalation stops.
+    if (state === "running") s.problem = { ...s.problem, state: "fixing" };
+    await this.save(s);
+    return s.action;
+  }
+  async getProblemRate(problemId: string, windowS: number): Promise<ProblemRate> {
+    const s = await this.load();
+    const rates = s.script?.rates ?? [0];
+    const count = rates[Math.min(s.rateCalls, rates.length - 1)] ?? 0;
+    s.rateCalls += 1;
+    await this.save(s);
+    return { problemId, windowS, count, perMinute: (count * 60) / windowS, at: Date.now() };
+  }
+  async weekStats(fromMs: number, toMs: number): Promise<WeekStats> {
+    const s = await this.load();
+    return s.script?.stats ?? { fromMs, toMs, problems: 0, fixedByHelper: 0, told: 0, neededYou: 0, humanSeconds: 0 };
+  }
+
+  /** Called by FakeDeliver. */
+  async recordDelivery(req: DeliveryRequest): Promise<DeliveryResult> {
+    const s = await this.load();
+    const ok = !(s.script?.failChannels ?? []).includes(req.channel.id);
+    s.deliveries.push({
+      personId: req.person.id,
+      channelId: req.channel.id,
+      kind: req.channel.kind,
+      level: req.level,
+      title: req.title,
+      body: req.body,
+      ok,
+    });
+    const okCount = s.deliveries.filter((d) => d.ok).length;
+    if (
+      ok &&
+      s.script?.ackAfterSends !== undefined &&
+      okCount >= s.script.ackAfterSends &&
+      s.problem.state === "open"
+    ) {
+      s.problem = { ...s.problem, state: "acked", ackedBy: req.person.id, ackedAt: Date.now() };
+    }
+    await this.save(s);
+    return ok
+      ? { ok: true, providerId: `fake_${s.deliveries.length}`, at: Date.now() }
+      : { ok: false, error: "channel revoked", at: Date.now() };
+  }
+}
+
+type TestEnv = FlowsEnv & { HOST: DurableObjectNamespace };
+
+export class FakeDeliver extends WorkerEntrypoint<TestEnv> {
+  async send(req: DeliveryRequest): Promise<DeliveryResult> {
+    const stub = this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(req.accountId)) as unknown as FakeAccount;
+    return stub.recordDelivery(req);
+  }
+}
+
+type HostState = { versions: Version[]; calls: string[]; replicas: number };
+
+/** One fake host per resource (DO named by resource). Requires the test token. */
+export class FakeHost extends DurableObject {
+  override async fetch(req: Request): Promise<Response> {
+    if (req.headers.get("authorization") !== "Bearer tok-test") return new Response("unauthorized", { status: 401 });
+    const url = new URL(req.url);
+    const s = (await this.ctx.storage.get<HostState>("h")) ?? {
+      versions: [
+        { id: "v1", createdAt: 1000, label: "3:01 update", live: false },
+        { id: "v2", createdAt: 2000, label: "3:08 update", live: true },
+      ],
+      calls: [],
+      replicas: 1,
+    };
+    let body: unknown = { ok: true, detail: "done" };
+    if (url.pathname === "/versions") body = s.versions;
+    else if (url.pathname === "/undo") {
+      const to = url.searchParams.get("to");
+      s.calls.push(`undo:${to}`);
+      s.versions = s.versions.map((v) => ({ ...v, live: v.id === to }));
+    } else if (url.pathname === "/restart") s.calls.push("restart");
+    else if (url.pathname === "/scale") {
+      const f = Number(url.searchParams.get("factor"));
+      s.calls.push(`scale:${f}`);
+      s.replicas *= f;
+    } else if (url.pathname === "/state") body = s;
+    await this.ctx.storage.put("h", s);
+    return Response.json(body);
+  }
+}
+
+async function hostCall<T>(ctx: ConnectorContext, path: string, resource: string, q = ""): Promise<T> {
+  const res = await ctx.fetch(`https://fake-host.test${path}?resource=${encodeURIComponent(resource)}${q}`, {
+    method: path === "/versions" ? "GET" : "POST",
+    headers: { authorization: `Bearer ${ctx.accessToken}` },
+  });
+  if (!res.ok) throw new Error(`fake host ${res.status}`);
+  return (await res.json()) as T;
+}
+
+const fakeConnector: Connector = {
+  hostId: "fake",
+  capabilities: { undo: true, restart: true, scale: true, events: false },
+  listVersions: (ctx, r) => hostCall<Version[]>(ctx, "/versions", r),
+  undo: (ctx, r, to) => hostCall(ctx, "/undo", r, `&to=${encodeURIComponent(to)}`),
+  restart: (ctx, r) => hostCall(ctx, "/restart", r),
+  scale: (ctx, r, f) => hostCall(ctx, "/scale", r, `&factor=${f}`),
+};
+
+const unsupported = (op: string) => () => Promise.reject(new NotSupported("lovable", op));
+const noApiConnector: Connector = {
+  hostId: "lovable",
+  capabilities: { undo: false, restart: false, scale: false, events: false },
+  listVersions: unsupported("listVersions"),
+  undo: unsupported("undo"),
+  restart: unsupported("restart"),
+  scale: unsupported("scale"),
+};
+
+const testConnectors = new Map([fakeConnector, noApiConnector].map((c) => [c.hostId, c]));
+
+export const { EscalateWorkflow, FixWorkflow, DigestWorkflow } = createFlows((env) => ({
+  getConnector: (hostId) => testConnectors.get(hostId),
+  // Route the connector's HTTP to the FakeHost DO for the resource.
+  fetch: async (input, init) => {
+    const req = new Request(input, init);
+    const resource = new URL(req.url).searchParams.get("resource") ?? "default";
+    const ns = (env as TestEnv).HOST;
+    return ns.get(ns.idFromName(resource)).fetch(req);
+  },
+}));
+
+export default {
+  fetch: () => new Response("pagerless flows test worker"),
+};

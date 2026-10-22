@@ -1,0 +1,183 @@
+import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
+import type { Channel, DeliveryRequest, EscalateParams, Level, Person, Problem } from "@pagerless/schema";
+import { appUrl, errorText, escalateStepS, type FlowDeps, type FlowsEnv } from "./env.js";
+import {
+  channelsFor,
+  escalationOrder,
+  isHandled,
+  type Message,
+  messages,
+  type ProblemView,
+  quietUntil,
+} from "./plan.js";
+
+export type SendRecord = { personId: string; channelId: string; kind: Channel["kind"]; ok: boolean; error?: string };
+
+export type EscalateOutcome =
+  /** A human acked, the helper is fixing, or it was resolved. */
+  | "handled"
+  /** Every person was reached and nobody answered. */
+  | "exhausted"
+  /** Every channel for every person failed. */
+  | "unreachable"
+  /** "tell" delivered to someone. */
+  | "told"
+  /** Level "log": nothing to send. */
+  | "logged"
+  /** Nobody to escalate to. */
+  | "no_people";
+
+export type EscalateResult = { outcome: EscalateOutcome; sends: SendRecord[] };
+
+type Loaded = { problem: ProblemView | null; people: Person[]; channels: Channel[] };
+
+/** Reads are idempotent: retry fast. */
+const READ: WorkflowStepConfig = {
+  retries: { limit: 4, delay: "2 seconds", backoff: "exponential" },
+  timeout: "30 seconds",
+};
+/** A send that throws (transport) is retried a little, then counted as failed so escalation moves on. */
+const SEND: WorkflowStepConfig = {
+  retries: { limit: 2, delay: "2 seconds", backoff: "constant" },
+  timeout: "45 seconds",
+};
+
+export function viewOf(p: Problem): ProblemView {
+  return {
+    id: p.id,
+    state: p.state,
+    level: p.decision.level,
+    title: p.title,
+    what: p.diagnosis?.what ?? null,
+  };
+}
+
+export async function runEscalate(
+  env: FlowsEnv,
+  deps: FlowDeps,
+  event: Readonly<WorkflowEvent<EscalateParams>>,
+  step: WorkflowStep,
+): Promise<EscalateResult> {
+  const { accountId, problemId } = event.payload;
+  const account = () => deps.account(env, accountId);
+  const stepS = escalateStepS(env);
+  const sends: SendRecord[] = [];
+
+  const loaded = await step.do<Loaded>("load", READ, async () => {
+    const a = account();
+    const [p, people, channels] = await Promise.all([a.getProblem(problemId), a.listPeople(), a.listChannels()]);
+    return { problem: p ? viewOf(p) : null, people, channels };
+  });
+  if (isHandled(loaded.problem)) return { outcome: "handled", sends };
+  // Safe: isHandled(null) is true, so problem is non-null here.
+  const problem = loaded.problem as ProblemView;
+  if (problem.level === "log") return { outcome: "logged", sends };
+
+  const people = escalationOrder(loaded.people);
+  if (people.length === 0) return { outcome: "no_people", sends };
+
+  const check = (name: string) =>
+    step.do<ProblemView | null>(`check:${name}`, READ, async () => {
+      const p = await account().getProblem(problemId);
+      return p ? viewOf(p) : null;
+    });
+
+  const sendOne = async (name: string, person: Person, channel: Channel, msg: Message, level: Level) => {
+    const req: DeliveryRequest = {
+      accountId,
+      problemId,
+      level,
+      person,
+      channel,
+      title: msg.title,
+      body: msg.body,
+      buttons: channel.kind === "call" ? [] : ["ack", "open"],
+      deepLink: `${appUrl(env)}/problems/${encodeURIComponent(problemId)}`,
+    };
+    let rec: SendRecord;
+    try {
+      const r = await step.do(`send:${name}:${channel.id}`, SEND, async () => {
+        const res = await deps.deliver(env).send(req);
+        return { ok: res.ok === true, error: res.ok ? null : (res.error ?? "delivery failed") };
+      });
+      rec = { personId: person.id, channelId: channel.id, kind: channel.kind, ok: r.ok };
+      if (r.error) rec.error = r.error;
+    } catch (e) {
+      rec = { personId: person.id, channelId: channel.id, kind: channel.kind, ok: false, error: errorText(e) };
+    }
+    sends.push(rec);
+    return rec.ok;
+  };
+
+  /** Sends on every channel; true if at least one delivered. */
+  const sendAll = async (name: string, person: Person, chans: Channel[], msg: Message, level: Level) => {
+    let any = false;
+    for (const c of chans) {
+      if (await sendOne(name, person, c, msg, level)) any = true;
+    }
+    return any;
+  };
+
+  if (problem.level === "tell") return runTell(problem, people, loaded.channels, step, deps, check, sendAll, sends);
+
+  // Wake: for each person in order, push, wait, call, wait, then the next person.
+  const missed: Person[] = [];
+  for (const [i, person] of people.entries()) {
+    const first = i === 0;
+    if (!first && isHandled(await check(`${i}:push`))) return { outcome: "handled", sends };
+    const pushMsg = first ? messages.wakePush(problem, stepS) : messages.backupPush(problem, missed);
+    const pushChans = channelsFor(loaded.channels, person, "wake", { includeShared: first, calls: false });
+    const pushed = await sendAll(`${i}:push`, person, pushChans, pushMsg, "wake");
+
+    // Louder, never quieter: if the push reached nobody, call now instead of waiting.
+    if (pushed) {
+      await step.sleep(`wait:${i}:push`, stepS * 1000);
+      if (isHandled(await check(`${i}:call`))) return { outcome: "handled", sends };
+    }
+    const callMsg = first ? messages.wakeCall(problem) : messages.backupCall(problem, missed);
+    const callChans = channelsFor(loaded.channels, person, "wake", { includeShared: false, calls: true });
+    const called = await sendAll(`${i}:call`, person, callChans, callMsg, "wake");
+    missed.push(person);
+
+    // If the call failed too, the next person hears now. Otherwise give this person one step to answer.
+    if (called && i < people.length - 1) {
+      await step.sleep(`wait:${i}:call`, stepS * 1000);
+    }
+  }
+  if (!sends.some((s) => s.ok)) return { outcome: "unreachable", sends };
+  return { outcome: isHandled(await check("final")) ? "handled" : "exhausted", sends };
+}
+
+async function runTell(
+  problem: ProblemView,
+  people: Person[],
+  channels: Channel[],
+  step: WorkflowStep,
+  deps: FlowDeps,
+  check: (name: string) => Promise<ProblemView | null>,
+  sendAll: (name: string, person: Person, chans: Channel[], msg: Message, level: Level) => Promise<boolean>,
+  sends: SendRecord[],
+): Promise<EscalateResult> {
+  const msg = messages.tell(problem);
+  for (const [i, person] of people.entries()) {
+    const chans = channelsFor(channels, person, "tell", { includeShared: i === 0, calls: false });
+    if (chans.length === 0) continue;
+    const now = await step.do(`clock:${i}`, async () => deps.now());
+    const deferred = new Map<number, Channel[]>();
+    const nowChans: Channel[] = [];
+    for (const c of chans) {
+      const until = quietUntil(c.config, now);
+      if (until === null) nowChans.push(c);
+      else deferred.set(until, [...(deferred.get(until) ?? []), c]);
+    }
+    let delivered = nowChans.length > 0 && (await sendAll(`${i}:tell`, person, nowChans, msg, "tell"));
+    for (const until of [...deferred.keys()].sort((a, b) => a - b)) {
+      await step.sleepUntil(`quiet:${i}:${until}`, until);
+      if (isHandled(await check(`${i}:quiet:${until}`))) return { outcome: "handled", sends };
+      if (await sendAll(`${i}:tell:${until}`, person, deferred.get(until) ?? [], msg, "tell")) delivered = true;
+    }
+    // Every channel for this person failed: the next person hears instead.
+    if (delivered) return { outcome: "told", sends };
+  }
+  return { outcome: sends.some((s) => s.ok) ? "told" : "unreachable", sends };
+}

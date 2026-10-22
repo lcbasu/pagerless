@@ -1,0 +1,186 @@
+import { env, introspectWorkflow, introspectWorkflowInstance } from "cloudflare:test";
+import { WorkflowIds } from "@pagerless/schema";
+import { describe, expect, it } from "vitest";
+import { release } from "../src/env.js";
+import type { EscalateResult, FixResult } from "../src/index.js";
+import { account, action, hostState, problem, seed, team, uid } from "./fixtures.js";
+
+async function runFix(acc: string, prb: string, act: string) {
+  const id = WorkflowIds.fix(act);
+  const wf = await introspectWorkflowInstance(env.FIX, id);
+  await wf.modify(async (m) => {
+    await m.disableSleeps();
+  });
+  release(await env.FIX.create({ id, params: { accountId: acc, problemId: prb, actionId: act } }));
+  await wf.waitForStatus("complete");
+  const out = (await wf.getOutput()) as FixResult;
+  await wf.dispose();
+  return out;
+}
+
+describe("FixWorkflow", () => {
+  it("approved undo: goes back to the previous update, verifies, resolves the problem", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const act = uid("act");
+    const a = action(act, prb);
+    await seed(acc, { problem: problem(prb, "wake", "acked"), ...team(), action: a, script: { rates: [3, 0, 0] } });
+
+    const out = await runFix(acc, prb, act);
+
+    expect(out.outcome).toBe("done");
+    expect(out.rates).toEqual([3, 0, 0]);
+    const st = await account(acc).state();
+    expect(st.actionStates).toEqual(["running", "verifying", "done"]);
+    expect(st.action?.result?.ok).toBe(true);
+    expect(st.problem.state).toBe("resolved");
+    expect(st.problem.summary).toContain('Undo the 3:08 update: worked. Went back to "3:01 update".');
+    expect(st.reopened).toEqual([]);
+    expect((await hostState(a.target?.resource ?? "")).calls).toEqual(["undo:v1"]);
+  });
+
+  it("verify fails: puts the update back, marks reverted, reopens and escalates", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const act = uid("act");
+    const a = action(act, prb, { policy: "alone", state: "proposed", approval: null });
+    await seed(acc, { problem: problem(prb, "wake", "fixing"), ...team(), action: a, script: { rates: [9, 7, 5] } });
+    await using escalations = await introspectWorkflow(env.ESCALATE);
+    await escalations.modifyAll(async (m) => {
+      await m.disableSleeps();
+    });
+
+    const out = await runFix(acc, prb, act);
+
+    expect(out.outcome).toBe("reverted");
+    const st = await account(acc).state();
+    expect(st.actionStates).toEqual(["running", "verifying", "reverted"]);
+    expect(st.action?.result?.detail).toContain("didn't stop the errors (5 in the last");
+    expect(st.action?.result?.detail).toContain("We put things back");
+    expect((await hostState(a.target?.resource ?? "")).calls).toEqual(["undo:v1", "undo:v2"]);
+    expect(st.reopened).toHaveLength(1);
+
+    const [esc] = await escalations.get();
+    if (!esc) throw new Error("expected an Escalate run after the revert");
+    await esc.waitForStatus("complete");
+    expect(((await esc.getOutput()) as EscalateResult).outcome).toBe("exhausted");
+    const after = await account(acc).state();
+    expect(after.deliveries.filter((d) => d.kind === "call").map((d) => d.personId)).toEqual(["per_maya", "per_sam"]);
+  });
+
+  it("host has no API for it (NotSupported): fails with a guided fix and escalates", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const act = uid("act");
+    const a = action(act, prb, {
+      kind: "restart",
+      title: "Restart the shop",
+      target: { hostId: "lovable", connectionId: "con_test", resource: "site" },
+    });
+    await seed(acc, { problem: problem(prb), ...team(), action: a });
+    await using escalations = await introspectWorkflow(env.ESCALATE);
+    await escalations.modifyAll(async (m) => {
+      await m.disableSleeps();
+    });
+
+    const out = await runFix(acc, prb, act);
+
+    expect(out.outcome).toBe("not_supported");
+    expect(out.detail).toContain("We can't restart your app on your host (lovable) for you. Open its dashboard");
+    const st = await account(acc).state();
+    expect(st.actionStates).toEqual(["running", "failed"]);
+    expect(st.action?.result).toEqual({ ok: false, detail: out.detail });
+    expect(st.reopened).toHaveLength(1);
+    const instances = await escalations.get();
+    expect(instances).toHaveLength(1);
+    await instances[0]?.waitForStatus("complete");
+  });
+
+  it("unknown host connector is treated as NotSupported", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const act = uid("act");
+    const a = action(act, prb, { target: { hostId: "replit", connectionId: "con_test", resource: "x" } });
+    await seed(acc, { problem: problem(prb), ...team(), action: a });
+    await using escalations = await introspectWorkflow(env.ESCALATE);
+    await escalations.modifyAll(async (m) => {
+      await m.disableSleeps();
+    });
+    const out = await runFix(acc, prb, act);
+    expect(out.outcome).toBe("not_supported");
+    expect(out.detail).toContain("We can't undo updates on your host (replit)");
+  });
+
+  it("missing credentials fail plainly and escalate", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const act = uid("act");
+    const a = action(act, prb, { target: { hostId: "fake", connectionId: "con_gone", resource: uid("shop") } });
+    await seed(acc, { problem: problem(prb), ...team(), action: a });
+    await using escalations = await introspectWorkflow(env.ESCALATE);
+    await escalations.modifyAll(async (m) => {
+      await m.disableSleeps();
+    });
+    const out = await runFix(acc, prb, act);
+    expect(out.outcome).toBe("failed");
+    expect(out.detail).toBe("We lost access to your host. Reconnect it in Pagerless, then try the fix again.");
+    expect((await account(acc).state()).reopened).toHaveLength(1);
+  });
+
+  it("add capacity alone: scales by the factor; reverting scales back", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const act = uid("act");
+    const a = action(act, prb, {
+      kind: "add_capacity",
+      title: "Add capacity",
+      params: { factor: 2 },
+      policy: "alone",
+      state: "proposed",
+    });
+    await seed(acc, { problem: problem(prb), ...team(), action: a, script: { rates: [4] } });
+    await using escalations = await introspectWorkflow(env.ESCALATE);
+    await escalations.modifyAll(async (m) => {
+      await m.disableSleeps();
+    });
+    const out = await runFix(acc, prb, act);
+    expect(out.outcome).toBe("reverted");
+    const h = await hostState(a.target?.resource ?? "");
+    expect(h.calls).toEqual(["scale:2", "scale:0.5"]);
+    expect(h.replicas).toBe(1);
+  });
+
+  it("not approved yet: nothing runs", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const act = uid("act");
+    const a = action(act, prb, { state: "awaiting_approval", approval: null });
+    await seed(acc, { problem: problem(prb), ...team(), action: a });
+    const out = await runFix(acc, prb, act);
+    expect(out.outcome).toBe("not_runnable");
+    expect((await account(acc).state()).actionStates).toEqual([]);
+    expect((await hostState(a.target?.resource ?? "")).calls).toEqual([]);
+  });
+
+  it("never-list kinds are refused even when approved", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const act = uid("act");
+    const a = action(act, prb, { kind: "data_change", title: "Delete old orders", policy: "alone" });
+    await seed(acc, { problem: problem(prb), ...team(), action: a });
+    const out = await runFix(acc, prb, act);
+    expect(out.outcome).toBe("refused");
+    expect((await account(acc).state()).actionStates).toEqual(["refused"]);
+  });
+
+  it("an explicit toVersionId is used for the undo", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const act = uid("act");
+    const a = action(act, prb, { params: { toVersionId: "v1" } });
+    await seed(acc, { problem: problem(prb), ...team(), action: a, script: { rates: [0] } });
+    const out = await runFix(acc, prb, act);
+    expect(out.outcome).toBe("done");
+    expect((await hostState(a.target?.resource ?? "")).calls).toEqual(["undo:v1"]);
+  });
+});

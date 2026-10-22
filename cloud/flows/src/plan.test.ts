@@ -1,0 +1,154 @@
+import type { Channel, Person, Version } from "@pagerless/schema";
+import { describe, expect, it } from "vitest";
+import { envCredentials, MissingCredentials } from "./credentials.js";
+import { seconds } from "./env.js";
+import { type ActionView, capacityFactor, gate, pickUndoTarget } from "./fix.js";
+import { channelsFor, escalationOrder, plainDuration, quietUntil } from "./plan.js";
+
+const person = (id: string, order: number): Person => ({
+  id,
+  name: id,
+  email: `${id}@example.com`,
+  role: "member",
+  order,
+  phoneE164: null,
+});
+const ch = (id: string, personId: string | null, kind: Channel["kind"], levels: Channel["levels"]): Channel => ({
+  id,
+  kind,
+  personId,
+  config: {},
+  levels,
+  lastTestAt: null,
+  lastTestOk: null,
+});
+
+describe("escalationOrder", () => {
+  it("sorts by order then id", () => {
+    expect(escalationOrder([person("b", 1), person("z", 0), person("a", 1)]).map((p) => p.id)).toEqual(["z", "a", "b"]);
+  });
+});
+
+describe("channelsFor", () => {
+  const chans = [
+    ch("mail", "p", "email", ["wake", "tell"]),
+    ch("call", "p", "call", ["wake"]),
+    ch("push", "p", "push_ios", ["wake", "tell"]),
+    ch("slack", null, "slack", ["wake"]),
+    ch("other", "q", "push_ios", ["wake"]),
+  ];
+  const p = person("p", 0);
+  it("puts push first, includes shared only when asked, excludes calls", () => {
+    expect(channelsFor(chans, p, "wake", { includeShared: true, calls: false }).map((c) => c.id)).toEqual([
+      "push",
+      "slack",
+      "mail",
+    ]);
+    expect(channelsFor(chans, p, "wake", { includeShared: false, calls: false }).map((c) => c.id)).toEqual([
+      "push",
+      "mail",
+    ]);
+  });
+  it("selects only call channels for calls, and respects levels", () => {
+    expect(channelsFor(chans, p, "wake", { includeShared: true, calls: true }).map((c) => c.id)).toEqual(["call"]);
+    expect(channelsFor(chans, p, "tell", { includeShared: true, calls: true })).toEqual([]);
+  });
+});
+
+describe("quietUntil", () => {
+  const at = (h: number, m = 0) => Date.UTC(2026, 9, 22, h, m, 30);
+  const night = { quietStart: "23:00", quietEnd: "07:00" };
+  it("returns the end of an overnight window when inside it", () => {
+    expect(quietUntil(night, at(23, 30))).toBe(Date.UTC(2026, 9, 23, 7, 0));
+    expect(quietUntil(night, at(3))).toBe(Date.UTC(2026, 9, 22, 7, 0));
+  });
+  it("returns null outside the window or when not configured", () => {
+    expect(quietUntil(night, at(7))).toBeNull();
+    expect(quietUntil(night, at(12))).toBeNull();
+    expect(quietUntil({}, at(3))).toBeNull();
+    expect(quietUntil({ quietStart: "25:00", quietEnd: "07:00" }, at(3))).toBeNull();
+  });
+  it("uses the channel's time zone", () => {
+    // 21:30 UTC is 23:30 in Berlin (CEST, UTC+2) on 22 Oct 2026.
+    expect(quietUntil({ ...night, tz: "Europe/Berlin" }, at(21, 30))).toBe(Date.UTC(2026, 9, 23, 5, 0));
+  });
+  it("falls back to UTC for an unknown zone instead of dropping quiet hours", () => {
+    expect(quietUntil({ ...night, tz: "Mars/Olympus" }, at(3))).toBe(Date.UTC(2026, 9, 22, 7, 0));
+  });
+});
+
+describe("pickUndoTarget", () => {
+  const v = (id: string, createdAt: number, live = false): Version => ({ id, createdAt, label: id, live });
+  it("picks the newest version older than live", () => {
+    const r = pickUndoTarget([v("v1", 1), v("v3", 3, true), v("v2", 2)], null);
+    expect(r).toEqual({ from: v("v3", 3, true), to: v("v2", 2) });
+  });
+  it("honours an explicit target and rejects bad ones", () => {
+    expect(pickUndoTarget([v("v1", 1), v("v2", 2, true)], "v1")).toMatchObject({ to: { id: "v1" } });
+    expect(pickUndoTarget([v("v1", 1), v("v2", 2, true)], "v9")).toHaveProperty("error");
+    expect(pickUndoTarget([v("v1", 1), v("v2", 2, true)], "v2")).toHaveProperty("error");
+    expect(pickUndoTarget([v("v1", 1, true)], null)).toHaveProperty("error");
+    expect(pickUndoTarget([v("v1", 1)], null)).toHaveProperty("error");
+  });
+});
+
+describe("gate", () => {
+  const base: ActionView = {
+    id: "a",
+    problemId: "p",
+    kind: "restart",
+    title: "Restart",
+    state: "proposed",
+    policy: "ask",
+    reversible: true,
+    target: null,
+    toVersionId: null,
+    factor: null,
+  };
+  it("runs approved actions and alone actions that are proposed", () => {
+    expect(gate({ ...base, state: "approved" })).toBe("run");
+    expect(gate({ ...base, policy: "alone" })).toBe("run");
+  });
+  it("skips anything waiting, rejected or already run", () => {
+    for (const state of ["proposed", "awaiting_approval", "rejected", "running", "done", "failed"] as const) {
+      expect(gate({ ...base, state })).toBe("skip");
+    }
+  });
+  it("refuses the never-list regardless of approval", () => {
+    expect(gate({ ...base, kind: "data_change", state: "approved", policy: "alone" })).toBe("refuse");
+    expect(gate({ ...base, policy: "never", state: "approved" })).toBe("refuse");
+  });
+  it("clamps capacity factors", () => {
+    expect(capacityFactor({ ...base, factor: null })).toBe(2);
+    expect(capacityFactor({ ...base, factor: 50 })).toBe(10);
+    expect(capacityFactor({ ...base, factor: 0.2 })).toBe(1);
+  });
+});
+
+describe("envCredentials", () => {
+  it("reads the JSON map, then per-connection secrets", async () => {
+    const c = envCredentials({ PL_CONNECTIONS: '{"con_a":"tok-a"}', PL_CONN_CON_B: "tok-b" });
+    await expect(c.accessToken("con_a")).resolves.toBe("tok-a");
+    await expect(c.accessToken("con_b")).resolves.toBe("tok-b");
+    await expect(c.accessToken("con_c")).rejects.toBeInstanceOf(MissingCredentials);
+    await expect(c.accessToken("../etc")).rejects.toBeInstanceOf(MissingCredentials);
+  });
+  it("rejects a malformed map loudly", () => {
+    expect(() => envCredentials({ PL_CONNECTIONS: "[1]" })).toThrow(TypeError);
+  });
+});
+
+describe("helpers", () => {
+  it("seconds() never disables a timer on bad config", () => {
+    expect(seconds(undefined, 300)).toBe(300);
+    expect(seconds("5", 300)).toBe(5);
+    expect(seconds("0", 300)).toBe(300);
+    expect(seconds("abc", 300)).toBe(300);
+  });
+  it("plainDuration speaks plainly", () => {
+    expect(plainDuration(1)).toBe("1 second");
+    expect(plainDuration(9)).toBe("9 seconds");
+    expect(plainDuration(300)).toBe("5 min");
+    expect(plainDuration(3900)).toBe("1 h 5 min");
+  });
+});

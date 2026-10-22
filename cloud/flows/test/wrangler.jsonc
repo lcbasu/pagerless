@@ -1,0 +1,22 @@
+// Test-only Worker config: the flows bound with fakes of AccountDO, deliver and a host.
+{
+  "name": "pl-flows-test",
+  "main": "./worker.ts",
+  "compatibility_date": "2026-10-01",
+  "durable_objects": {
+    "bindings": [{ "name": "ACCOUNT", "class_name": "FakeAccount" }, { "name": "HOST", "class_name": "FakeHost" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FakeAccount", "FakeHost"] }],
+  "workflows": [
+    { "binding": "ESCALATE", "name": "pl-escalate-test", "class_name": "EscalateWorkflow" },
+    { "binding": "FIX", "name": "pl-fix-test", "class_name": "FixWorkflow" },
+    { "binding": "DIGEST", "name": "pl-digest-test", "class_name": "DigestWorkflow" }
+  ],
+  "services": [{ "binding": "DELIVER", "service": "pl-flows-test", "entrypoint": "FakeDeliver" }],
+  "vars": {
+    "ESCALATE_STEP_S": "300",
+    "VERIFY_WINDOW_S": "300",
+    "APP_URL": "https://pagerless.test",
+    "PL_CONNECTIONS": "{\"con_test\":\"tok-test\"}"
+  }
+}
