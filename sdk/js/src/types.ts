@@ -88,7 +88,7 @@ export interface EventInput {
 export interface OutgoingEvent {
   v: 1;
   id: string;
-  type: "error" | "metric" | "heartbeat" | "deploy" | "custom";
+  type: "error" | "metric" | "heartbeat" | "deploy" | "custom" | "resolve";
   ts: number;
   service: string;
   env: string;
