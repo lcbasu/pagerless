@@ -1,6 +1,7 @@
 import {
   type ActionKind,
   type Channel,
+  type FloorKind,
   isDeliverableKind,
   type Level,
   type Person,
@@ -18,6 +19,8 @@ export type ProblemView = {
   title: string;
   /** Plain-words "what broke", from the diagnosis when there is one. */
   what: string | null;
+  /** The floor signal (payments etc.), if any: never played down in alert copy. */
+  floor: FloorKind | null;
 };
 
 /** Escalation stops as soon as a human or the helper owns the problem. */
@@ -123,32 +126,45 @@ export function plainDuration(totalS: number): string {
 
 const fallbackWhat = "Something in your app is failing.";
 
+/** Plain words per floor signal, for when there is no real diagnosis yet. */
+export const FLOOR_WHAT: Readonly<Record<FloorKind, string>> = {
+  payments_failing: "People can't pay right now.",
+  http_5xx: "Many requests to your app are failing.",
+  crash_loop: "Your app keeps crashing when it starts.",
+  app_silent: "Your app has stopped checking in.",
+};
+
+/** What broke: the helper's diagnosis, else the floor's plain words, else a generic line. */
+const whatOf = (p: ProblemView): string => p.what ?? (p.floor ? FLOOR_WHAT[p.floor] : fallbackWhat);
+
 export type Message = { title: string; body: string };
 
 export const messages = {
   wakePush(p: ProblemView, nextCallS: number): Message {
     return {
       title: p.title,
-      body: `${p.what ?? fallbackWhat} Tap "I'm on it" to stop the alerts. We'll call you in ${plainDuration(nextCallS)} if no one does.`,
+      body: `${whatOf(p)} Tap "I'm on it" to stop the alerts. We'll call you in ${plainDuration(nextCallS)} if no one does.`,
     };
   },
   /** Call bodies are only the message: deliver speaks the intro, the title and "Press 1" itself (#8). */
   wakeCall(p: ProblemView): Message {
-    return { title: p.title, body: p.what ?? fallbackWhat };
+    return { title: p.title, body: whatOf(p) };
   },
   backupPush(p: ProblemView, missed: Person[]): Message {
     const names = missed.map((m) => m.name).join(" and ");
     return {
       title: p.title,
-      body: `${names || "The first person"} hasn't answered. ${p.what ?? fallbackWhat} Tap "I'm on it" to take over.`,
+      body: `${names || "The first person"} hasn't answered. ${whatOf(p)} Tap "I'm on it" to take over.`,
     };
   },
   backupCall(p: ProblemView, missed: Person[]): Message {
     const names = missed.map((m) => m.name).join(" and ");
-    return { title: p.title, body: `${names || "The first person"} hasn't answered. ${p.what ?? fallbackWhat}` };
+    return { title: p.title, body: `${names || "The first person"} hasn't answered. ${whatOf(p)}` };
   },
   tell(p: ProblemView): Message {
-    return { title: p.title, body: `${p.what ?? fallbackWhat} No need to drop everything; take a look when you can.` };
+    // A floor signal (payments etc.) is never played down, even at tell level (#19).
+    if (p.floor) return { title: p.title, body: `${whatOf(p)} Take a look as soon as you can.` };
+    return { title: p.title, body: `${whatOf(p)} No need to drop everything; take a look when you can.` };
   },
   digest(s: WeekStats): Message {
     const lines = [

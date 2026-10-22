@@ -72,7 +72,9 @@ export function viewOf(p: Problem): ProblemView {
     state: p.state,
     level: p.decision.level,
     title: p.title,
-    what: p.diagnosis?.what ?? null,
+    // The helper's "couldn't diagnose" placeholder (model "none") is never alert copy (#19).
+    what: p.diagnosis && p.diagnosis.model !== "none" ? p.diagnosis.what : null,
+    floor: p.decision.floor,
   };
 }
 

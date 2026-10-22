@@ -267,6 +267,28 @@ describe("EscalateWorkflow", () => {
     expect(st.deliveries.every((d) => d.level === "tell")).toBe(true);
   });
 
+  it("#19: a payments tell with only the placeholder diagnosis sends the floor's plain words", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const placeholder = {
+      what: "The helper couldn't diagnose this problem.",
+      why: "The helper couldn't work out the cause this time.",
+      plan: [],
+      confidence: 0,
+      model: "none",
+    };
+    await seed(acc, { problem: { ...problem(prb, "tell"), diagnosis: placeholder }, ...team() });
+    const run = await start(acc, prb);
+    await using wf = await introspectWorkflowInstance(env.ESCALATE, run.id);
+    await run.create();
+    await wf.waitForStatus("complete");
+
+    const push = (await account(acc).state()).deliveries[0];
+    expect(push?.body).not.toContain("couldn't diagnose");
+    expect(push?.body).not.toMatch(/no need to drop everything/i);
+    expect(push?.body).toContain("People can't pay right now.");
+  });
+
   it("tell in quiet hours waits until they end, then sends if still open", async () => {
     const acc = uid("acc");
     const prb = uid("prb");

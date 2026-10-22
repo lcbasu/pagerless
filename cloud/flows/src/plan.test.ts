@@ -2,6 +2,7 @@ import type { Channel, Person, Version } from "@pagerless/schema";
 import { describe, expect, it } from "vitest";
 import { envCredentials, MissingCredentials } from "./credentials.js";
 import { seconds } from "./env.js";
+import { viewOf } from "./escalate.js";
 import { type ActionView, capacityFactor, gate, pickUndoTarget, REVERT_RULES, RUNNABLE_KINDS } from "./fix.js";
 import {
   channelsFor,
@@ -216,6 +217,7 @@ describe("messages", () => {
     level: "wake",
     title: "Payments are failing",
     what: "4 in 10 people who try to pay see an error.",
+    floor: "payments_failing",
     ...over,
   });
 
@@ -229,5 +231,59 @@ describe("messages", () => {
     expect(messages.backupCall(view(), [person("Maya", 0)]).body).toBe(
       "Maya hasn't answered. 4 in 10 people who try to pay see an error.",
     );
+  });
+
+  it('#19: a floor signal at tell level uses the floor\'s plain words, never "no need to drop everything"', () => {
+    const m = messages.tell(view({ level: "tell", what: null }));
+    expect(m.title).toBe("Payments are failing");
+    expect(m.body).toBe("People can't pay right now. Take a look as soon as you can.");
+    expect(m.body).not.toMatch(/no need to drop everything/i);
+    // Even with a real diagnosis, a floor is never played down.
+    expect(messages.tell(view({ level: "tell" })).body).not.toMatch(/no need to drop everything/i);
+    // Not a floor: the calm wording stays.
+    expect(messages.tell(view({ level: "tell", floor: null, what: "Images load slowly." })).body).toBe(
+      "Images load slowly. No need to drop everything; take a look when you can.",
+    );
+  });
+
+  it("#19: with no real diagnosis, a floor's wake push says the floor's plain words", () => {
+    expect(messages.wakePush(view({ what: null }), 300).body).toMatch(/^People can't pay right now\. /);
+  });
+});
+
+describe("viewOf", () => {
+  it("#19: the helper's placeholder diagnosis is never used as alert copy", () => {
+    const base = {
+      id: "prb_1",
+      projectId: "prj_1",
+      key: "k",
+      title: "Payments are failing",
+      state: "open" as const,
+      decision: {
+        level: "tell" as const,
+        confidence: 1,
+        decidedBy: "floor" as const,
+        reason: "",
+        floor: "payments_failing" as const,
+      },
+      eventCount: 1,
+      openedAt: 1,
+      lastSeenAt: 1,
+      ackedAt: null,
+      ackedBy: null,
+      resolvedAt: null,
+      summary: null,
+    };
+    const placeholder = {
+      what: "The helper couldn't diagnose this problem.",
+      why: "x",
+      plan: [],
+      confidence: 0,
+      model: "none",
+    };
+    expect(viewOf({ ...base, diagnosis: placeholder })).toMatchObject({ what: null, floor: "payments_failing" });
+    expect(
+      viewOf({ ...base, diagnosis: { ...placeholder, what: "Card payments fail.", model: "claude-opus-5-5" } }).what,
+    ).toBe("Card payments fail.");
   });
 });
