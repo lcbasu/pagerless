@@ -1,4 +1,5 @@
 import {
+  AccountSettingsBody,
   type Action,
   ALWAYS_NEVER,
   Channel,
@@ -84,6 +85,18 @@ export function createMockServer(opts: MockOptions = {}) {
 
   const routes: Array<[string, string, Handler]> = [
     ["GET", "/v1/me", () => json(state.me)],
+    ["GET", "/v1/settings", () => json(state.settings)],
+    [
+      "PUT",
+      "/v1/settings",
+      ({ body }) => {
+        if (state.me.person.role !== "owner") return fail(403, "forbidden", "Only the owner can change this.");
+        const r = AccountSettingsBody.safeParse(body);
+        if (!r.success) return fail(400, "bad_request", "That time zone isn't one we know.");
+        state.settings = { timeZone: r.data.timeZone };
+        return json(state.settings);
+      },
+    ],
     [
       "POST",
       "/v1/auth/email/verify",

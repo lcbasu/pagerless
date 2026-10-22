@@ -26,6 +26,7 @@ export function renderApp(path: string, opts: { deps?: Partial<Deps>; mock?: Moc
     pollMs: 5,
     copy: vi.fn(async () => {}),
     redirect: vi.fn(),
+    timeZone: () => "UTC",
     ...opts.deps,
   };
   const utils = render(

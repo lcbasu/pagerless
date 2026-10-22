@@ -78,7 +78,9 @@ describe("Problem page", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Yes, undo it" }));
     await userEvent.click(await screen.findByRole("button", { name: "Yes, do it alone next time" }));
     expect(await screen.findByText(/Next time your helper will undo a bad update alone/)).toBeInTheDocument();
-    const put = fetchSpy.mock.calls.find(([, i]) => (i as RequestInit | undefined)?.method === "PUT");
+    const put = fetchSpy.mock.calls.find(
+      ([u, i]) => String(u) === "/v1/rules" && (i as RequestInit | undefined)?.method === "PUT",
+    );
     expect(JSON.parse(String(put?.[1]?.body))).toEqual({
       rule: { kind: "undo_update", mode: "alone", when: { floor: ["payments_failing"] } },
     });

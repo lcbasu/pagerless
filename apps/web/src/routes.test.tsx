@@ -89,6 +89,20 @@ describe("screens with data", () => {
     expect(screen.queryByRole("link", { name: "Status: all good" })).not.toBeInTheDocument();
   });
 
+  it("an owner's browser sets the account time zone once; a member's never does", async () => {
+    const { server, fetchSpy } = renderApp("/home", { deps: { timeZone: () => "Asia/Kolkata" } });
+    await waitFor(() => expect(server.state.settings.timeZone).toBe("Asia/Kolkata"));
+    const puts = () => fetchSpy.mock.calls.filter(([u, i]) => String(u) === "/v1/settings" && i?.method === "PUT");
+    expect(puts()).toHaveLength(1);
+
+    const state = seed();
+    state.me = { ...state.me, person: { ...state.me.person, role: "member" } };
+    const member = renderApp("/home", { mock: { state }, deps: { timeZone: () => "Asia/Kolkata" } });
+    await screen.findAllByText(/NEEDS YOU/);
+    expect(member.server.state.settings.timeZone).toBeNull();
+    expect(member.fetchSpy.mock.calls.some(([u]) => String(u) === "/v1/settings")).toBe(false);
+  });
+
   it("apps lists each app with its host", async () => {
     renderApp("/apps");
     expect(await screen.findByText("Maya's Shop")).toBeInTheDocument();
