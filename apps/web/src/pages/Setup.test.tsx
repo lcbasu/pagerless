@@ -3,7 +3,7 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { renderApp } from "../test-utils";
-import { aiPrompt, presetOf } from "./Setup";
+import { aiPrompt, foundLine, presetOf } from "./Setup";
 
 describe("setup step 1: connect", () => {
   it("shows the ask-your-AI prompt with the key, then goes live when the first event arrives", async () => {
@@ -16,7 +16,9 @@ describe("setup step 1: connect", () => {
     expect(await screen.findByText("MAYA'S SHOP IS CONNECTED", { selector: ".sr-only" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1, name: "Maya's Shop is connected" })).toBeInTheDocument();
     expect(screen.queryByText(/MAYAS-SHOP/)).not.toBeInTheDocument();
-    expect(screen.getByText(/Found: checkout, product pages, payments \(Stripe\), emails/)).toBeInTheDocument();
+    expect(
+      screen.getByText("Found Maya's Shop: checkout, product pages, payments (Stripe), emails. Nothing to set up."),
+    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next" })).toBeEnabled();
     // 10: found means done: the three ways to connect go away.
     expect(screen.queryByText("Ask your AI to do it")).not.toBeInTheDocument();
@@ -84,6 +86,15 @@ describe("setup step 3: helper presets", () => {
     await userEvent.click(screen.getByRole("button", { name: "Finish, go to my dashboard" }));
     expect(await screen.findByText("fixed by your helper")).toBeInTheDocument();
     expect(presetOf(server.state.rules)).toBe("careful");
+  });
+});
+
+describe("foundLine", () => {
+  it("D3: names the app by its display name, never the service slug", () => {
+    expect(foundLine("Maya's Shop", { online: true, service: "mayas-shop", found: ["mayas-shop"] })).toBe(
+      "Found Maya's Shop. Nothing to set up.",
+    );
+    expect(foundLine(null, null)).toBe("Found your app. Nothing to set up.");
   });
 });
 

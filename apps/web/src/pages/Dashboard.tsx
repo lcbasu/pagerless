@@ -48,8 +48,13 @@ export function Home() {
     `${all.status}:${closedToday.join(",")}`,
   );
 
-  if (home.status === "loading") return <Loading what="Loading your week" />;
   if (home.status === "error") return <ErrorNote error={home.error} retry={home.reload} />;
+  if (all.status === "error") return <ErrorNote error={all.error} retry={all.reload} />;
+  if (todayViews.status === "error") return <ErrorNote error={todayViews.error} retry={todayViews.reload} />;
+  // Never show a number or a greeting that isn't known yet (D1): wait for the name, the problems and
+  // today's fix logs, then render once.
+  if (home.status !== "ok" || me.status === "loading" || all.status !== "ok" || todayViews.status !== "ok")
+    return <Loading what="Loading your week" />;
   const h = home.data;
   const week = weekCounts(h);
   const problems = all.status === "ok" ? all.data : [];
@@ -70,7 +75,7 @@ export function Home() {
         pager={homePager({
           needsYou: needsYou.length,
           inProgress,
-          ...(todayViews.status === "ok" ? whoFixedToday(todayViews.data) : { helperToday: h.fixedToday, youToday: 0 }),
+          ...whoFixedToday(todayViews.data),
         })}
         title={`${greeting(now())}${name ? `, ${name}` : ""}`}
         sub={h.upDays ? `No outage in ${h.upDays} day${h.upDays === 1 ? "" : "s"}` : undefined}

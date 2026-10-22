@@ -88,7 +88,8 @@ function ProblemBody({ view, reload }: { view: ProblemView; reload: () => void }
 
   return (
     <>
-      <title>{`${problem.title} · Pagerless`}</title>
+      {/* The tab says what the headline says (D2). */}
+      <title>{`${phase === "fixed" ? fixedTitle(problem) : problem.title} · Pagerless`}</title>
       <ScreenHead
         pager={problemPager({ problem, phase, waiting, running, fixedBy, fixFailed })}
         title={phase === "fixed" ? fixedTitle(problem) : problem.title}

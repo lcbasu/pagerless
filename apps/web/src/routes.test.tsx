@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { ROUTES } from "./App";
 import { createApi } from "./api";
 import { SEED_NOW, seed } from "./mock/data";
+import { createMockServer } from "./mock/server";
 import { renderApp } from "./test-utils";
 
 /** Smoke: every route renders its main heading on the mock api, with no error shown. */
@@ -150,6 +151,41 @@ describe("screens with data", () => {
     state.actions = [done("a1", "prb_alone", false), done("a2", "prb_yes", true)];
     renderApp("/home", { mock: { state } });
     expect(await screen.findByText("ALL GOOD YOU FIXED 1 TODAY", { selector: ".sr-only" })).toBeInTheDocument();
+  });
+
+  it("D1: home shows no count or nameless greeting before today's fix logs are in", async () => {
+    const state = seed();
+    const [, slow] = state.problems;
+    const base = state.actions[0];
+    if (!slow || !base) throw new Error("seed");
+    state.problems = [{ ...slow, id: "prb_yes", state: "resolved", resolvedAt: SEED_NOW - 60_000 }];
+    state.actions = [
+      {
+        ...base,
+        id: "a2",
+        problemId: "prb_yes",
+        state: "done",
+        approval: { personId: "per_maya", at: SEED_NOW, method: "passkey" },
+      },
+    ];
+    const server = createMockServer({ now: () => SEED_NOW, state });
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    const slowLogs: typeof fetch = async (input, init) => {
+      if (String(input) === "/v1/problems/prb_yes") await held;
+      return server.fetch(input, init);
+    };
+    renderApp("/home", { deps: { api: createApi({ fetch: slowLogs }) } });
+    // Everything else has loaded; the fix log hasn't.
+    await screen.findByText("Loading your week…");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByText(/FIXED/, { selector: ".sr-only" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
+    release();
+    expect(await screen.findByText("ALL GOOD YOU FIXED 1 TODAY", { selector: ".sr-only" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: /, Maya$/ })).toBeInTheDocument();
   });
 
   it("C2: the home card after a failed fix says so and offers Open", async () => {
