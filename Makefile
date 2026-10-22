@@ -48,7 +48,7 @@ prod-secrets:
 ## SDK releases: the owner runs these. No tokens in the repo.
 ## make publish-sdk-js: tests, builds and publishes sdk/js as "pagerless" on npm with your own
 ##   `npm login`. pnpm publish (not npm publish) so the workspace:* dev dependency is rewritten.
-## make publish-sdk-go VERSION=v0.1.0: vets, tests and leak-checks sdk/go, then pushes it as a clean
+## make publish-sdk-go VERSION=v0.2.0: vets, tests and leak-checks sdk/go (core and adapter modules), then pushes it as a clean
 ##   snapshot (no private history) to the public repo github.com/lcbasu/pagerless-go with tag <version>.
 publish-sdk-js:
 	@npm whoami >/dev/null 2>&1 || { echo "Not logged in to npm. Run: npm login"; exit 1; }
@@ -60,6 +60,6 @@ publish-sdk-js:
 	cd sdk/js && node scripts/leak-check.mjs
 	cd sdk/js && pnpm publish --access public --no-git-checks
 
-VERSION ?= v0.1.0
+VERSION ?= v0.2.0
 publish-sdk-go:
 	scripts/publish-sdk-go.sh $(VERSION)
