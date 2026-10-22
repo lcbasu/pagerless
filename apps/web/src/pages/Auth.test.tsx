@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { renderApp } from "../test-utils";
@@ -88,5 +88,16 @@ describe("sign-up page (regression: plain heading, no pager, demo placeholder)",
     expect(screen.getByText("START FREE", { selector: ".sr-only" })).toBeInTheDocument();
     expect(screen.getByText("You + one backup. No card, no password.")).toBeInTheDocument();
     expect(screen.getByLabelText("Your email")).toHaveAttribute("placeholder", "you@yourapp.com");
+  });
+
+  it("says what happens next, in order, and the sign-up button is the one orange key", async () => {
+    renderApp("/signup");
+    const next = await screen.findByRole("region", { name: "Five minutes, then sleep" });
+    const steps = within(next)
+      .getAllByRole("listitem")
+      .map((li) => li.querySelector("b")?.textContent);
+    expect(steps).toEqual(["Open the link we email you", "Connect your app", "Pick your backup"]);
+    expect(within(next).getByText("npx pagerless connect")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send me a sign-in link" })).toHaveClass("hot");
   });
 });

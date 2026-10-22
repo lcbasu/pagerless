@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, type ReactNode, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { Lcd } from "../components/Lcd";
 import { ErrorNote } from "../components/Shell";
@@ -7,7 +7,7 @@ import { PasskeyCancelled } from "../lib/passkey";
 import { TopBar } from "./Landing";
 
 /** "Send me a sign-in link": the same email flow on sign-up and log-in. */
-function EmailLinkForm({ next }: { next?: string }) {
+function EmailLinkForm({ next, hot }: { next?: string; hot?: boolean }) {
   const { api } = useDeps();
   const [email, setEmail] = useState("");
   const [state, setState] = useState<{ s: "idle" | "sending" | "sent" } | { s: "error"; error: Error }>({
@@ -46,7 +46,7 @@ function EmailLinkForm({ next }: { next?: string }) {
         value={email}
         onChange={(e) => setEmail(e.target.value)}
       />
-      <button type="submit" className="btn wide" disabled={state.s === "sending"}>
+      <button type="submit" className={hot ? "btn hot wide" : "btn wide"} disabled={state.s === "sending"}>
         {state.s === "sending" ? "Sending…" : "Send me a sign-in link"}
       </button>
       {state.s === "error" && <ErrorNote error={state.error} />}
@@ -77,24 +77,60 @@ function ProviderButtons({ divider }: { divider?: boolean }) {
   );
 }
 
+/** What happens after "Start free", in order. Shown beside the form so sign-up isn't a leap in the dark. */
+const SIGNUP_STEPS: { title: string; text: ReactNode }[] = [
+  { title: "Open the link we email you", text: "No password. Then save a passkey: Face ID or fingerprint." },
+  {
+    title: "Connect your app",
+    text: (
+      <>
+        Run <code>npx pagerless connect</code> in your repo, or ask your AI to add Pagerless.
+      </>
+    ),
+  },
+  { title: "Pick your backup", text: "One person we call if you don't answer within 5 minutes." },
+];
+
 export function Signup() {
   return (
     <>
       <title>Create your account · Pagerless</title>
       <TopBar minimal />
       <main id="main" className="center">
-        <div className="win auth">
-          <h1 className="sr-only">Create your account</h1>
-          <Lcd size="sm" lines={["START FREE"]} />
-          <p className="note" style={{ marginTop: 12 }}>
-            You + one backup. No card, no password.
-          </p>
-          <ProviderButtons divider />
-          <EmailLinkForm />
-          <p className="note">Then save a passkey: Face ID or fingerprint.</p>
-          <p className="note">
-            Already have an account? <Link to="/login">Log in</Link>
-          </p>
+        <div className="signup">
+          <div className="win auth">
+            <h1 className="sr-only">Create your account</h1>
+            <Lcd size="sm" lines={["START FREE"]} />
+            <p className="note" style={{ marginTop: 12 }}>
+              You + one backup. No card, no password.
+            </p>
+            <ProviderButtons divider />
+            <EmailLinkForm hot />
+            <p className="note">
+              Already have an account? <Link to="/login">Log in</Link>
+            </p>
+          </div>
+          <section className="signup-next" aria-labelledby="signup-next-h">
+            <h2 id="signup-next-h" className="h2">
+              Five minutes, then sleep
+            </h2>
+            <ol>
+              {SIGNUP_STEPS.map((s, i) => (
+                <li key={s.title}>
+                  <span className="num" aria-hidden="true">
+                    {i + 1}
+                  </span>
+                  <div>
+                    <b>{s.title}</b>
+                    <p>{s.text}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+            <p className="note">
+              Free covers you, one backup and 3 apps. Calls go through your own Twilio, never marked up.
+            </p>
+          </section>
         </div>
       </main>
     </>
