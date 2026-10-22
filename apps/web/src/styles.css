@@ -756,8 +756,9 @@ a:hover {
 }
 .main {
   padding: 28px 32px 48px;
-  max-width: 1100px;
+  max-width: 1040px;
   width: 100%;
+  margin: 0 auto;
 }
 .crumb {
   font-size: 13.5px;
@@ -848,7 +849,7 @@ a:hover {
   display: flex;
   align-items: center;
   gap: 28px;
-  padding: 12px 32px;
+  padding: 12px max(32px, calc((100% - 1040px) / 2 + 32px));
   border-bottom: 1px solid var(--line);
   background: var(--paper);
   position: sticky;
