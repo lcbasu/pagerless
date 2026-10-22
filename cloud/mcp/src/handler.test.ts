@@ -1,4 +1,5 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { QuestionClosed } from "@pagerless/schema";
 import { afterEach, describe, expect, it } from "vitest";
 import { createPagerlessMcpHandler, type PagerlessMcpHandler } from "./handler.js";
 import { FakeAccount } from "./testing.js";
@@ -272,7 +273,7 @@ describe("the agent loop", () => {
     });
     const questionId = String(asked.data.questionId);
     expect((await call(client, "human_answer_get", { questionId })).data.status).toBe("waiting");
-    h.account.answer(questionId, "yes");
+    await h.account.answer(questionId, "yes");
     expect((await call(client, "human_answer_get", { questionId })).data).toMatchObject({
       status: "answered",
       answer: "yes",
@@ -329,5 +330,82 @@ describe("the agent loop", () => {
     const client = await connect(h);
     const { data } = await call(client, "problem_resolve", { problemId: "prb_1", summary: "done" });
     expect(data).toMatchObject({ already: true });
+  });
+});
+
+describe("action_report", () => {
+  async function proposed(h: Harness, client: Client, target: unknown = null) {
+    h.account.addProblem({ id: "prb_1" });
+    const { data } = await call(client, "action_propose", {
+      problemId: "prb_1",
+      kind: "custom",
+      title: "Revert the tax change",
+      reversible: true,
+      target,
+    });
+    return String(data.actionId);
+  }
+
+  it("an agent reports its own approved fix; it moves to verifying, audited as the agent", async () => {
+    const h = harness();
+    const client = await connect(h);
+    const actionId = await proposed(h, client);
+    await h.account.approve(actionId, "per_1", { method: "tap", sessionId: "s_1" });
+    const { result, data } = await call(client, "action_report", {
+      actionId,
+      ok: true,
+      detail: "Deployed commit abc123 reverting the tax change.",
+    });
+    expect(result.isError).toBeFalsy();
+    expect(data).toMatchObject({ state: "verifying", result: { ok: true } });
+    expect(String(data.next)).toMatch(/verify/);
+    expect(h.account.auditLog.at(-1)).toMatchObject({ actor: "agent:tok_1", kind: "action.reported" });
+  });
+
+  it("a failed report marks the action failed", async () => {
+    const h = harness();
+    const client = await connect(h);
+    const actionId = await proposed(h, client);
+    await h.account.approve(actionId, "per_1", { method: "tap", sessionId: "s_1" });
+    const { data } = await call(client, "action_report", { actionId, ok: false, detail: "Deploy failed." });
+    expect(data).toMatchObject({ state: "failed" });
+  });
+
+  it("is refused before approval, and the action is unchanged", async () => {
+    const h = harness();
+    const client = await connect(h);
+    const actionId = await proposed(h, client);
+    const { result } = await call(client, "action_report", { actionId, ok: true, detail: "done" });
+    expect(result.isError).toBe(true);
+    expect(h.account.actions.get(actionId)?.state).toBe("awaiting_approval");
+    expect(h.account.auditLog.at(-1)).toMatchObject({ actor: "agent:tok_1", kind: "agent.action_report_refused" });
+  });
+
+  it("is refused for actions Pagerless runs itself (with a target)", async () => {
+    const h = harness();
+    const client = await connect(h);
+    const actionId = await proposed(h, client, { hostId: "vercel", connectionId: "con_1", resource: "shop" });
+    await h.account.approve(actionId, "per_1", { method: "tap", sessionId: "s_1" });
+    const { result } = await call(client, "action_report", { actionId, ok: true, detail: "done" });
+    expect(result.isError).toBe(true);
+    expect(h.account.actions.get(actionId)?.state).toBe("approved");
+  });
+});
+
+describe("answerQuestion", () => {
+  it("records the answer once; a second answer or an expired question is refused", async () => {
+    const h = harness();
+    h.account.addProblem({ id: "prb_1" });
+    const q = await h.account.askHuman({ problemId: "prb_1", question: "Pause checkout?", actor: "agent:tok_1" });
+    await expect(h.account.answerQuestion(q.id, "per_1", "no")).resolves.toMatchObject({ answer: "no" });
+    await expect(h.account.answerQuestion(q.id, "per_1", "yes")).rejects.toBeInstanceOf(QuestionClosed);
+    expect(h.account.auditLog.at(-1)).toMatchObject({ actor: "per_1", kind: "question.answered" });
+
+    const late = await h.account.askHuman({ problemId: "prb_1", question: "Restart?", actor: "agent:tok_1" });
+    h.clock.t = late.expiresAt;
+    await expect(h.account.answerQuestion(late.id, "per_1", "yes")).rejects.toBeInstanceOf(QuestionClosed);
+    const client = await connect(h);
+    const { data } = await call(client, "human_answer_get", { questionId: late.id });
+    expect(data).toMatchObject({ status: "expired", answer: null });
   });
 });

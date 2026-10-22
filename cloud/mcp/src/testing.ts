@@ -1,5 +1,7 @@
 import {
   type Action,
+  ActionNotReportable,
+  type ActionResult,
   type ApprovalChallenge,
   type ApprovalProof,
   type AskHumanInput,
@@ -7,6 +9,7 @@ import {
   type Channel,
   type Diagnosis,
   evaluatePolicy,
+  type HumanAnswer,
   type HumanQuestion,
   type IngestResult,
   type Person,
@@ -18,7 +21,9 @@ import {
   type ProblemSignal,
   type ProblemState,
   type ProposeActionInput,
+  QuestionClosed,
   type WeekStats,
+  whyNotReportable,
 } from "@pagerless/schema";
 import type { AgentAccount } from "./tools.js";
 
@@ -87,11 +92,8 @@ export class FakeAccount implements AgentAccount {
   }
 
   /** Simulates a person answering on their phone. */
-  answer(questionId: string, answer: "yes" | "no", personId = "per_1"): HumanQuestion {
-    const q = this.must(this.questions.get(questionId), questionId);
-    const next = { ...q, answer, answeredBy: personId, answeredAt: this.now() };
-    this.questions.set(q.id, next);
-    return next;
+  answer(questionId: string, answer: HumanAnswer, personId = "per_1"): Promise<HumanQuestion> {
+    return this.answerQuestion(questionId, personId, answer);
   }
 
   private must<T>(v: T | undefined | null, id: string): T {
@@ -215,6 +217,24 @@ export class FakeAccount implements AgentAccount {
   }
   async getQuestion(id: string): Promise<HumanQuestion | null> {
     return this.questions.get(id) ?? null;
+  }
+  async answerQuestion(questionId: string, personId: string, answer: HumanAnswer): Promise<HumanQuestion> {
+    const q = this.must(this.questions.get(questionId), questionId);
+    if (q.answer !== null) throw new QuestionClosed(questionId, "answered");
+    if (this.now() >= q.expiresAt) throw new QuestionClosed(questionId, "expired");
+    const next: HumanQuestion = { ...q, answer, answeredBy: personId, answeredAt: this.now() };
+    this.questions.set(q.id, next);
+    this.write(personId, "question.answered", { questionId, answer });
+    return next;
+  }
+  async reportActionResult(actionId: string, actor: string, result: ActionResult): Promise<Action> {
+    const a = this.must(this.actions.get(actionId), actionId);
+    const why = whyNotReportable(a);
+    if (why !== null) throw new ActionNotReportable(actionId, why);
+    const next: Action = { ...a, state: result.ok ? "verifying" : "failed", result, updatedAt: this.now() };
+    this.actions.set(a.id, next);
+    this.write(actor, "action.reported", { actionId, ok: result.ok });
+    return next;
   }
   async recordAudit(actor: string, kind: string, data: Record<string, unknown>): Promise<void> {
     this.write(actor, kind, data);

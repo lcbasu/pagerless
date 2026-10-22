@@ -10,6 +10,7 @@ import {
   type Problem,
   type ProblemSignal,
   ProblemState,
+  whyNotReportable,
 } from "@pagerless/schema";
 import { z } from "zod";
 import { Caps, clean, cleanOrNull, ResultTooLarge, UNTRUSTED_NOTICE } from "./untrusted.js";
@@ -32,6 +33,7 @@ export const TOOL_NAMES = [
   "problem_get",
   "action_propose",
   "action_status",
+  "action_report",
   "human_ask",
   "human_answer_get",
   "verify",
@@ -139,10 +141,13 @@ function nextStep(state: Action["state"], hasTarget: boolean): string {
     case "approved":
       return hasTarget
         ? "Pagerless will run it. Call action_status until it is done, then verify."
-        : "You may do it now. When it is live, call verify, then problem_resolve if it recovered.";
+        : "You may do it now. When it is live, call action_report, then verify, then problem_resolve if it recovered.";
     case "running":
-    case "verifying":
       return "Wait. Call action_status again in 15 seconds.";
+    case "verifying":
+      return hasTarget
+        ? "Wait. Call action_status again in 15 seconds."
+        : "Call verify, then problem_resolve with a short summary if it recovered.";
     case "done":
       return "Call verify to confirm, then problem_resolve with a short summary.";
     case "failed":
@@ -313,6 +318,39 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       if (!action) return fail(`No action with id ${clean(actionId, 64)}.`);
       await account.recordAudit(actor, "agent.action_status", { actionId, state: action.state });
       return ok("action_status", actionView(action));
+    },
+  );
+
+  server.registerTool(
+    "action_report",
+    {
+      title: "Report a fix you did",
+      description:
+        "After you did an approved fix yourself (one with no target), report whether it worked: ok with a short detail. ok moves it to verifying; not ok marks it failed. Refused unless the action is approved, yours, and has no target. Then call verify.",
+      inputSchema: z.object({
+        actionId: Id,
+        ok: z.boolean().describe("True if the change is live and did what you meant."),
+        detail: z
+          .string()
+          .min(1)
+          .max(Caps.text)
+          .describe('Plain words, e.g. "Deployed commit abc123 reverting the tax change."'),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async ({ actionId, ok: worked, detail }) => {
+      const action = await account.getAction(actionId);
+      if (!action) return fail(`No action with id ${clean(actionId, 64)}.`);
+      const why = whyNotReportable(action);
+      if (why !== null) {
+        await account.recordAudit(actor, "agent.action_report_refused", { actionId, state: action.state });
+        return fail(`Refused: ${why}. ${nextStep(action.state, action.target !== null)}`);
+      }
+      const updated = await account.reportActionResult(actionId, actor, {
+        ok: worked,
+        detail: clean(detail, Caps.text),
+      });
+      return ok("action_report", actionView(updated));
     },
   );
 
