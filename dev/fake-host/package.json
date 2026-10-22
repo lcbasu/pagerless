@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Vercel-like host API for local end to end: deployments, rollback, promote, redeploy, scale, signed deploy webhooks.",
   "scripts": {
-    "start": "tsx src/main.ts",
+    "start": "node --import tsx src/main.ts",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run"
   },

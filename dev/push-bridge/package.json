@@ -1,0 +1,22 @@
+{
+  "name": "@pagerless/push-bridge",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Forwards dev pushes to the iOS Simulator (xcrun simctl push) and keeps the last 100 for e2e.",
+  "scripts": {
+    "start": "node --import tsx src/main.ts",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@pagerless/dev-kit": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
+  }
+}

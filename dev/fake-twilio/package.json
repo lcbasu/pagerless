@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Twilio-compatible Calls API for local end to end: plays TwiML, a 'Press 1' page, signed <Gather> callbacks.",
   "scripts": {
-    "start": "tsx src/main.ts",
+    "start": "node --import tsx src/main.ts",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run"
   },

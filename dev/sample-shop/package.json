@@ -5,8 +5,8 @@
   "type": "module",
   "description": "Maya's shop: product page and checkout whose card payments break on a buggy deploy. Instrumented with pagerless/auto.",
   "scripts": {
-    "start": "tsx src/main.ts",
-    "traffic": "tsx scripts/traffic.ts",
+    "start": "node --import tsx src/main.ts",
+    "traffic": "node --import tsx scripts/traffic.ts",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run"
   },
