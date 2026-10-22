@@ -1,0 +1,14 @@
+# Copy to .dev.vars (gitignored) for `pnpm dev` (wrangler dev :8790). Local values only; never real secrets.
+# INGEST_URL is Ingest.localEventsUrl from @pagerless/schema (ingest runs inside the api dev session).
+INGEST_URL=http://localhost:8787/ingest/v1/events
+PUBLIC_URL=http://localhost:8790
+TWILIO_BASE_URL=http://localhost:3300
+TWILIO_ACCOUNT_SID=ACwatchdoglocal
+TWILIO_AUTH_TOKEN=local-fake-twilio-token
+TWILIO_FROM=+15005550006
+ONCALL_PHONE=+15555550100
+ONCALL_EMAIL=oncall@pagerless.test
+CANARY_INGEST_KEY=pl_canary_local_key
+CANARY_ACK_SECRET=local-canary-ack-secret-0123456789
+OPERATOR_ACK_TOKEN=local-operator-ack-token-0123456789
+# RESEND_API_KEY / RESEND_FROM unset locally: email backup reports "not configured"; call and SMS go to fake-twilio.

@@ -1,0 +1,25 @@
+{
+  "name": "@pagerless/fake-twilio",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./dev-account": "./src/dev-account.ts"
+  },
+  "description": "Twilio-compatible Calls API for local end to end: plays TwiML, a 'Press 1' page, signed <Gather> callbacks.",
+  "scripts": {
+    "start": "node --import tsx src/main.ts",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@pagerless/dev-kit": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
+  }
+}

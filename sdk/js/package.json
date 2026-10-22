@@ -1,0 +1,106 @@
+{
+  "name": "pagerless",
+  "version": "0.1.0",
+  "description": "Pagerless: wake the right person when your app breaks. One import groups, scrubs and sends errors.",
+  "type": "module",
+  "sideEffects": [
+    "./dist/auto.*",
+    "./dist/auto-node.*"
+  ],
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=18.19"
+  },
+  "main": "./dist/index-node.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "workerd": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "edge-light": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "worker": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "browser": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "node": {
+        "import": {
+          "types": "./dist/index-node.d.ts",
+          "default": "./dist/index-node.js"
+        },
+        "require": {
+          "types": "./dist/index-node.d.cts",
+          "default": "./dist/index-node.cjs"
+        }
+      },
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./auto": {
+      "workerd": {
+        "types": "./dist/auto.d.ts",
+        "default": "./dist/auto.js"
+      },
+      "edge-light": {
+        "types": "./dist/auto.d.ts",
+        "default": "./dist/auto.js"
+      },
+      "worker": {
+        "types": "./dist/auto.d.ts",
+        "default": "./dist/auto.js"
+      },
+      "browser": {
+        "types": "./dist/auto.d.ts",
+        "default": "./dist/auto.js"
+      },
+      "node": {
+        "import": {
+          "types": "./dist/auto-node.d.ts",
+          "default": "./dist/auto-node.js"
+        },
+        "require": {
+          "types": "./dist/auto-node.d.cts",
+          "default": "./dist/auto-node.cjs"
+        }
+      },
+      "import": {
+        "types": "./dist/auto.d.ts",
+        "default": "./dist/auto.js"
+      },
+      "require": {
+        "types": "./dist/auto.d.cts",
+        "default": "./dist/auto.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@pagerless/schema": "workspace:*",
+    "@types/node": "^22.10.0",
+    "tsdown": "^0.23.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
+  }
+}

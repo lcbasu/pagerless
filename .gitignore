@@ -25,3 +25,9 @@ apps/android/local.properties
 *.key
 *.p8
 *.p12
+.turbo/
+.dev.vars
+.dev.vars.*
+
+# Agent worktrees and local Claude state
+.claude/

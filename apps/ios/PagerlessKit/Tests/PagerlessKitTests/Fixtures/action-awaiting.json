@@ -1,0 +1,19 @@
+{
+  "id": "act_01JB2Y3Z4A5B6C7D8E9F0G1H2N",
+  "problemId": "prb_01JB2Y3Z4A5B6C7D8E9F0G1H2J",
+  "kind": "undo_update",
+  "title": "Undo the 3:08 update",
+  "target": {
+    "hostId": "vercel",
+    "connectionId": "con_01JB2Y3Z4A5B6C7D8E9F0G1H2P",
+    "resource": "mayas-shop"
+  },
+  "proposedBy": "helper",
+  "policy": "ask",
+  "state": "awaiting_approval",
+  "reversible": true,
+  "approval": null,
+  "result": null,
+  "createdAt": 1792638600000,
+  "updatedAt": 1792638600000
+}

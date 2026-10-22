@@ -319,12 +319,13 @@ details.appendix>summary .small{display:block;font-family:var(--sans);font-size:
 <div class="wrap">
 
 <header>
-  <div class="kicker">Pagerless (codename) · version 9.1 · 22 October 2026</div>
+  <div class="kicker">Pagerless (codename) · version 10 · 22 October 2026</div>
   <h1>The human loop for <mark>software that agents run</mark></h1>
   <p class="lede">Add one package. Agents watch and fix your app; Pagerless pulls in a human only when it truly needs one, and makes that moment take seconds. Version 9 is execution-ready: build, local end to end, milestones, prod.</p>
   <nav class="toc2">
     <a href="#today">Today</a>
     <a href="#idea">The idea</a>
+    <a href="#design">Design v2</a>
     <a href="#mock">The mock</a>
     <a href="#arch">Architecture</a>
     <a href="#secure">Secure</a>
@@ -380,6 +381,238 @@ flowchart LR
   </pre></div>
 </section>
 
+<section id="design">
+  <h2>Design language v2: same finesse everywhere</h2>
+  <p class="small">Proposal, 22 October 2026. Sample data. Replaces the template parts (dark sidebar, log list, alert banner) on web, and sets the same rules for iOS.</p>
+
+  <div class="tbl"><table>
+    <tr><th>#</th><th>Rule</th><th>What it means in practice</th></tr>
+    <tr class="new"><td class="w-id">1</td><td>One object, one voice</td><td>The pager (LCD + one status light) is the only "display". Status lives in it: never in badges, pills or counters scattered around. Light: red = needs you (slow pulse), amber = watching, green = all good, off = quiet.</td></tr>
+    <tr><td class="w-id">2</td><td>Paper first</td><td>Every surface is warm paper. Charcoal is for the device and the one primary button, never a 300px slab.</td></tr>
+    <tr><td class="w-id">3</td><td>Colour means something</td><td>Orange = a human is needed now. LCD green = calm status. Nothing else is coloured.</td></tr>
+    <tr><td class="w-id">4</td><td>Offer the decision, not a link</td><td>If we need a yes, the yes is on the card. No "Open" buttons in front of decisions.</td></tr>
+    <tr><td class="w-id">5</td><td>Tell the story, don't print the log</td><td>Repeats collapse into one line with a count and a mini timeline. Sentences, not rows of identical text.</td></tr>
+    <tr><td class="w-id">6</td><td>Type does the hierarchy</td><td>No underlined titles, no pills for status. Size, weight and muted grey carry structure.</td></tr>
+    <tr><td class="w-id">7</td><td>Same component, both platforms</td><td>Each block below exists once in web (React) and once in iOS (SwiftUI), same name, same copy, same states.</td></tr>
+  </table></div>
+
+  <style>
+  .mock .k2{--paper:#F2EEE3;--card:#FBF9F2;--ink:#1E2022;--ink2:#5B5F61;--ink3:#8E908B;--line:rgba(30,32,34,.11);--line2:rgba(30,32,34,.2);--lcd:#B5C994;--lcdink:#1D2812;--hot:#FF5A1F;--hotink:#B23A0C;--hotbg:#FFF6F1;font-family:"IBM Plex Sans",-apple-system,sans-serif;color:var(--ink);background:var(--paper)}
+  .mock .k2 .bar{display:flex;align-items:center;gap:28px;padding:14px 28px;border-bottom:1px solid var(--line)}
+  .mock .k2 .word{font-family:VT323,monospace;font-size:26px;letter-spacing:.02em}
+  .mock .k2 .nav{display:flex;gap:22px;font-size:14px;color:var(--ink2)}
+  .mock .k2 .nav span{padding:4px 0;position:relative}
+  .mock .k2 .nav .on{color:var(--ink);font-weight:500}
+  .mock .k2 .nav .on::after{content:"";position:absolute;left:0;right:0;bottom:-15px;height:2px;background:var(--ink);border-radius:2px}
+  .mock .k2 .sp{flex:1}
+  .mock .k2 .chip{display:flex;align-items:center;gap:10px;background:linear-gradient(180deg,#BACE99,#A6BB88);box-shadow:inset 0 1px 3px rgba(0,0,0,.25);border-radius:7px;padding:5px 12px;font-family:VT323,monospace;font-size:19px;color:var(--lcdink);line-height:1}
+  .mock .k2 .chip .dot{width:7px;height:7px;border-radius:50%;background:var(--hot);box-shadow:0 0 0 3px rgba(255,90,31,.18)}
+  .mock .k2 .me{width:30px;height:30px;border-radius:50%;background:var(--card);border:1px solid var(--line2);display:grid;place-items:center;font-size:13px;font-weight:600}
+  .mock .k2 .body{padding:30px 28px 34px;max-width:980px}
+  .mock .k2 h5{font-size:13px;font-weight:500;color:var(--ink3);margin:28px 0 10px;letter-spacing:.01em}
+  .mock .k2 .needs{background:var(--hotbg);border:1px solid rgba(226,74,18,.28);border-radius:14px;padding:22px 24px;display:grid;grid-template-columns:1fr auto;gap:18px 28px;align-items:start}
+  .mock .k2 .eyebrow{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--hotink);font-weight:500}
+  .mock .k2 .eyebrow i{width:8px;height:8px;border-radius:50%;background:var(--hot);display:inline-block}
+  .mock .k2 .needs h4{font-size:24px;font-weight:600;letter-spacing:-.015em;margin:6px 0 4px;color:var(--ink);font-family:inherit}
+  .mock .k2 .needs p{margin:0;color:var(--ink2);font-size:14.5px;max-width:520px}
+  .mock .k2 .ask{font-size:16px;color:var(--ink);margin-top:14px!important}
+  .mock .k2 .ask b{font-weight:600}
+  .mock .k2 .acts{display:flex;flex-direction:column;gap:8px;min-width:210px}
+  .mock .k2 .b1{background:var(--ink);color:#F2EEE3;border-radius:10px;padding:11px 16px;font-weight:500;text-align:center;font-size:14.5px}
+  .mock .k2 .b2{background:transparent;border:1px solid var(--line2);border-radius:10px;padding:10px 16px;text-align:center;font-size:14px;color:var(--ink)}
+  .mock .k2 .b3{text-align:center;font-size:13px;color:var(--ink3)}
+  .mock .k2 .strip{grid-column:1/-1;display:flex;align-items:center;gap:18px;border-top:1px solid rgba(226,74,18,.16);padding-top:14px}
+  .mock .k2 .mini{font-family:VT323,monospace;font-size:18px;color:var(--lcdink);background:linear-gradient(180deg,#BACE99,#A6BB88);border-radius:6px;padding:3px 9px;box-shadow:inset 0 1px 3px rgba(0,0,0,.25)}
+  .mock .k2 .spark{flex:1;height:34px}
+  .mock .k2 .sum{font-size:15px;color:var(--ink2);margin:0 0 14px}
+  .mock .k2 .sum b{color:var(--ink);font-weight:600}
+  .mock .k2 .day{font-size:13px;color:var(--ink3);margin:18px 0 6px}
+  .mock .k2 .log{border-top:1px solid var(--line)}
+  .mock .k2 .row{display:grid;grid-template-columns:64px 18px 1fr auto;gap:14px;align-items:baseline;padding:14px 2px;border-bottom:1px solid var(--line)}
+  .mock .k2 .t{font-family:"IBM Plex Mono",monospace;font-size:12.5px;color:var(--ink3)}
+  .mock .k2 .g{width:9px;height:9px;border-radius:50%;margin-top:6px}
+  .mock .k2 .g.ok{background:#6E9A52} .mock .k2 .g.tell{background:transparent;border:1.5px solid var(--ink3)} .mock .k2 .g.hot{background:var(--hot)}
+  .mock .k2 .row b{font-weight:500;font-size:15px}
+  .mock .k2 .row .d{color:var(--ink2);font-size:13.5px;margin-top:2px}
+  .mock .k2 .row .r{font-size:13px;color:var(--ink3);white-space:nowrap}
+  .mock .k2 .ticks{display:flex;gap:5px;margin-top:8px}
+  .mock .k2 .ticks span{font-family:"IBM Plex Mono",monospace;font-size:11px;color:var(--ink2);background:var(--card);border:1px solid var(--line);border-radius:5px;padding:1px 6px}
+  .mock .ph2{width:300px;border-radius:44px;background:#0B0C0D;padding:10px;box-shadow:0 20px 40px -18px rgba(0,0,0,.45)}
+  .mock .ph2 .scr{border-radius:36px;overflow:hidden;background:#F2EEE3;min-height:600px;font-family:-apple-system,"SF Pro Text","IBM Plex Sans",sans-serif;color:#1E2022}
+  .mock .ph2 .st{display:flex;justify-content:space-between;padding:14px 26px 6px;font-size:13px;font-weight:600}
+  .mock .ph2 .in{padding:8px 18px 18px}
+  .mock .ph2 .lcd{background:linear-gradient(180deg,#BACE99,#A6BB88);border-radius:10px;padding:12px 14px;font-family:VT323,monospace;font-size:21px;line-height:1.05;color:#1D2812;box-shadow:inset 0 1px 3px rgba(0,0,0,.25)}
+  .mock .ph2 h6{font-size:22px;font-weight:700;letter-spacing:-.02em;margin:16px 0 4px;font-family:inherit;color:#1E2022}
+  .mock .ph2 p{margin:0 0 10px;font-size:14px;color:#5B5F61}
+  .mock .ph2 .ey{color:#B23A0C;font-size:12.5px;font-weight:600;display:flex;gap:6px;align-items:center}
+  .mock .ph2 .ey i{width:7px;height:7px;border-radius:50%;background:#FF5A1F}
+  .mock .ph2 .q{background:#FFF6F1;border:1px solid rgba(226,74,18,.25);border-radius:14px;padding:14px;margin-top:12px}
+  .mock .ph2 .q b{display:block;font-size:15.5px;margin-bottom:10px}
+  .mock .ph2 .p1{background:#1E2022;color:#F2EEE3;border-radius:12px;padding:12px;text-align:center;font-weight:600;font-size:15px}
+  .mock .ph2 .p2{border:1px solid rgba(30,32,34,.2);border-radius:12px;padding:11px;text-align:center;font-size:14.5px;margin-top:8px}
+  .mock .ph2 .li{display:grid;grid-template-columns:12px 1fr auto;gap:10px;align-items:baseline;padding:12px 0;border-bottom:1px solid rgba(30,32,34,.1)}
+  .mock .ph2 .li i{width:8px;height:8px;border-radius:50%;background:#6E9A52}
+  .mock .ph2 .li i.h{background:#FF5A1F}
+  .mock .ph2 .li b{font-weight:600;font-size:15px;display:block}
+  .mock .ph2 .li span{font-size:12.5px;color:#8E908B}
+  .mock .ph2 .tabs{display:flex;justify-content:space-around;border-top:1px solid rgba(30,32,34,.1);padding:10px 0 16px;font-size:11px;color:#8E908B;margin-top:16px}
+  .mock .ph2 .tabs .on{color:#1E2022;font-weight:600}
+  .mock .pair{display:flex;gap:34px;justify-content:center;flex-wrap:wrap;padding:30px 16px;background:#E8E3D6;border-radius:14px}
+  @media (max-width:820px){.mock .k2 .needs{grid-template-columns:1fr}.mock .k2 .acts{min-width:0}.mock .k2 .nav{display:none}}
+  </style>
+
+
+  <h3>The signature: one pager, one light</h3>
+  <p class="small">Sample data. The only status display on any screen, web or iOS. The right key is the status light; only "needs you" blinks, slowly; reduced-motion users get a steady light; the LCD text always says the state, so colour is never the only signal.</p>
+  <style>
+  .mock .pg4{display:grid;grid-template-columns:repeat(4,1fr);gap:20px;padding:26px 20px;background:#E8E3D6;border-radius:14px}
+  @media (max-width:900px){.mock .pg4{grid-template-columns:1fr 1fr}}
+  .mock .pg4 figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:10px}
+  .mock .pg4 figcaption{font-size:12.5px;color:var(--ink-3);text-align:center}
+  .mock .pg4 figcaption b{display:block;color:var(--ink);font-size:13.5px}
+  .mock .sig{width:100%;max-width:230px;border-radius:20px 20px 24px 24px;padding:13px 12px 15px;background:linear-gradient(160deg,#2D3134,#17191B 72%);box-shadow:inset 0 2px 0 rgba(255,255,255,.08),0 12px 22px -12px rgba(0,0,0,.55)}
+  .mock .sig .br{font-family:"IBM Plex Mono",monospace;font-size:9.5px;color:#8D9297;letter-spacing:.24em;text-align:center;margin-bottom:8px}
+  .mock .sig .lcd{background:linear-gradient(180deg,#BACE99,#A3B985);border-radius:7px;box-shadow:inset 0 2px 6px rgba(0,0,0,.32);font-family:VT323,monospace;color:#1D2812;font-size:19px;line-height:1.05;padding:9px 10px;min-height:84px}
+  .mock .sig.off .lcd{background:linear-gradient(180deg,#A9B98E,#97A87C);color:#2B3622}
+  .mock .sig .keys{display:flex;justify-content:center;gap:9px;margin-top:11px}
+  .mock .sig .keys span{width:30px;height:12px;border-radius:6px;background:#3B4045;box-shadow:inset 0 -2px 0 rgba(0,0,0,.45)}
+  .mock .sig .keys .led{position:relative}
+  .mock .sig .keys .led::after{content:"";position:absolute;inset:2px 8px;border-radius:4px}
+  .mock .sig.red .led::after{background:#FF4B2B;box-shadow:0 0 10px 2px rgba(255,75,43,.75);animation:pgpulse 1.1s ease-in-out infinite}
+  .mock .sig.amber .led::after{background:#F4B740;box-shadow:0 0 8px 1px rgba(244,183,64,.55)}
+  .mock .sig.green .led::after{background:#7BC86C;box-shadow:0 0 8px 1px rgba(123,200,108,.5)}
+  @keyframes pgpulse{0%,100%{opacity:1}50%{opacity:.25}}
+  @media (prefers-reduced-motion:reduce){.mock .sig.red .led::after{animation:none}}
+  </style>
+  <div class="mock"><div class="pg4">
+    <figure><div class="sig red"><div class="br">PAGERLESS</div><div class="lcd">1 NEEDS YOU<br>PAYMENTS DOWN<br>CALLING IN 3:41_</div><div class="keys"><span></span><span></span><span class="led"></span></div></div><figcaption><b>Needs you now</b>Orange-red light, slow pulse. Home, problem page, iOS.</figcaption></figure>
+    <figure><div class="sig amber"><div class="br">PAGERLESS</div><div class="lcd">WATCHING<br>CHECKOUT SLOW<br>HELPER ON IT_</div><div class="keys"><span></span><span></span><span class="led"></span></div></div><figcaption><b>Told you / watching</b>Amber, steady. Something's happening; no action needed.</figcaption></figure>
+    <figure><div class="sig green"><div class="br">PAGERLESS</div><div class="lcd">ALL GOOD<br>FIXED IN 6 MIN<br>YOU SPENT 9 SEC_</div><div class="keys"><span></span><span></span><span class="led"></span></div></div><figcaption><b>All good / fixed</b>Green, steady. After a fix, and the calm default.</figcaption></figure>
+    <figure><div class="sig off"><div class="br">PAGERLESS</div><div class="lcd">QUIET HOURS<br>WAKE-ME ONLY<br>UNTIL 7:00_</div><div class="keys"><span></span><span></span><span class="led"></span></div></div><figcaption><b>Quiet</b>Light off, LCD dimmed. Quiet hours, paused apps.</figcaption></figure>
+  </div></div>
+  <ul class="ruled">
+    <li><b>Where it appears.</b> One per screen: top of Home and the problem page (live status), the Fixed screen (result), the weekly report, the marketing hero, iOS "Now" and the Lock Screen Live Activity (later).</li>
+    <li><b>States, both platforms.</b> needs-you (red, pulse) · watching (amber) · good (green) · quiet (off). One component: <code>PagerStatus</code> in apps/web and apps/ios, same states, same copy keys.</li>
+    <li><b>Feel.</b> iOS: one soft haptic when it turns red. Web: the light is the favicon dot too, so a background tab shows red when you're needed.</li>
+  </ul>
+
+  <div class="story"><span class="sn">A</span><p><b>Web: home, the moment something needs Maya.</b> No sidebar: a paper top bar, and the LCD chip carries status. The decision sits on the card, with a live countdown to the call.</p></div>
+  <div class="mock"><div class="mk-win"><div class="k2">
+    <div class="bar">
+      <span class="word">pagerless</span>
+      <span class="nav"><span class="on">Home</span><span>Problems</span><span>Apps</span><span>Helper rules</span><span>People</span><span>Alerts</span></span>
+      <span class="sp"></span>
+      <span class="chip"><span class="dot"></span>1 NEEDS YOU</span>
+      <span class="me">M</span>
+    </div>
+    <div class="body">
+      <div class="needs">
+        <div>
+          <div class="eyebrow"><i></i>Needs you · Maya's Shop · since 9:09</div>
+          <h4>Payments are failing</h4>
+          <p>4 in 10 people who try to pay see an error. 206 checkouts failed so far.</p>
+          <p class="ask">Your helper wants to <b>undo the 9:08 update</b> and go back to v2. It can be redone later.</p>
+        </div>
+        <div class="acts">
+          <div class="b1">Approve with Face ID</div>
+          <div class="b2">I'll handle it</div>
+          <div class="b3">See what happened</div>
+        </div>
+        <div class="strip">
+          <span class="mini">CALLING YOU IN 3:41_</span>
+          <svg class="spark" viewBox="0 0 400 34" preserveAspectRatio="none" aria-label="Failed checkouts per minute, rising after 9:08">
+            <polyline points="0,32 40,32 80,31 120,32 160,31 180,30 200,14 220,8 240,6 260,7 280,5 300,6 320,4 340,6 360,5 400,5" fill="none" stroke="#E24A12" stroke-width="2"/>
+            <line x1="196" y1="0" x2="196" y2="34" stroke="rgba(30,32,34,.25)" stroke-dasharray="2 3"/>
+            <text x="202" y="32" font-size="10" fill="#8E908B" font-family="IBM Plex Mono">9:08 update</text>
+          </svg>
+        </div>
+      </div>
+
+      <h5>This week</h5>
+      <p class="sum">5 problems. <b>You stepped in 4 times, 9 minutes in total.</b> Your helper didn't need you once for anything else.</p>
+      <div class="day">Thursday 22 October</div>
+      <div class="log">
+        <div class="row"><span class="t">8:51–9:03</span><span class="g ok"></span><div><b>Payments failed after updates, 4 times</b><div class="d">Each time your helper undid the update and you approved it. Back to normal within 6 minutes.</div><div class="ticks"><span>8:51</span><span>8:52</span><span>8:53</span><span>9:03</span></div></div><span class="r">9 min of you</span></div>
+        <div class="row"><span class="t">7:40</span><span class="g ok"></span><div><b>Shop slowed down during a sale</b><div class="d">Your helper added capacity for 2 hours, then removed it.</div></div><span class="r">handled alone</span></div>
+        <div class="row"><span class="t">2:15</span><span class="g tell"></span><div><b>Nightly backup ran 12 minutes late</b><div class="d">It finished. Nothing to do.</div></div><span class="r">told you</span></div>
+      </div>
+    </div>
+  </div></div></div>
+
+  <div class="story"><span class="sn">B</span><p><b>The same blocks on iPhone.</b> Same words, same order, same single orange moment. The LCD is the status line on both.</p></div>
+  <div class="mock"><div class="pair">
+    <div class="ph2"><div class="scr">
+      <div class="st"><span>9:10</span><span>●●● 􀙇</span></div>
+      <div class="in">
+        <div class="lcd">1 NEEDS YOU<br>CALLING IN 3:41_</div>
+        <div class="ey" style="margin-top:16px"><i></i>Needs you · since 9:09</div>
+        <h6>Payments are failing</h6>
+        <p>4 in 10 people who try to pay see an error.</p>
+        <div class="q"><b>Undo the 9:08 update?</b><div class="p1">Approve with Face ID</div><div class="p2">I'll handle it</div></div>
+        <div class="tabs"><span class="on">Now</span><span>This week</span><span>Settings</span></div>
+      </div>
+    </div></div>
+    <div class="ph2"><div class="scr">
+      <div class="st"><span>9:20</span><span>●●● 􀙇</span></div>
+      <div class="in">
+        <div class="lcd">ALL GOOD<br>YOU: 4 TIMES, 9 MIN_</div>
+        <h6 style="font-size:20px">This week</h6>
+        <p>You stepped in 4 times. Your helper handled the rest.</p>
+        <div class="li"><i></i><div><b>Payments failed after updates</b><span>4 times · undone each time · you approved</span></div><span>9 min</span></div>
+        <div class="li"><i></i><div><b>Shop slowed during a sale</b><span>Helper added capacity, then removed it</span></div><span>alone</span></div>
+        <div class="li"><i style="background:transparent;border:1.5px solid #8E908B"></i><div><b>Backup ran late</b><span>Finished. Nothing to do.</span></div><span>told</span></div>
+        <div class="tabs"><span>Now</span><span class="on">This week</span><span>Settings</span></div>
+      </div>
+    </div></div>
+  </div></div>
+
+  <h3>How it stays this good</h3>
+  <ul class="ruled">
+    <li><b>One component list, two implementations.</b> NeedsYouCard, StatusLCD, WeekStory, StoryRow, DecisionButtons, TopBar exist in apps/web and apps/ios with the same props and copy keys. Copy lives in one shared strings file.</li>
+    <li><b>Design review gate.</b> Every UI change ships with screenshots of web (desktop and 375px) and iOS (light and dark), checked against the seven rules above before merge.</li>
+    <li><b>Snapshot tests.</b> Playwright screenshots for the web blocks and SwiftUI previews rendered in tests for iOS, so a regression to "template look" fails CI.</li>
+  </ul>
+</section>
+
+
+<style>
+.mock .k2 .card2{background:var(--card);border:1px solid var(--line);border-radius:14px}
+.mock .k2 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:18px}
+.mock .k2 .stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.mock .k2 .stat b{display:block;font-family:VT323,monospace;font-size:38px;font-weight:400;line-height:1}
+.mock .k2 .stat span{font-size:13px;color:var(--ink2)}
+.mock .k2 .hello{display:grid;grid-template-columns:auto 1fr;gap:20px;align-items:center}
+.mock .k2 .lcdbig{background:linear-gradient(180deg,#BACE99,#A6BB88);box-shadow:inset 0 2px 5px rgba(0,0,0,.28);border-radius:9px;padding:10px 14px;font-family:VT323,monospace;font-size:23px;line-height:1.05;color:var(--lcdink)}
+.mock .k2 .hello h4{font-size:22px;font-weight:600;margin:0 0 4px;font-family:inherit;letter-spacing:-.01em}
+.mock .k2 .hello p{margin:0;color:var(--ink2);font-size:14.5px}
+.mock .k2 .two{display:grid;grid-template-columns:1.25fr 1fr;gap:22px;align-items:start}
+.mock .k2 .what p{margin:0 0 10px;font-size:14.5px;color:var(--ink2)}
+.mock .k2 .what b{color:var(--ink);font-weight:600}
+.mock .k2 .tl{padding:6px 18px}
+.mock .k2 .tl div{display:grid;grid-template-columns:44px 12px 1fr;gap:10px;align-items:baseline;padding:8px 0;border-bottom:1px solid var(--line);font-size:13.5px}
+.mock .k2 .tl div:last-child{border-bottom:none}
+.mock .k2 .tl .hot{color:var(--hotink);font-weight:500}
+.mock .k2 .rules .rr{display:grid;grid-template-columns:1fr auto;gap:16px;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line)}
+.mock .k2 .rules .rr:last-child{border-bottom:none}
+.mock .k2 .rules .rr b{font-weight:500;font-size:15px}
+.mock .k2 .rules .rr .d{font-size:13px;color:var(--ink3);margin-top:2px}
+.mock .k2 .rules .rr.new{background:#F5F8EE}
+.mock .k2 .seg2{display:inline-flex;gap:2px;padding:3px;border-radius:9px;background:var(--paper);border:1px solid var(--line);font-size:12.5px}
+.mock .k2 .seg2 span{padding:5px 11px;border-radius:7px;color:var(--ink2)}
+.mock .k2 .seg2 .on{background:#fff;color:var(--ink);font-weight:500;box-shadow:0 1px 2px rgba(30,32,34,.15)}
+.mock .k2 .seg2 .no{background:var(--ink);color:#F2EEE3;font-weight:500}
+.mock .k2 .three{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.mock .k2 .three h6{font-size:15px;font-weight:600;margin:0 0 10px;font-family:inherit}
+.mock .k2 .kv{padding:12px 16px;border-bottom:1px solid var(--line);font-size:14px}
+.mock .k2 .kv:last-child{border-bottom:none}
+.mock .k2 .kv span{display:block;font-size:12.5px;color:var(--ink3);margin-top:2px}
+.mock .k2 .fixed{display:grid;grid-template-columns:auto 1fr;gap:24px;align-items:start}
+.mock .k2 .teach{background:#F5F8EE;border:1px solid rgba(78,110,58,.25);border-radius:14px;padding:18px 20px}
+.mock .k2 .teach b{display:block;font-size:16px;margin-bottom:4px}
+.mock .k2 .teach p{margin:0 0 14px;color:var(--ink2);font-size:14px}
+.mock .k2 .row2{display:flex;gap:10px}
+@media (max-width:820px){.mock .k2 .two,.mock .k2 .three,.mock .k2 .stats,.mock .k2 .hello,.mock .k2 .fixed{grid-template-columns:1fr}}
+</style>
 <section id="mock">
   <h2>The mock: Maya's story</h2>
   <p class="small">Sample data. Maya runs a small online shop she built with an AI coding tool. She doesn't read logs. Follow her from finding Pagerless to the night it saves her shop.</p>
@@ -497,67 +730,65 @@ flowchart LR
 
   <!-- 6 Dashboard home -->
   <div class="story"><span class="sn">6</span><p><b>Monday to Wednesday.</b> The helper fixes small things on its own. Maya hasn't been woken once.</p></div>
-  <div class="mock"><div class="mk-win">
-    <div class="mk-bar"><span class="mk-url">pagerless.app</span></div>
-    <div class="mk-app">
-      <nav class="mk-side"><div class="mk-brand">pagerless</div><a class="on">Home</a><a>Problems</a><a>Apps</a><a>Helper rules</a><a>People</a><a>Alerts</a><a>Plan</a><div class="mk-me">Maya</div></nav>
-      <div class="mk-main">
-        <div class="mk-hello">
-          <div class="mk-lcd">ALL GOOD<br>HELPER FIXED 12 TODAY_</div>
-          <div><h4 class="mk-h2" style="margin:0">Good morning, Maya</h4><p class="mk-muted" style="margin:4px 0 0">Your shop has been up all week. You haven't been needed.</p></div>
+  <div class="mock"><div class="mk-win"><div class="k2">
+    <div class="bar"><span class="word">pagerless</span><span class="nav"><span class="on">Home</span><span>Problems</span><span>Apps</span><span>Helper rules</span><span>People</span><span>Alerts</span></span><span class="sp"></span><span class="chip">ALL GOOD</span><span class="me">M</span></div>
+    <div class="body">
+      <div class="hello">
+        <div class="lcdbig">ALL GOOD<br>HELPER FIXED 12 TODAY_</div>
+        <div><h4>Good morning, Maya</h4><p>Your shop has been up all week. You haven't been needed.</p></div>
+      </div>
+      <div class="stats">
+        <div class="stat"><b>148</b><span>fixed by your helper</span></div>
+        <div class="stat"><b>4</b><span>told you, nothing to do</span></div>
+        <div class="stat"><b>0</b><span>needed you</span></div>
+      </div>
+      <h5>This week</h5>
+      <p class="sum"><b>148 small problems, all handled alone.</b> You weren't needed once.</p>
+      <div class="day">Wednesday 21 October</div>
+      <div class="log">
+        <div class="row"><span class="t">7:40 pm</span><span class="g ok"></span><div><b>Shop slowed down during a sale</b><div class="d">Your helper added capacity for 2 hours, then removed it.</div></div><span class="r">handled alone</span></div>
+      </div>
+      <div class="day">Tuesday 20 October</div>
+      <div class="log">
+        <div class="row"><span class="t">11:02 am</span><span class="g ok"></span><div><b>Order emails got stuck, 3 times</b><div class="d">Your helper restarted the email sender each time. 31 emails went out.</div><div class="ticks"><span>9:14</span><span>10:40</span><span>11:02</span></div></div><span class="r">handled alone</span></div>
+      </div>
+      <div class="day">Monday 19 October</div>
+      <div class="log">
+        <div class="row"><span class="t">2:15 am</span><span class="g tell"></span><div><b>Nightly backup ran 12 minutes late</b><div class="d">It finished. Nothing to do.</div></div><span class="r">told you</span></div>
+      </div>
+    </div>
+  </div></div></div>
+
+  <div class="story"><span class="sn">7</span><p><b>Thursday, 3:09 a.m. An update breaks payments.</b> The helper finds why in under a minute, but undoing an update needs Maya's yes, so the yes is right there.</p></div>
+  <div class="mock"><div class="mk-win"><div class="k2">
+    <div class="bar"><span class="word">pagerless</span><span class="nav"><span>Home</span><span class="on">Problems</span><span>Apps</span><span>Helper rules</span><span>People</span><span>Alerts</span></span><span class="sp"></span><span class="chip"><span class="dot"></span>1 NEEDS YOU</span><span class="me">M</span></div>
+    <div class="body">
+      <div class="needs">
+        <div>
+          <div class="eyebrow"><i></i>Needs you · Maya's Shop · since 3:09</div>
+          <h4>Payments are failing</h4>
+          <p>4 in 10 people who try to pay see an error. 37 people so far.</p>
+          <p class="ask">Your helper wants to <b>undo the 3:08 update</b>. Your shop goes back to how it was at 3:07. It can be redone later.</p>
         </div>
-        <div class="mk-stats">
-          <div class="mk-box"><span class="mk-n">148</span><span>fixed by your helper</span></div>
-          <div class="mk-box"><span class="mk-n">4</span><span>told you, nothing to do</span></div>
-          <div class="mk-box"><span class="mk-n">0</span><span>needed you</span></div>
+        <div class="acts"><div class="b1">Approve with Face ID</div><div class="b2">I'll handle it</div><div class="b3">Not now</div></div>
+        <div class="strip">
+          <span class="mini">CALLING YOU IN 4:12_</span>
+          <svg class="spark" viewBox="0 0 400 34" preserveAspectRatio="none" aria-label="Failed checkouts per minute, rising after the 3:08 update"><polyline points="0,32 60,32 120,31 180,31 196,30 210,12 230,7 260,6 290,5 320,6 360,5 400,5" fill="none" stroke="#E24A12" stroke-width="2"/><line x1="200" y1="0" x2="200" y2="34" stroke="rgba(30,32,34,.25)" stroke-dasharray="2 3"/><text x="206" y="32" font-size="10" fill="#8E908B" font-family="IBM Plex Mono">3:08 update</text></svg>
         </div>
-        <h5 class="mk-h3">This week</h5>
-        <div class="mk-box">
-          <div class="mk-r feed"><span class="mk-st ok">Fixed</span><div><b>Shop got slow during a sale</b><p class="mk-muted">Helper added capacity for 2 hours, then removed it.</p></div><span class="mk-when">Wed 7:40 pm</span></div>
-          <div class="mk-r feed"><span class="mk-st ok">Fixed</span><div><b>Order emails stuck</b><p class="mk-muted">Helper restarted the email sender. 31 emails went out.</p></div><span class="mk-when">Tue 11:02 am</span></div>
-          <div class="mk-r feed"><span class="mk-st">Told you</span><div><b>Nightly backup ran 12 minutes late</b><p class="mk-muted">It finished fine. No action.</p></div><span class="mk-when">Mon 2:15 am</span></div>
+      </div>
+      <h5>Why your helper thinks so</h5>
+      <div class="two">
+        <div class="card2 what" style="padding:16px 18px"><p><b>It started 40 seconds after the 3:08 update.</b> That update changed how card payments are sent, and the payment provider now rejects them.</p><p style="margin:0">Only checkout is affected. Product pages and sign-in are fine.</p></div>
+        <div class="card2 tl">
+          <div><span class="t">3:08</span><span class="g tell"></span><span>You (via your AI) updated the shop</span></div>
+          <div><span class="t">3:09</span><span class="g hot"></span><span class="hot">Payments started failing</span></div>
+          <div><span class="t">3:10</span><span class="g ok"></span><span>Helper found the cause, proposed the undo</span></div>
+          <div><span class="t">3:10</span><span class="g hot"></span><span class="hot">Your phone rang</span></div>
         </div>
       </div>
     </div>
-  </div></div>
+  </div></div></div>
 
-  <!-- 7 Problem page -->
-  <div class="story"><span class="sn">7</span><p><b>Thursday, 3:09 a.m. An update breaks payments.</b> The helper finds why in under a minute, but undoing an update needs Maya's yes.</p></div>
-  <div class="mock"><div class="mk-win">
-    <div class="mk-bar"><span class="mk-url">pagerless.app/problems/payments-stopped</span></div>
-    <div class="mk-app">
-      <nav class="mk-side"><div class="mk-brand">pagerless</div><a>Home</a><a class="on">Problems <i class="mk-badge">1</i></a><a>Apps</a><a>Helper rules</a><a>People</a><a>Alerts</a><a>Plan</a><div class="mk-me">Maya</div></nav>
-      <div class="mk-main">
-        <p class="mk-crumb">Maya's Shop · started 3:09 am · waiting for you</p>
-        <h4 class="mk-h2" style="margin-top:2px">Payments stopped working</h4>
-        <div class="mk-two">
-          <div>
-            <div class="mk-box mk-plain">
-              <p><b>What's happening.</b> 4 in 10 people who try to pay see an error. 37 people so far.</p>
-              <p><b>Why.</b> It started right after the 3:08 update to your shop. That update changed how card payments are sent.</p>
-              <p style="margin:0"><b>What your helper wants to do.</b> Undo the 3:08 update. Your shop goes back to how it was at 3:07. Takes about 20 seconds and can be redone later.</p>
-            </div>
-            <div class="mk-ask">
-              <p><b>Undo the 3:08 update?</b></p>
-              <p><span class="mk-btn hot">Yes, undo it</span> <span class="mk-btn alt">I'll handle it</span> <span class="mk-btn alt">Not now</span></p>
-              <p class="mk-note" style="margin:0">Your rule: ask before undoing an update.</p>
-            </div>
-          </div>
-          <div class="mk-box mk-tline">
-            <h5 class="mk-h3" style="margin-top:0">What happened</h5>
-            <div><span class="mk-when">3:08</span> You (via your AI) updated the shop</div>
-            <div><span class="mk-when">3:09</span> Payments started failing</div>
-            <div><span class="mk-when">3:09</span> 1,912 errors grouped into this one problem</div>
-            <div><span class="mk-when">3:10</span> Helper compared the update with the version before</div>
-            <div><span class="mk-when">3:10</span> Helper found the cause and suggested a fix</div>
-            <div class="hot"><span class="mk-when">3:10</span> Phone rang Maya. Calls at 3:15 if no answer</div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div></div>
-
-  <!-- 8 Phone + pager -->
   <div class="story"><span class="sn">8</span><p><b>Her phone rings through Sleep mode.</b> In 1996 a pager would only have said "call the office". Hers says what broke and what to do.</p></div>
   <div class="mock"><div class="mk-win mk-dark"><div class="mk-devs">
     <div class="mk-pager">
@@ -583,86 +814,71 @@ flowchart LR
   </div></div></div>
 
   <!-- 9 Fixed -->
-  <div class="story"><span class="sn">9</span><p><b>She taps "Undo it" and goes back to sleep.</b> Pagerless checks the fix worked and writes it up for the morning.</p></div>
-  <div class="mock"><div class="mk-win">
-    <div class="mk-bar"><span class="mk-url">pagerless.app/problems/payments-stopped</span></div>
-    <div class="mk-pad mk-two">
-      <div>
-        <div class="mk-lcd">FIXED IN 6 MIN<br>YOU SPENT 9 SEC_</div>
-        <div class="mk-box mk-plain" style="margin-top:14px">
-          <p><b>3:10</b> Maya said yes from her phone.</p>
-          <p><b>3:11</b> Helper undid the 3:08 update.</p>
-          <p><b>3:16</b> Payments working again for 5 minutes. Closed.</p>
-          <p style="margin:0"><b>Waiting for you</b> · A proper fix is ready for review · 37 customers can be emailed a "please try again" note (not sent).</p>
-        </div>
+  <div class="story"><span class="sn">9</span><p><b>She taps "Approve" and goes back to sleep.</b> Pagerless checks the fix worked on real checkouts, then writes it up for the morning.</p></div>
+  <div class="mock"><div class="mk-win"><div class="k2">
+    <div class="bar"><span class="word">pagerless</span><span class="nav"><span>Home</span><span class="on">Problems</span><span>Apps</span><span>Helper rules</span><span>People</span><span>Alerts</span></span><span class="sp"></span><span class="chip">ALL GOOD</span><span class="me">M</span></div>
+    <div class="body">
+      <div class="fixed">
+        <div class="lcdbig">FIXED IN 6 MIN<br>YOU SPENT 9 SEC_</div>
+        <div><h4 style="font-size:22px;font-weight:600;margin:0 0 4px">Payments are working again</h4><p class="sum" style="margin:0">Undid the 3:08 update. 240 checkouts since, none failed.</p></div>
       </div>
-      <div class="mk-ask">
-        <p><b>Next time, can your helper undo a bad update without waking you?</b></p>
-        <p class="mk-muted">Only when payments break right after an update. You'll get a message instead of a call.</p>
-        <p><span class="mk-btn">Yes, do it alone next time</span> <span class="mk-btn alt">Keep asking me</span></p>
+      <h5>What happened</h5>
+      <div class="card2 tl">
+        <div><span class="t">3:10</span><span class="g ok"></span><span>Maya approved with Face ID</span></div>
+        <div><span class="t">3:11</span><span class="g ok"></span><span>Helper undid the 3:08 update</span></div>
+        <div><span class="t">3:16</span><span class="g ok"></span><span>5 minutes of checkouts with no failures. Closed.</span></div>
+      </div>
+      <h5>For the morning</h5>
+      <div class="two">
+        <div class="card2" style="padding:16px 18px"><p class="sum" style="margin:0 0 8px"><b>A proper fix is ready for review.</b></p><p class="sum" style="margin:0">37 customers can get a "please try again" email. Not sent.</p></div>
+        <div class="teach"><b>Next time, undo a bad update without waking you?</b><p>Only when payments break right after an update. You'll get a message instead of a call.</p><div class="row2"><span class="b1" style="padding:9px 14px">Yes, do it alone next time</span><span class="b2" style="padding:8px 14px">Keep asking me</span></div></div>
       </div>
     </div>
-  </div></div>
+  </div></div></div>
 
-  <!-- 10 Rules + People/alerts -->
-  <div class="story"><span class="sn">10</span><p><b>In the morning she adjusts one rule.</b> Every kind of fix has three choices.</p></div>
-  <div class="mock"><div class="mk-win">
-    <div class="mk-bar"><span class="mk-url">pagerless.app/rules</span></div>
-    <div class="mk-app">
-      <nav class="mk-side"><div class="mk-brand">pagerless</div><a>Home</a><a>Problems</a><a>Apps</a><a class="on">Helper rules</a><a>People</a><a>Alerts</a><a>Plan</a><div class="mk-me">Maya</div></nav>
-      <div class="mk-main">
-        <h4 class="mk-h2">What your helper may do</h4>
-        <div class="mk-box">
-          <div class="mk-r rule"><div><b>Restart something that's stuck</b></div><span class="mk-tri"><span class="on">Just do it</span><span>Ask me</span><span>Never</span></span></div>
-          <div class="mk-r rule"><div><b>Add capacity when the shop is busy</b><p class="mk-muted">Up to 2× · costs extra while on</p></div><span class="mk-tri"><span class="on">Just do it</span><span>Ask me</span><span>Never</span></span></div>
-          <div class="mk-r rule changed"><div><b>Undo an update that broke payments</b><p class="mk-muted">Changed this morning</p></div><span class="mk-tri"><span class="on">Just do it</span><span>Ask me</span><span>Never</span></span></div>
-          <div class="mk-r rule"><div><b>Undo any other update</b></div><span class="mk-tri"><span>Just do it</span><span class="on">Ask me</span><span>Never</span></span></div>
-          <div class="mk-r rule"><div><b>Email customers</b></div><span class="mk-tri"><span>Just do it</span><span class="on">Ask me</span><span>Never</span></span></div>
-          <div class="mk-r rule"><div><b>Change or delete saved data</b></div><span class="mk-tri"><span>Just do it</span><span>Ask me</span><span class="on no">Never</span></span></div>
-        </div>
+  <div class="story"><span class="sn">10</span><p><b>In the morning she adjusts one rule.</b> Every kind of fix has three choices. Changing data is always "Never".</p></div>
+  <div class="mock"><div class="mk-win"><div class="k2">
+    <div class="bar"><span class="word">pagerless</span><span class="nav"><span>Home</span><span>Problems</span><span>Apps</span><span class="on">Helper rules</span><span>People</span><span>Alerts</span></span><span class="sp"></span><span class="chip">ALL GOOD</span><span class="me">M</span></div>
+    <div class="body">
+      <h4 style="font-size:22px;font-weight:600;margin:0 0 4px">What your helper may do</h4>
+      <p class="sum">Your helper can never change these. You can change them any time.</p>
+      <div class="card2 rules">
+        <div class="rr"><div><b>Restart something that's stuck</b></div><span class="seg2"><span class="on">Just do it</span><span>Ask me</span><span>Never</span></span></div>
+        <div class="rr"><div><b>Add capacity when the shop is busy</b><div class="d">Up to 2×. Costs extra while it's on.</div></div><span class="seg2"><span class="on">Just do it</span><span>Ask me</span><span>Never</span></span></div>
+        <div class="rr new"><div><b>Undo an update that broke payments</b><div class="d">Changed this morning, after Thursday night.</div></div><span class="seg2"><span class="on">Just do it</span><span>Ask me</span><span>Never</span></span></div>
+        <div class="rr"><div><b>Undo any other update</b></div><span class="seg2"><span>Just do it</span><span class="on">Ask me</span><span>Never</span></span></div>
+        <div class="rr"><div><b>Email customers</b></div><span class="seg2"><span>Just do it</span><span class="on">Ask me</span><span>Never</span></span></div>
+        <div class="rr"><div><b>Change or delete saved data</b><div class="d">Always never. Not even you can turn this on here.</div></div><span class="seg2"><span>Just do it</span><span>Ask me</span><span class="no">Never</span></span></div>
       </div>
     </div>
-  </div></div>
+  </div></div></div>
 
-  <!-- 11 Apps + Alerts + Plan -->
-  <div class="story"><span class="sn">11</span><p><b>The rest of the dashboard.</b> Her apps, how loud alerts are, and what she pays.</p></div>
-  <div class="mock"><div class="mk-three-win">
-    <div class="mk-win">
-      <div class="mk-bar"><span class="mk-url">/apps</span></div>
-      <div class="mk-pad">
-        <h4 class="mk-h2">Apps</h4>
-        <div class="mk-box">
-          <div class="mk-r"><span class="mk-dotk ok"></span><div><b>Maya's Shop</b><p class="mk-muted">Up 7 days · Vercel</p></div></div>
-          <div class="mk-r"><span class="mk-dotk ok"></span><div><b>Gift card site</b><p class="mk-muted">Up 30 days · Railway</p></div></div>
-          <div class="mk-r"><span class="mk-dotk off"></span><div><b>Old blog</b><p class="mk-muted">Paused by you</p></div></div>
-          <div class="mk-r"><span class="mk-plus">+</span><div class="mk-muted">Add an app</div></div>
-        </div>
+  <div class="story"><span class="sn">11</span><p><b>The rest of the dashboard.</b> Her apps, how loud alerts are, and what she pays, in the same quiet cards.</p></div>
+  <div class="mock"><div class="mk-win"><div class="k2">
+    <div class="bar"><span class="word">pagerless</span><span class="nav"><span>Home</span><span>Problems</span><span class="on">Apps</span><span>Helper rules</span><span>People</span><span>Alerts</span></span><span class="sp"></span><span class="chip">ALL GOOD</span><span class="me">M</span></div>
+    <div class="body">
+      <div class="three">
+        <div><h6>Apps</h6><div class="card2">
+          <div class="kv">Maya's Shop<span>Up 7 days · Vercel</span></div>
+          <div class="kv">Gift card site<span>Up 30 days · Railway</span></div>
+          <div class="kv" style="color:var(--ink3)">Old blog<span>Paused by you</span></div>
+          <div class="kv" style="color:var(--ink2)">+ Add an app</div>
+        </div></div>
+        <div><h6>Alerts</h6><div class="card2">
+          <div class="kv">Wake me for<span>Payments down, shop down, can't log in</span></div>
+          <div class="kv">Quiet hours<span>11 pm to 7 am: only "wake me" problems</span></div>
+          <div class="kv">Morning summary<span>8 am in Slack</span></div>
+          <div class="kv">Last test<span>Phone, call and Slack all worked today</span></div>
+        </div></div>
+        <div><h6>Plan</h6><div class="card2">
+          <div class="kv"><b style="font-weight:600">Free</b><span>You + 1 backup · 3 apps · unlimited fixes</span></div>
+          <div class="kv">Team<span>More people · pay per alert we send · no per-seat price</span></div>
+          <div class="kv" style="color:var(--ink2)">Calls use your own Twilio, so we never mark them up.</div>
+        </div></div>
       </div>
     </div>
-    <div class="mk-win">
-      <div class="mk-bar"><span class="mk-url">/alerts</span></div>
-      <div class="mk-pad">
-        <h4 class="mk-h2">Alerts</h4>
-        <div class="mk-box">
-          <div class="mk-r"><div><b>Wake me for</b><p class="mk-muted">Payments down, shop down, can't log in</p></div></div>
-          <div class="mk-r"><div><b>Quiet hours</b><p class="mk-muted">11 pm to 7 am: only "wake me" problems</p></div></div>
-          <div class="mk-r"><div><b>Morning summary</b><p class="mk-muted">8 am in Slack</p></div></div>
-          <div class="mk-r"><div><b>Last test</b><p class="mk-muted">Phone, call and Slack all worked today</p></div></div>
-        </div>
-      </div>
-    </div>
-    <div class="mk-win">
-      <div class="mk-bar"><span class="mk-url">/plan</span></div>
-      <div class="mk-pad">
-        <h4 class="mk-h2">Plan</h4>
-        <div class="mk-box mk-planc on"><b>Free</b><p class="mk-muted">1 person · 3 apps · unlimited fixes</p><span class="mk-st ok">Your plan</span></div>
-        <div class="mk-box mk-planc"><b>Team</b><p class="mk-muted">More people · pay per alert we send · no per-seat price</p><span class="mk-btn alt sm">Upgrade</span></div>
-        <p class="mk-note">Phone calls use your own Twilio account, so we never mark them up.</p>
-      </div>
-    </div>
-  </div></div>
+  </div></div></div>
 
-  <!-- 12 Weekly -->
   <div class="story"><span class="sn">12</span><p><b>Sunday, the weekly report.</b> One screen. The point of the product in four lines.</p></div>
   <div class="mock"><div class="mk-win mk-dark" style="display:flex;justify-content:center;padding:30px 16px">
     <div class="mk-pager big">
@@ -1117,7 +1333,7 @@ flowchart LR
       what: "Agents/helper propose; policy says alone/ask/never; act through connector; verify recovery or undo the fix.", why: "Autonomy as a setting (D-3).", how: "Typed policy rules evaluated in AccountDO; Fix flow steps idempotent.", done: "Never-list actions are refused even with approval; failed verify reverts.", ref: "Build" },
     { id: 9, s: "m4", st: "To do", size: "L", t: "iOS app (Swift)",
       what: "Sign in, pair, alerts (Time-Sensitive now, Critical when granted), passkey approve, timeline.", why: "Approve in seconds from bed.", how: "APNs; ASAuthorization passkeys bound to the action challenge.", done: "Approve from a locked, silenced device; Simulator for everything but Critical and passkeys.", ref: "Local" },
-    { id: 10, s: "m4", st: "To do", size: "L", t: "Android app (Kotlin)",
+    { id: 10, s: "m4", st: "Moved", size: "L", t: "Android app (Kotlin): deferred, web + iOS first (22 Oct)",
       what: "Same as iOS; DND-bypass channel after the user grants access.", why: "Parity.", how: "FCM; setBypassDnd with notification policy access.", done: "Same drill passes on emulator + device.", ref: "" },
     { id: 11, s: "m7", st: "To do", size: "M", t: "Dogfood on Rivane, driffle, 2500",
       what: "Install the package in each; real problems through the loop.", why: "Grow the hard floor; measure Jev and cost per diagnosis.", how: "Prod environment, our own accounts.", done: "Four weeks with no missed problem.", ref: "" },

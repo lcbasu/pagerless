@@ -1,0 +1,11 @@
+// Pagerless web app: static assets only, served by Workers Static Assets.
+// Unknown paths fall back to index.html so React Router handles them.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "pl-web",
+  "compatibility_date": "2026-10-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application"
+  }
+}

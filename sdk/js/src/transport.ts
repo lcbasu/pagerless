@@ -1,0 +1,228 @@
+import type { OutgoingEvent } from "./types.js";
+import { SDK_NAME, SDK_VERSION } from "./version.js";
+
+export interface TransportOptions {
+  url: string;
+  key: string;
+  fetch: typeof fetch;
+  now: () => number;
+  random: () => number;
+  maxQueue: number;
+  timeoutMs: number;
+  warn: (message: string) => void;
+}
+
+export type TransportState = "ok" | "backoff" | "disabled";
+
+const MAX_BATCH_EVENTS = 500; // IngestBatch max
+const MAX_BATCH_BYTES = 512 * 1024;
+const BACKOFF_BASE_MS = 1000;
+const BACKOFF_MAX_MS = 5 * 60_000;
+
+/** Full-jitter exponential backoff (AWS architecture blog), capped. */
+export function backoffMs(failures: number, random: () => number): number {
+  const ceiling = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** Math.min(failures - 1, 20));
+  return Math.max(BACKOFF_BASE_MS / 2, Math.floor(ceiling * random()));
+}
+
+function retryAfterMs(res: Response, now: number): number | undefined {
+  const h = res.headers.get("retry-after");
+  if (!h) return undefined;
+  const secs = Number(h);
+  if (Number.isFinite(secs)) return Math.max(0, secs * 1000);
+  const at = Date.parse(h);
+  return Number.isFinite(at) ? Math.max(0, at - now) : undefined;
+}
+
+/**
+ * Bounded queue plus one in-flight POST at a time. Never throws, never blocks the caller.
+ * When the endpoint is down it backs off with jitter and keeps events up to `maxQueue`; beyond that
+ * the oldest waiting events are dropped and counted; the client reports the count on its next heartbeat.
+ * A 401/403 means the key is wrong or revoked: the transport turns itself off and says so once.
+ */
+export class Transport {
+  private queue: OutgoingEvent[] = [];
+  private inFlight: Promise<void> | null = null;
+  /** Events at the head of the queue that belong to the in-flight batch. */
+  private inFlightCount = 0;
+  private failures = 0;
+  private backoffUntil = 0;
+  private _dropped = 0;
+  private _state: TransportState = "ok";
+  private sent = 0;
+
+  constructor(private readonly opts: TransportOptions) {}
+
+  get dropped(): number {
+    return this._dropped;
+  }
+
+  /** Returns and resets the drop counter; the client reports it on the next heartbeat (as the Go SDK does). */
+  takeDropped(): number {
+    const n = this._dropped;
+    this._dropped = 0;
+    return n;
+  }
+
+  get queued(): number {
+    return this.queue.length;
+  }
+
+  get state(): TransportState {
+    if (this._state === "ok" && this.opts.now() < this.backoffUntil) return "backoff";
+    return this._state;
+  }
+
+  get sentCount(): number {
+    return this.sent;
+  }
+
+  /** Full queue: the oldest event not already in flight makes room (fresh signals win, as in the Go SDK). */
+  enqueue(event: OutgoingEvent): void {
+    if (this._state === "disabled") {
+      this._dropped++;
+      return;
+    }
+    if (this.queue.length >= this.opts.maxQueue) {
+      this._dropped++;
+      if (this.inFlightCount >= this.queue.length) return;
+      this.queue.splice(this.inFlightCount, 1);
+    }
+    this.queue.push(event);
+  }
+
+  /**
+   * Sends until the queue is empty, the endpoint fails, or the timeout passes.
+   * Resolves true when everything queued at the time of the call was delivered.
+   * `force` ignores an active backoff (used on shutdown: one last try).
+   */
+  flush(timeoutMs: number = this.opts.timeoutMs, force = false): Promise<boolean> {
+    const run = this.drain(force);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), timeoutMs);
+      unref(timer);
+    });
+    return Promise.race([run, timeout]).finally(() => {
+      if (timer !== undefined) clearTimeout(timer);
+    });
+  }
+
+  private async drain(force: boolean): Promise<boolean> {
+    try {
+      for (let guard = 0; guard < 1000; guard++) {
+        if (this.inFlight) {
+          await this.inFlight;
+          continue;
+        }
+        if (this._state === "disabled") return false;
+        if (this.queue.length === 0) return true;
+        if (!force && this.opts.now() < this.backoffUntil) return false;
+        const ok = await this.sendOne();
+        if (!ok) return false;
+        force = false;
+      }
+      return this.queue.length === 0;
+    } catch (err) {
+      this.opts.warn(`flush failed: ${String(err)}`);
+      return false;
+    }
+  }
+
+  private takeBatch(): OutgoingEvent[] {
+    const batch: OutgoingEvent[] = [];
+    let bytes = 16;
+    for (const ev of this.queue) {
+      const size = JSON.stringify(ev).length + 1;
+      if (batch.length > 0 && (batch.length >= MAX_BATCH_EVENTS || bytes + size > MAX_BATCH_BYTES)) break;
+      batch.push(ev);
+      bytes += size;
+    }
+    return batch;
+  }
+
+  private sendOne(): Promise<boolean> {
+    const batch = this.takeBatch();
+    this.inFlightCount = batch.length;
+    let result = false;
+    const p = this.post(batch)
+      .then((outcome) => {
+        if (outcome === "ok") {
+          this.queue.splice(0, batch.length);
+          this.sent += batch.length;
+          this.failures = 0;
+          this.backoffUntil = 0;
+          result = true;
+        } else if (outcome === "reject") {
+          // The server will never accept this batch (bad payload): drop it, count it, move on.
+          this.queue.splice(0, batch.length);
+          this._dropped += batch.length;
+          this.failures = 0;
+          result = true;
+        } else if (outcome === "unauthorized") {
+          this._dropped += this.queue.length;
+          this.queue = [];
+          this._state = "disabled";
+          this.opts.warn("the ingest key was refused (401/403); Pagerless is off until the key is fixed");
+        } else {
+          this.failures++;
+          const wait = typeof outcome === "number" ? outcome : backoffMs(this.failures, this.opts.random);
+          this.backoffUntil = this.opts.now() + wait;
+        }
+      })
+      .finally(() => {
+        this.inFlight = null;
+        this.inFlightCount = 0;
+      });
+    this.inFlight = p;
+    return p.then(() => result);
+  }
+
+  /** "ok" | "reject" | "unauthorized" | retry delay in ms | "retry" (default backoff). */
+  private async post(events: OutgoingEvent[]): Promise<"ok" | "reject" | "unauthorized" | "retry" | number> {
+    const controller = typeof AbortController === "function" ? new AbortController() : undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (controller) {
+      timer = setTimeout(() => controller.abort(), this.opts.timeoutMs);
+      unref(timer);
+    }
+    try {
+      // Called as a plain function: Workers and browsers throw "Illegal invocation" if fetch runs
+      // with `this` bound to anything but the global object.
+      const doFetch = this.opts.fetch;
+      const res = await doFetch(this.opts.url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${this.opts.key}`,
+          "x-pagerless-sdk": `${SDK_NAME}/${SDK_VERSION}`,
+        },
+        body: JSON.stringify({ events }),
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+      // Release the connection; the body is not needed.
+      res.body?.cancel().catch(() => undefined);
+      if (res.ok) return "ok";
+      if (res.status === 401 || res.status === 403) return "unauthorized";
+      if (res.status === 429 || res.status === 503) {
+        const after = retryAfterMs(res, this.opts.now());
+        return after !== undefined ? Math.min(after, BACKOFF_MAX_MS) : "retry";
+      }
+      if (res.status === 408 || res.status >= 500) return "retry";
+      this.opts.warn(`ingest refused a batch of ${events.length} events (HTTP ${res.status}); dropped`);
+      return "reject";
+    } catch {
+      return "retry";
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
+}
+
+export function unref(timer: unknown): void {
+  try {
+    (timer as { unref?: () => void } | undefined)?.unref?.();
+  } catch {
+    // Not every runtime returns an object from setTimeout.
+  }
+}

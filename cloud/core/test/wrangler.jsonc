@@ -1,0 +1,31 @@
+// Test-only Worker config: real AccountDO, queue consumer and flows, with a fake deliver entrypoint.
+{
+  "name": "pl-core-test",
+  "main": "./worker.ts",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": { "bindings": [{ "name": "ACCOUNT", "class_name": "AccountDO" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AccountDO"] }],
+  "queues": {
+    "producers": [{ "binding": "INGEST_QUEUE", "queue": "pl-ingest-events-test" }],
+    "consumers": [{ "queue": "pl-ingest-events-test", "max_batch_size": 100, "max_batch_timeout": 1 }]
+  },
+  "r2_buckets": [{ "binding": "AUDIT", "bucket_name": "pl-audit-test" }],
+  "workflows": [
+    { "binding": "ESCALATE", "name": "pl-escalate-test", "class_name": "EscalateWorkflow" },
+    { "binding": "FIX", "name": "pl-fix-test", "class_name": "FixWorkflow" },
+    { "binding": "DIGEST", "name": "pl-digest-test", "class_name": "DigestWorkflow" },
+    { "binding": "CHANNEL_CHECK", "name": "pl-channel-check-test", "class_name": "ChannelCheckWorkflow" }
+  ],
+  "services": [{ "binding": "DELIVER", "service": "pl-core-test", "entrypoint": "FakeDeliver" }],
+  "vars": {
+    "WEBAUTHN_RP_ID": "pagerless.test",
+    "WEBAUTHN_ORIGINS": "https://app.pagerless.test",
+    "APP_URL": "https://app.pagerless.test",
+    "HEARTBEAT_SILENT_S": "300",
+    "ESCALATE_STEP_S": "300",
+    "VERIFY_WINDOW_S": "300",
+    // Test-only key, generated for this suite; never used outside tests.
+    "SECRETS_MASTER_KEY": "135LiEGD6foarfs/hYsqRVkv9EYBjDp8Big0MEKsJVQ="
+  }
+}

@@ -1,0 +1,15 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`TwiML > says the problem once inside a 1-digit gather pointing at the api 1`] = `"<Response><Gather input="dtmf" numDigits="1" timeout="8" method="POST" action="http://localhost:8787/v1/hooks/twilio/gather?a=acc_1&amp;p=prb_1"><Say>This is Pagerless. Payments are failing. 4 in 10 people who try to pay see an error. It started after the 3:08 update. Press 1 if you are on it.</Say><Pause length="2"/><Say>Press 1 if you are on it.</Say></Gather><Say>We did not hear a key. Goodbye.</Say></Response>"`;
+
+exports[`Twilio call > creates a call on the customer's account (overridable base URL) 1`] = `
+{
+  "body": "To=%2B14155550100&From=%2B14155550199&Twiml=%3CResponse%3E%3CGather+input%3D%22dtmf%22+numDigits%3D%221%22+timeout%3D%228%22+method%3D%22POST%22+action%3D%22http%3A%2F%2Flocalhost%3A8787%2Fv1%2Fhooks%2Ftwilio%2Fgather%3Fa%3Dacc_1%26amp%3Bp%3Dprb_1%26amp%3Bc%3Dchn_call%26amp%3Bx%3Dact_1%22%3E%3CSay%3EThis+is+Pagerless.+Payments+are+failing.+4+in+10+people+who+try+to+pay+see+an+error.+It+started+after+the+3%3A08+update.+Press+1+if+you+are+on+it.%3C%2FSay%3E%3CPause+length%3D%222%22%2F%3E%3CSay%3EPress+1+if+you+are+on+it.%3C%2FSay%3E%3C%2FGather%3E%3CSay%3EWe+did+not+hear+a+key.+Goodbye.%3C%2FSay%3E%3C%2FResponse%3E&Timeout=30&StatusCallback=http%3A%2F%2Flocalhost%3A8787%2Fv1%2Fhooks%2Ftwilio%2Fstatus%3Fa%3Dacc_1%26p%3Dprb_1%26c%3Dchn_call%26x%3Dact_1&StatusCallbackMethod=POST&StatusCallbackEvent=completed",
+  "headers": {
+    "authorization": "[redacted]",
+    "content-type": "application/x-www-form-urlencoded",
+  },
+  "method": "POST",
+  "url": "http://localhost:3300/2010-04-01/Accounts/AC00000000000000000000000000000000/Calls.json",
+}
+`;

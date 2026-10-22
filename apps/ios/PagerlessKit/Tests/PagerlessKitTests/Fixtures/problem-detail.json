@@ -1,0 +1,64 @@
+{
+  "problem": {
+    "id": "prb_01JB2Y3Z4A5B6C7D8E9F0G1H2J",
+    "projectId": "prj_01JB2Y3Z4A5B6C7D8E9F0G1H2K",
+    "key": "http_5xx:POST /api/checkout",
+    "title": "Payments stopped on Maya's Shop",
+    "state": "open",
+    "decision": {
+      "level": "wake",
+      "confidence": 0.97,
+      "decidedBy": "floor",
+      "reason": "Payments are failing for 4 in 10 people.",
+      "floor": "payments_failing"
+    },
+    "diagnosis": {
+      "what": "4 in 10 people who try to pay see an error.",
+      "why": "The 3:08 update changed how card details are sent to the payment provider.",
+      "plan": [
+        {
+          "kind": "undo_update",
+          "title": "Undo the 3:08 update",
+          "params": {
+            "toVersionId": "dpl_141"
+          }
+        },
+        {
+          "kind": "open_pr",
+          "title": "Open a proper fix for review",
+          "params": {}
+        }
+      ],
+      "confidence": 0.86,
+      "model": "claude-opus-5-5"
+    },
+    "eventCount": 1912,
+    "openedAt": 1792638540000,
+    "lastSeenAt": 1792638600000,
+    "ackedAt": null,
+    "ackedBy": null,
+    "resolvedAt": null,
+    "summary": null
+  },
+  "actions": [
+    {
+      "id": "act_01JB2Y3Z4A5B6C7D8E9F0G1H2N",
+      "problemId": "prb_01JB2Y3Z4A5B6C7D8E9F0G1H2J",
+      "kind": "undo_update",
+      "title": "Undo the 3:08 update",
+      "target": {
+        "hostId": "vercel",
+        "connectionId": "con_01JB2Y3Z4A5B6C7D8E9F0G1H2P",
+        "resource": "mayas-shop"
+      },
+      "proposedBy": "helper",
+      "policy": "ask",
+      "state": "awaiting_approval",
+      "reversible": true,
+      "approval": null,
+      "result": null,
+      "createdAt": 1792638600000,
+      "updatedAt": 1792638600000
+    }
+  ]
+}

@@ -48,4 +48,6 @@ D-9 correction (22 Oct 2026, after API checks): alerts on all 25 hosts on day on
 | P-5 | CI | Local only: `make ci` before every merge, enforced by a pre-push hook. |
 | P-6 | Email | Resend in prod; shared Mailpit locally. |
 | P-1b | Apple | Personal account; transfer to a company later (Critical Alerts carry-over unverified). |
+| D-12 | Free plan | You + one backup (2 people); calls on your own Twilio (22 Oct 2026). |
+| D-11 | Platforms | Web and iOS for now; Android deferred (22 Oct 2026). |
 | D-10 | Build | Parallel agents per milestone, one PR each, review at milestone end. |

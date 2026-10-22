@@ -1,0 +1,74 @@
+import { PRESETS } from "@pagerless/schema";
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { renderApp } from "../test-utils";
+import { aiPrompt, presetOf } from "./Setup";
+
+describe("setup step 1: connect", () => {
+  it("shows the ask-your-AI prompt with the key, then goes live when the first event arrives", async () => {
+    const { deps } = renderApp("/setup", { mock: { onlineAfterPolls: 2 } });
+    expect(await screen.findByText(/My key is pl_live_8f2c…a91/)).toBeInTheDocument();
+    expect(screen.getByText("WAITING FOR YOUR APP", { selector: ".sr-only" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+
+    expect(await screen.findByText("MAYAS-SHOP IS ONLINE", { selector: ".sr-only" })).toBeInTheDocument();
+    expect(screen.getByText(/Found: checkout, product pages, payments \(Stripe\), emails/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next" })).toBeEnabled();
+
+    await userEvent.click(screen.getAllByRole("button", { name: "Copy" })[0] as HTMLElement);
+    expect(deps.copy).toHaveBeenCalledWith(aiPrompt("pl_live_8f2c4e7d1b9a0c3e5f6a7b8c9d0e1a91"));
+    expect(await screen.findByText("Copied. Paste it into your AI.")).toBeInTheDocument();
+  });
+
+  it("one-click connect sends the browser to the host's connect flow", async () => {
+    const { deps } = renderApp("/setup");
+    await userEvent.click(await screen.findByRole("button", { name: "Connect Vercel" }));
+    expect(deps.redirect).toHaveBeenCalledWith("/v1/connections/vercel/start?project=prj_shop");
+  });
+});
+
+describe("setup step 2: people and channels", () => {
+  it("lists Maya first and Sam as backup, and can invite someone", async () => {
+    renderApp("/setup/people");
+    expect(await screen.findByText("Maya")).toBeInTheDocument();
+    expect(screen.getByText(/If Maya doesn't answer in 10 minutes/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Add someone" }));
+    await userEvent.type(screen.getByLabelText("Name"), "Ari");
+    await userEvent.type(screen.getByLabelText("Email"), "ari@mayasshop.com");
+    await userEvent.click(screen.getByRole("button", { name: "Send invite" }));
+    expect(await screen.findByText("Ari")).toBeInTheDocument();
+  });
+
+  it("turning a channel on saves it", async () => {
+    const { server } = renderApp("/setup/people");
+    const slack = await screen.findByRole("checkbox", { name: /Slack or Telegram/ });
+    expect(slack).not.toBeChecked();
+    await userEvent.click(slack);
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: /Slack or Telegram/ })).toBeChecked());
+    expect(server.state.channels.find((c) => c.kind === "slack")?.levels).toEqual(["tell"]);
+  });
+});
+
+describe("setup step 3: helper presets", () => {
+  it("defaults to Balanced, supports arrow keys, and applies the preset", async () => {
+    const { server } = renderApp("/setup/helper");
+    const balanced = await screen.findByRole("radio", { name: /Balanced/ });
+    expect(balanced).toBeChecked();
+    balanced.focus();
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(screen.getByRole("radio", { name: /Careful/ })).toBeChecked();
+    expect(screen.getByRole("radio", { name: /Careful/ })).toHaveFocus();
+    await userEvent.click(screen.getByRole("button", { name: "Finish, go to my dashboard" }));
+    expect(await screen.findByText("fixed by your helper")).toBeInTheDocument();
+    expect(presetOf(server.state.rules)).toBe("careful");
+  });
+});
+
+describe("presetOf", () => {
+  it("recognises each preset and returns null for custom rules", () => {
+    expect(presetOf(PRESETS.balanced)).toBe("balanced");
+    expect(presetOf(PRESETS.handsoff)).toBe("handsoff");
+    expect(presetOf([...PRESETS.balanced, { kind: "undo_update", mode: "alone" }])).toBeNull();
+  });
+});

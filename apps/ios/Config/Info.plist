@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>PLAPIBaseURL</key>
+	<string>$(PAGERLESS_API_BASE_URL)</string>
+	<key>PLPasskeyRPID</key>
+	<string>$(PAGERLESS_PASSKEY_RP_ID)</string>
+	<key>PLWebHost</key>
+	<string>$(PAGERLESS_WEB_HOST)</string>
+	<key>PLAPNSEnvironment</key>
+	<string>$(PAGERLESS_APNS_ENV)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>pagerless</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<!-- Plain http only to localhost / .local for the dev stack; everything else is https. -->
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
+</dict>
+</plist>

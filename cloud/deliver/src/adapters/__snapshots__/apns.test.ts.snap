@@ -1,0 +1,31 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`APNs request > matches the exact HTTP/2 request Apple expects 1`] = `
+{
+  "body": "{"aps":{"alert":{"title":"Payments are failing","body":"4 in 10 people who try to pay see an error. It started after the 3:08 update."},"sound":"default","interruption-level":"time-sensitive","relevance-score":1,"category":"PL_APPROVE","thread-id":"prb_1","mutable-content":1},"pl":{"accountId":"acc_1","problemId":"prb_1","actionId":"act_1","level":"wake","deepLink":"https://app.pagerless.dev/p/prb_1","buttons":["approve","take_over"]}}",
+  "headers": {
+    "apns-collapse-id": "prb_1",
+    "apns-expiration": "1792642080",
+    "apns-priority": "10",
+    "apns-push-type": "alert",
+    "apns-topic": "dev.pagerless.app",
+    "authorization": "bearer JWT",
+    "content-type": "application/json",
+  },
+  "method": "POST",
+  "url": "https://api.push.apple.com/3/device/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+}
+`;
+
+exports[`APNs send > posts to the dev push bridge in dev-bridge mode, with the simulator bundle 1`] = `
+[
+  {
+    "body": "{"platform":"ios","deviceToken":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","payload":{"aps":{"alert":{"title":"Payments are failing","body":"4 in 10 people who try to pay see an error. It started after the 3:08 update."},"sound":"default","interruption-level":"time-sensitive","relevance-score":1,"category":"PL_APPROVE","thread-id":"prb_1","mutable-content":1},"pl":{"accountId":"acc_1","problemId":"prb_1","actionId":"act_1","level":"wake","deepLink":"https://app.pagerless.dev/p/prb_1","buttons":["approve","take_over"]},"Simulator Target Bundle":"dev.pagerless.app"}}",
+    "headers": {
+      "content-type": "application/json",
+    },
+    "method": "POST",
+    "url": "http://localhost:3400/push",
+  },
+]
+`;

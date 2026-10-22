@@ -1,0 +1,15 @@
+{
+  "id": "chn_01JB2Y3Z4A5B6C7D8E9F0G1H2Q",
+  "kind": "push_ios",
+  "personId": "per_01JB2Y3Z4A5B6C7D8E9F0G1H2M",
+  "config": {
+    "token": "a1b2c3d4",
+    "apnsEnv": "sandbox"
+  },
+  "levels": [
+    "wake",
+    "tell"
+  ],
+  "lastTestAt": null,
+  "lastTestOk": null
+}

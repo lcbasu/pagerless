@@ -1,0 +1,17 @@
+# Copy to .dev.vars (gitignored) for wrangler dev. Local values only; never real secrets.
+# Pushes go to dev/push-bridge (:3400 → xcrun simctl push), email to the shared Mailpit,
+# calls to dev/fake-twilio (:3300). Twilio key presses come back to the api dev session (:8787).
+PUSH_MODE=dev-bridge
+DEV_PUSH_BRIDGE_URL=http://localhost:3400
+APNS_BUNDLE_ID=dev.pagerless.app
+APNS_ENV=sandbox
+EMAIL_MODE=mailpit
+MAILPIT_URL=http://localhost:8025
+EMAIL_FROM=Pagerless <alerts@pagerless.test>
+TWILIO_BASE_URL=http://localhost:3300
+API_BASE_URL=http://localhost:8787
+ALLOW_INSECURE_URLS=1
+# Customer secrets (Twilio, Slack, Telegram, webhook) are never read from env: the seed saves dev
+# fixtures through AccountDO.putSecret and channel config references them. Env holds only our own
+# provider keys, as secret:<name>:platform → SECRET_<NAME>_PLATFORM; none are needed with the
+# dev bridge and Mailpit above.

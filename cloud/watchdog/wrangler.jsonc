@@ -1,0 +1,25 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pl-watchdog",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  // D-5: runs away from core. The Worker is pinned to a European region and its Durable Object
+  // gets the matching location hint (WATCHDOG_LOCATION_HINT), so a core-region outage does not
+  // take the watchdog with it.
+  "placement": { "mode": "targeted", "region": "aws:eu-west-1" },
+  "triggers": { "crons": ["* * * * *"] },
+  "durable_objects": { "bindings": [{ "name": "WATCHDOG", "class_name": "WatchdogDO" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["WatchdogDO"] }],
+  "observability": { "enabled": true },
+  // Prod-safe defaults only: anything pointing at localhost lives in .dev.vars (see dev.vars.example),
+  // so a deploy can never page through fake-twilio or canary a local ingest. INGEST_URL unset means
+  // the schema's public Ingest URL. Prod sets PUBLIC_URL, TWILIO_ACCOUNT_SID, TWILIO_FROM, ONCALL_PHONE,
+  // ONCALL_EMAIL, RESEND_FROM as vars and CANARY_INGEST_KEY, CANARY_ACK_SECRET, OPERATOR_ACK_TOKEN,
+  // TWILIO_AUTH_TOKEN, RESEND_API_KEY with `wrangler secret put`. A missing one fails loudly (ConfigError).
+  "vars": {
+    "ACK_TIMEOUT_S": "60",
+    "REPAGE_BASE_S": "300",
+    "REPAGE_MAX_S": "3600",
+    "WATCHDOG_LOCATION_HINT": "weur"
+  }
+}

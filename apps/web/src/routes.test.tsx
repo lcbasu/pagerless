@@ -1,0 +1,135 @@
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { ROUTES } from "./App";
+import { createApi } from "./api";
+import { seed } from "./mock/data";
+import { renderApp } from "./test-utils";
+
+/** Smoke: every route renders its main heading on the mock api, with no error shown. */
+const HEADINGS: Record<(typeof ROUTES)[number], string | RegExp> = {
+  "/": "Your app has a night shift now.",
+  "/signup": "Create your account",
+  "/login": "Log in",
+  "/auth/verify": "Sign in to Pagerless",
+  "/setup": "Connect your app",
+  "/setup/people": "Who should we wake?",
+  "/setup/helper": "How much can your helper do without asking?",
+  "/home": /^(Hello|Good morning|Good afternoon|Good evening), Maya$/,
+  "/problems": "Problems",
+  "/problems/prb_payments": "Payments stopped working",
+  "/apps": "Apps",
+  "/rules": "What your helper may do",
+  "/people": "Who should we wake?",
+  "/alerts": "Alerts",
+  "/plan": "Plan",
+  "/weekly": "This week",
+};
+
+describe("every route renders in mock mode", () => {
+  it.each(ROUTES)("%s", async (path) => {
+    renderApp(path);
+    expect(await screen.findByRole("heading", { level: 1, name: HEADINGS[path] })).toBeInTheDocument();
+    // Let the remaining requests settle, then make sure none of them failed.
+    await waitFor(() =>
+      expect(screen.queryAllByRole("status").filter((s) => s.textContent?.endsWith("…"))).toEqual([]),
+    );
+    expect(screen.queryByText(/Something went wrong|couldn't read/)).not.toBeInTheDocument();
+  });
+
+  it("unknown paths show a friendly not-found page", async () => {
+    renderApp("/nope");
+    expect(await screen.findByRole("heading", { name: "We can't find that page" })).toBeInTheDocument();
+  });
+});
+
+describe("screens with data", () => {
+  it("home shows the LCD hello, three stats and the week feed", async () => {
+    renderApp("/home");
+    expect(await screen.findByText("Shop got slow during a sale")).toBeInTheDocument();
+    expect(screen.getByText("fixed by your helper").previousSibling).toHaveTextContent("148");
+    expect(screen.getByText("Order emails stuck")).toBeInTheDocument();
+    expect(screen.getByText("Nightly backup ran 12 minutes late")).toBeInTheDocument();
+    // Design v2: the decision is on the card (no "Open" link in front of it), and the top-bar pager carries status.
+    expect(await screen.findByRole("heading", { name: "Payments stopped working" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Yes, undo it" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Problems, 1 open" })).toBeInTheDocument();
+    // The week tells a story: one summary sentence above the rows.
+    expect(screen.getByText(/problems?\./, { selector: ".story-sum" })).toBeInTheDocument();
+  });
+
+  it("home uses the explicit counts: fixed by your helper, needed you, and the resolved total (bug #18)", async () => {
+    // Regression (walkthrough, 22 Oct): Maya approved 3 fixes and the helper did 1 alone. The old
+    // fields read 0 and 0 on a server that only fills the explicit ones correctly.
+    const state = seed();
+    state.stats = { fixed: 0, told: 0, needed: 0, resolved: 4, fixedByHelper: 1, neededYou: 3 };
+    renderApp("/home", { mock: { state } });
+    expect(
+      await screen.findByText("4 problems. You stepped in 3 times. Your helper handled 1 alone.", {
+        selector: ".story-sum",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("fixed by your helper").previousSibling).toHaveTextContent("1");
+    expect(screen.getByText("needed you").previousSibling).toHaveTextContent("3");
+  });
+
+  it("home never says 'you haven't been needed' when the stats say you were (bug #4)", async () => {
+    const state = seed();
+    state.problems = state.problems.map((p) => ({ ...p, state: "resolved" as const }));
+    state.stats = { fixed: 1, told: 0, needed: 3, resolved: 4, fixedByHelper: 1, neededYou: 3 };
+    renderApp("/home", { mock: { state } });
+    expect(await screen.findByText("Nothing needs you now. You were needed 3 times this week.")).toBeInTheDocument();
+    expect(screen.queryByText(/haven't been needed/)).not.toBeInTheDocument();
+  });
+
+  it("apps lists each app with its host", async () => {
+    renderApp("/apps");
+    expect(await screen.findByText("Maya's Shop")).toBeInTheDocument();
+    expect(screen.getByText("Up 7 days · Vercel")).toBeInTheDocument();
+    expect(screen.getByText("Paused by you")).toBeInTheDocument();
+  });
+
+  it("alerts can send a test", async () => {
+    renderApp("/alerts");
+    expect(await screen.findByText("Payments down, Shop down, Can't log in")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Send a test" }));
+    expect(await screen.findByText("Test sent. Check your phone.")).toBeInTheDocument();
+  });
+
+  it("weekly report is one pager", async () => {
+    renderApp("/weekly");
+    expect(
+      await screen.findByText("THIS WEEK HELPER FIXED 213 YOU WERE NEEDED 1 > 9 SEC", { selector: ".sr-only" }),
+    ).toBeInTheDocument();
+  });
+
+  it("weekly report shows time spent as minutes and seconds (bug #15)", async () => {
+    const state = seed();
+    state.weekly = { ...state.weekly, secondsSpent: 411 };
+    renderApp("/weekly", { mock: { state } });
+    expect(
+      await screen.findByText("THIS WEEK HELPER FIXED 213 YOU WERE NEEDED 1 > 6 MIN 51 SEC", { selector: ".sr-only" }),
+    ).toBeInTheDocument();
+  });
+
+  it("plan says Free is you + 1 backup and shows people used of the cap (D-12)", async () => {
+    renderApp("/plan");
+    expect(await screen.findByText("You + 1 backup · 3 apps · unlimited fixes")).toBeInTheDocument();
+    expect(screen.getByText(/You use 2 of 2 people and 3 apps\./)).toBeInTheDocument();
+  });
+
+  it("plan upgrade goes to checkout", async () => {
+    const { deps } = renderApp("/plan");
+    await userEvent.click(await screen.findByRole("button", { name: "Upgrade" }));
+    await waitFor(() => expect(deps.redirect).toHaveBeenCalledWith("https://example.com/checkout/mock"));
+  });
+
+  it("a signed-out visitor is sent to log in", async () => {
+    const signedOut = async () =>
+      new Response(JSON.stringify({ error: { code: "signed_out", message: "Please log in." } }), { status: 401 });
+    renderApp("/home", { deps: { api: createApi({ fetch: signedOut }) } });
+    expect(await screen.findByRole("heading", { name: "Log in" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Log in with Face ID" })).toBeInTheDocument();
+  });
+});

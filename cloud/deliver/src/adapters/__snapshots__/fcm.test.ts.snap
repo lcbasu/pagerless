@@ -1,0 +1,13 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`FCM message > matches the exact send request 1`] = `
+{
+  "body": "{"message":{"token":"tok","notification":{"title":"Payments are failing","body":"4 in 10 people who try to pay see an error. It started after the 3:08 update."},"data":{"accountId":"acc_1","problemId":"prb_1","actionId":"act_1","level":"wake","deepLink":"https://app.pagerless.dev/p/prb_1","buttons":"approve,take_over"},"android":{"priority":"HIGH","ttl":"3600s","collapse_key":"prb_1","notification":{"channel_id":"pl_wake","tag":"prb_1","notification_priority":"PRIORITY_MAX","default_sound":true,"visibility":"PRIVATE"}}}}",
+  "headers": {
+    "authorization": "Bearer ACCESS",
+    "content-type": "application/json; charset=utf-8",
+  },
+  "method": "POST",
+  "url": "https://fcm.googleapis.com/v1/projects/pagerless-test/messages:send",
+}
+`;

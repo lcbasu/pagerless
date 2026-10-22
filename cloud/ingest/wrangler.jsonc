@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pl-ingest",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-15",
+  "observability": { "enabled": true },
+  "kv_namespaces": [
+    // sha256(ingest key) → IngestKeyRecord. Written by pl-api. Real id is set by Terraform.
+    { "binding": "KEYS", "id": "pl-keys-local" }
+  ],
+  "queues": {
+    "producers": [{ "binding": "INGEST_QUEUE", "queue": "pl-ingest-events" }]
+  },
+  // Workers Rate Limiting, per ingest key hash: 600 requests per 60 s (each request may carry 500 events).
+  "ratelimits": [{ "name": "RATE_LIMIT", "namespace_id": "1001", "simple": { "limit": 600, "period": 60 } }]
+}
