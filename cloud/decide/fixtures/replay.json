@@ -1,0 +1,113 @@
+{
+  "entries": [
+    {
+      "key": "5b30fb1129d3d43f58f6510a7320f65a099a6fde567cfebd687de261c1ede55a",
+      "kind": "model",
+      "purpose": "decide",
+      "model": "claude-opus-5-5",
+      "note": "Claude: slow images are worth telling, not waking.",
+      "input": {
+        "problemKey": "prj_maya:error:TimeoutError:/api/images",
+        "title": "Product images time out",
+        "floor": null,
+        "rate": {
+          "now": 3,
+          "baseline": null
+        },
+        "recentDeploy": null,
+        "samples": [
+          {
+            "type": "TimeoutError",
+            "message": "Image resize took longer than 10s",
+            "route": "/api/images"
+          }
+        ]
+      },
+      "reply": {
+        "model": "claude-opus-5-5",
+        "stopReason": "end_turn",
+        "refusalCategory": null,
+        "text": "{\"level\":\"tell\",\"confidence\":0.88,\"reason\":\"Some product pictures load slowly. People can still browse and buy, so this can wait until morning.\"}",
+        "inputTokens": 620,
+        "outputTokens": 60
+      }
+    },
+    {
+      "key": "6c4054499e314851bf5cb51186200a6db76733135ddf0dde43c6580ce517546c",
+      "kind": "model",
+      "purpose": "diagnose",
+      "model": "claude-opus-5-5",
+      "note": "Maya's night: v2 at 3:08 changed card payment params; diagnosis names the 3:08 update and plans undo_update.",
+      "input": {
+        "problemKey": "prj_maya:error:CardError:/api/checkout",
+        "title": "Card payments are failing at checkout",
+        "floor": "payments_failing",
+        "rate": {
+          "now": 42,
+          "baseline": 0.4
+        },
+        "recentDeploy": {
+          "release": "v2",
+          "at": 1792638480000
+        },
+        "samples": [
+          {
+            "type": "StripeInvalidRequestError",
+            "message": "Received unknown parameter: payment_method_data[card_details]. Did you mean card?",
+            "route": "/api/checkout"
+          }
+        ],
+        "deploys": [
+          {
+            "release": "v1",
+            "at": 1792504920000
+          },
+          {
+            "release": "v2",
+            "at": 1792638480000,
+            "diffSummary": "app/api/checkout/route.ts: build payment_method_data.card_details instead of payment_method_data.card when creating the PaymentIntent."
+          }
+        ],
+        "allowedKinds": ["undo_update", "restart", "add_capacity"]
+      },
+      "reply": {
+        "model": "claude-opus-5-5",
+        "stopReason": "end_turn",
+        "refusalCategory": null,
+        "text": "{\"what\":\"Most people who try to pay by card see an error, so no orders are coming in.\",\"why\":\"It started right after the 3:08 update to your shop. That update changed how card payments are sent, and the payment provider now rejects them.\",\"plan\":[{\"kind\":\"undo_update\",\"title\":\"Undo the 3:08 update\",\"params\":{\"fromRelease\":\"v2\",\"toRelease\":\"v1\",\"factor\":null}}],\"confidence\":0.93}",
+        "inputTokens": 1840,
+        "outputTokens": 410
+      }
+    },
+    {
+      "key": "8933a6a6c3d3e899d4d02f12bc2cc950d0028b9e89f955f83e3e7e0d5a71ffc6",
+      "kind": "jev",
+      "purpose": "decide",
+      "model": "jev-latest",
+      "note": "Jev unsure about slow product images (0.62), so Claude decides.",
+      "input": {
+        "problemKey": "prj_maya:error:TimeoutError:/api/images",
+        "title": "Product images time out",
+        "floor": null,
+        "rate": {
+          "now": 3,
+          "baseline": null
+        },
+        "recentDeploy": null,
+        "samples": [
+          {
+            "type": "TimeoutError",
+            "message": "Image resize took longer than 10s",
+            "route": "/api/images"
+          }
+        ]
+      },
+      "reply": {
+        "level": "tell",
+        "confidence": 0.62,
+        "model": "jev-1.13.0",
+        "inputTokens": 210
+      }
+    }
+  ]
+}
