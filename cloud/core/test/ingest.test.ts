@@ -316,4 +316,21 @@ describe("rates and stats", () => {
     expect(rate.count).toBe(6);
     expect(rate.perMinute).toBeCloseTo(1.2);
   });
+
+  it("getProblemRate is 0 for a short window with nothing in it, even when the minute bucket has events", async () => {
+    // Fix verifies in slices of VERIFY_WINDOW_S / 3 (10 s locally). Errors from before the fix sat in the
+    // same minute buckets, so the last slice counted them, Fix judged the undo a failure and put v2 back.
+    const acc = uid("acc");
+    const clock = { t: T0 };
+    const rate = await inDO(
+      acc,
+      async (o) => {
+        const r = await o.ingest([msg(acc, event({ count: 500 }), T0 - 20_000)]);
+        return o.getProblemRate(r.opened[0] ?? "", 10);
+      },
+      { clock },
+    );
+    expect(rate.count).toBe(0);
+    expect(rate.perMinute).toBe(0);
+  });
 });

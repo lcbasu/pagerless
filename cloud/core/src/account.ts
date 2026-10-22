@@ -1490,9 +1490,14 @@ export class AccountDO
   }
 
   async getProblemRate(problemId: string, windowS: number): Promise<ProblemRate> {
-    this.problemRow(problemId);
-    const w = Math.max(60, Math.floor(windowS));
+    const row = this.problemRow(problemId);
     const now = this.now();
+    // Counts live in minute buckets, so a window shorter than the buckets would also count older
+    // events. last_seen_at is exact: nothing arrived in the window means 0 (Fix's verify depends on it).
+    if (row.last_seen_at < now - Math.max(0, windowS) * 1000) {
+      return { problemId, windowS, count: 0, perMinute: 0, at: now };
+    }
+    const w = Math.max(60, Math.floor(windowS));
     const since = Math.floor((now - w * 1000) / 60_000) * 60_000;
     const r = this.first<{ n: number | null }>(
       "SELECT SUM(count) AS n FROM problem_minutes WHERE problem_id = ? AND minute >= ?",
