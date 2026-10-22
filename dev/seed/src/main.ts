@@ -3,16 +3,17 @@
  * Needs the local stack (make dev): api :8787, Mailpit :8025, fake-host :3200.
  * Writes dev/.env.local (shop + e2e) and cloud/watchdog/.dev.vars (CANARY_INGEST_KEY).
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sleep } from "@pagerless/dev-kit";
 import { DEV_ACCOUNT_SID, DEV_AUTH_TOKEN, DEV_FROM_NUMBER } from "@pagerless/fake-twilio/dev-account";
 import { Ingest } from "@pagerless/schema";
-import { PagerlessApi } from "./api.js";
+import { ApiError, PagerlessApi, type Session } from "./api.js";
 import { readEnv, upsertEnvFile } from "./envfile.js";
 import { waitForSignInToken } from "./mailpit.js";
-import { type SeedConfig, seed } from "./seed.js";
+import { DEV_IOS_DEVICE_TOKEN, type SeedConfig, seed } from "./seed.js";
+import { cachedSignIn, type SessionStore } from "./session-cache.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const ENV_LOCAL = resolve(ROOT, "dev/.env.local");
@@ -44,7 +45,7 @@ const cfg: SeedConfig = {
     authToken: env.FAKE_TWILIO_AUTH_TOKEN ?? DEV_AUTH_TOKEN,
     from: DEV_FROM_NUMBER,
   },
-  pushBridgeDeviceToken: env.SEED_IOS_DEVICE_TOKEN ?? "simulator-dev-token",
+  pushBridgeDeviceToken: env.SEED_IOS_DEVICE_TOKEN ?? DEV_IOS_DEVICE_TOKEN,
   canary: { ackUrl: `${watchdog.PUBLIC_URL ?? "http://localhost:8790"}/canary/ack`, ackSecret },
 };
 const mailpitUrl = env.MAILPIT_URL ?? "http://localhost:8025";
@@ -73,14 +74,38 @@ async function control(path: string, body?: unknown): Promise<void> {
 
 await waitForApi();
 const api = new PagerlessApi(cfg.apiUrl, fetch);
+// Sessions are reused across seed runs (git-ignored dev/.data, 0600): the api rate-limits sign-in links.
+const SESSIONS = resolve(ROOT, "dev/.data/seed-sessions.json");
+const sessionStore: SessionStore = {
+  read: () => (existsSync(SESSIONS) ? (JSON.parse(readFileSync(SESSIONS, "utf8")) as Record<string, Session>) : {}),
+  write: (all) => {
+    mkdirSync(dirname(SESSIONS), { recursive: true });
+    writeFileSync(SESSIONS, JSON.stringify(all), { mode: 0o600 });
+  },
+};
+const sessionValid = async (s: Session): Promise<boolean> => {
+  try {
+    await api.as(s).request("GET", "/v1/me");
+    return true;
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 401 || e.status === 403)) return false;
+    throw e;
+  }
+};
+
 const result = await seed(cfg, {
   api,
-  signIn: async (email) => {
-    const since = Date.now();
-    await api.startEmailLink(email);
-    const token = await waitForSignInToken({ baseUrl: mailpitUrl, fetch, now: Date.now, sleep }, email, since);
-    return api.verifyEmailLink(token);
-  },
+  signIn: (email) =>
+    cachedSignIn(email, {
+      store: sessionStore,
+      valid: sessionValid,
+      signIn: async (addr) => {
+        const since = Date.now();
+        await api.startEmailLink(addr);
+        const token = await waitForSignInToken({ baseUrl: mailpitUrl, fetch, now: Date.now, sleep }, addr, since);
+        return api.verifyEmailLink(token);
+      },
+    }),
   fakeHost: { reset: () => control("/_control/reset"), setWebhook: (hook) => control("/_control/webhook", hook) },
   log,
 });

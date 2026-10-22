@@ -18,6 +18,11 @@ export const MAYA = { name: "Maya", email: "maya@mayasshop.com", phoneE164: "+15
 export const SAM = { name: "Sam", email: "sam@mayasshop.com", phoneE164: "+15555550102" } as const;
 export const CANARY = { name: "Pagerless canary", email: "canary@pagerless.test" } as const;
 export const SHOP_PROJECT = "Maya's Shop";
+/**
+ * Push token for the Simulator's push_ios channel. `xcrun simctl push` ignores it, but cloud/deliver
+ * checks the APNs format (64+ hex characters) before handing it to push-bridge, so it must look real.
+ */
+export const DEV_IOS_DEVICE_TOKEN = "0123456789abcdef".repeat(4);
 export const CANARY_PROJECT = "Pagerless canary";
 
 export type SeedDeps = {

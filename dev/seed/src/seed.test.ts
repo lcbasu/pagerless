@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { ApiError, PagerlessApi } from "./api.js";
+import { ApiError, PagerlessApi, type Session } from "./api.js";
 import { mergeEnv, readEnv } from "./envfile.js";
 import { extractToken, waitForSignInToken } from "./mailpit.js";
-import { CANARY, MAYA, SAM, type SeedConfig, seed } from "./seed.js";
+import { CANARY, DEV_IOS_DEVICE_TOKEN, MAYA, SAM, type SeedConfig, seed } from "./seed.js";
+import { cachedSignIn } from "./session-cache.js";
 
 const cfg: SeedConfig = {
   apiUrl: "http://api.test",
@@ -188,6 +189,12 @@ describe("seed", () => {
   });
 });
 
+describe("DEV_IOS_DEVICE_TOKEN", () => {
+  it("has the APNs token format cloud/deliver checks (64+ hex), so dev pushes reach push-bridge", () => {
+    expect(DEV_IOS_DEVICE_TOKEN).toMatch(/^[0-9a-fA-F]{64,200}$/);
+  });
+});
+
 describe("mergeEnv", () => {
   it("replaces keys in place, keeps comments, appends new keys", () => {
     const text = "# watchdog\nINGEST_URL=x\nCANARY_INGEST_KEY=old\n";
@@ -239,5 +246,44 @@ describe("mailpit sign-in", () => {
       10_000,
     );
     expect(token).toBe("freshtoken0123456789");
+  });
+});
+
+describe("cachedSignIn", () => {
+  const mem = (init: Record<string, Session> = {}) => {
+    let all = init;
+    return {
+      read: () => all,
+      write: (a: Record<string, Session>) => {
+        all = a;
+      },
+      get: () => all,
+    };
+  };
+
+  it("reuses a stored session the api still accepts, so re-seeding sends no new sign-in email", async () => {
+    const store = mem({ "maya@mayasshop.com": { token: "pls_old", personId: "per_1" } });
+    let emails = 0;
+    const s = await cachedSignIn("maya@mayasshop.com", {
+      store,
+      valid: async () => true,
+      signIn: async () => {
+        emails++;
+        return { token: "pls_new", personId: "per_1" };
+      },
+    });
+    expect(s.token).toBe("pls_old");
+    expect(emails).toBe(0);
+  });
+
+  it("signs in again when the stored session is no longer valid, and stores the new one", async () => {
+    const store = mem({ "maya@mayasshop.com": { token: "pls_old", personId: "per_1" } });
+    const s = await cachedSignIn("maya@mayasshop.com", {
+      store,
+      valid: async () => false,
+      signIn: async () => ({ token: "pls_new", personId: "per_1" }),
+    });
+    expect(s.token).toBe("pls_new");
+    expect(store.get()["maya@mayasshop.com"]?.token).toBe("pls_new");
   });
 });
