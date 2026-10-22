@@ -93,7 +93,9 @@ export function homePager(n: {
 }
 
 /** The top-bar chip: one line, the same states as the pager. Never "all good" while a fix is running. */
-export function chipStatus(problems: Problem[]): { tone: Tone; text: string } {
+export function chipStatus(problems: Problem[] | null): { tone: Tone; text: string } {
+  // Not loaded yet: an unlit light and no words. Never "all good" before we know (E1).
+  if (problems === null) return { tone: "off", text: "..." };
   const open = problems.filter((p) => p.state === "open").length;
   const fixing = problems.filter((p) => p.state === "fixing").length;
   const taken = problems.filter((p) => p.state === "acked").length;

@@ -1,4 +1,4 @@
-import type { Person } from "@pagerless/schema";
+import type { Person, Problem } from "@pagerless/schema";
 import { type ReactNode, useEffect, useRef } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useOutletContext } from "react-router";
 import { ApiError } from "../api";
@@ -46,11 +46,11 @@ export function useShell(): ShellContext {
   return useOutletContext<ShellContext | undefined>() ?? { refreshBadge: () => {} };
 }
 
-/** Favicon dot: the tab shows the pager light, so a background tab turns red when you're needed. */
-function useStatusFavicon(needed: boolean) {
+/** Favicon dot: the tab shows the pager light, so a background tab turns red when you're needed. Unlit until known. */
+function useStatusFavicon(needed: boolean | null) {
   useEffect(() => {
     if (typeof document === "undefined") return;
-    const color = needed ? "#ff4b2b" : "#7bc86c";
+    const color = needed === null ? "#4a4f54" : needed ? "#ff4b2b" : "#7bc86c";
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="3" y="7" width="26" height="18" rx="6" fill="#1e2022"/><rect x="7" y="11" width="13" height="10" rx="2" fill="#b5c994"/><circle cx="24" cy="16" r="3" fill="${color}"/></svg>`;
     let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
     if (!link) {
@@ -107,11 +107,14 @@ export function Shell() {
     });
   }, [location.pathname]);
 
-  const list = problems.status === "ok" ? problems.data : [];
-  const openCount = list.filter((p) => p.state === "open").length;
+  // The last list we actually loaded: a reload on navigation keeps showing it; before the first load, nothing (E1).
+  const known = useRef<Problem[] | null>(null);
+  if (problems.status === "ok") known.current = problems.data;
+  const list = known.current;
+  const openCount = list?.filter((p) => p.state === "open").length ?? 0;
   const chip = chipStatus(list);
   // Hooks before any early return.
-  useStatusFavicon(openCount > 0);
+  useStatusFavicon(list === null ? null : openCount > 0);
   useAccountTimeZone(me.status === "ok" ? me.data.person.role : null);
 
   if (me.status === "error" && me.error instanceof ApiError && me.error.status === 401) {
@@ -136,14 +139,16 @@ export function Shell() {
           ))}
         </nav>
         <Link
-          to={chip.tone === "green" ? "/home" : "/problems"}
+          to={chip.tone === "green" || list === null ? "/home" : "/problems"}
           className="pchip-link"
           aria-label={
-            openCount > 0
-              ? `Problems, ${openCount} open`
-              : chip.tone === "green"
-                ? "Status: all good"
-                : `Status: ${chip.text.toLowerCase()}`
+            list === null
+              ? "Status: loading"
+              : openCount > 0
+                ? `Problems, ${openCount} open`
+                : chip.tone === "green"
+                  ? "Status: all good"
+                  : `Status: ${chip.text.toLowerCase()}`
           }
         >
           <PagerChip tone={chip.tone} text={chip.text} />

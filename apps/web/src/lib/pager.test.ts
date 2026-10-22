@@ -77,6 +77,8 @@ describe("pager lines per screen", () => {
     expect(chipStatus([payments, fixing])).toEqual({ tone: "red", text: "1 NEEDS YOU" });
     expect(chipStatus([{ ...payments, state: "acked" }])).toEqual({ tone: "amber", text: "YOU TOOK IT" });
     expect(chipStatus([{ ...payments, state: "resolved" }])).toEqual({ tone: "green", text: "ALL GOOD" });
+    // E1: not loaded yet is unlit and wordless, never ALL GOOD.
+    expect(chipStatus(null)).toEqual({ tone: "off", text: "..." });
   });
 
   it("problems: how many need you, then fixed today or this week", () => {

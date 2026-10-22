@@ -153,6 +153,25 @@ describe("screens with data", () => {
     expect(await screen.findByText("ALL GOOD YOU FIXED 1 TODAY", { selector: ".sr-only" })).toBeInTheDocument();
   });
 
+  it("E1: the top-bar chip is unlit, never ALL GOOD, until the problems are loaded", async () => {
+    const server = createMockServer({ now: () => SEED_NOW });
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    const slowProblems: typeof fetch = async (input, init) => {
+      if (String(input) === "/v1/problems") await held;
+      return server.fetch(input, init);
+    };
+    renderApp("/apps", { deps: { api: createApi({ fetch: slowProblems }) } });
+    const chip = await screen.findByRole("link", { name: "Status: loading" });
+    expect(chip).toHaveTextContent("...");
+    expect(chip.querySelector("[data-tone]")).toHaveAttribute("data-tone", "off");
+    expect(screen.queryByText("ALL GOOD")).not.toBeInTheDocument();
+    release();
+    expect(await screen.findByRole("link", { name: "Problems, 1 open" })).toHaveTextContent("1 NEEDS YOU");
+  });
+
   it("D1: home shows no count or nameless greeting before today's fix logs are in", async () => {
     const state = seed();
     const [, slow] = state.problems;

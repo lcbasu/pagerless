@@ -137,7 +137,7 @@ export function SetupConnect() {
 
   if (conn.status === "loading")
     return (
-      <SetupFrame step={1} title="Connect your app" pager={connectPager({ online: false, name: null })}>
+      <SetupFrame step={1} title="Connect your app" pager={LOADING_PAGER}>
         <Loading what="Making your key" />
       </SetupFrame>
     );
