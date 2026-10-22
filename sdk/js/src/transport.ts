@@ -10,12 +10,19 @@ export interface TransportOptions {
   maxQueue: number;
   timeoutMs: number;
   warn: (message: string) => void;
+  /**
+   * Browser sends: `keepalive` so a send started as the page hides still completes (the browser
+   * caps those bodies at 64 KB, so batches stay under it), and no `x-pagerless-sdk` header, which
+   * the ingest CORS preflight does not allow (the SDK name is in every event's tags anyway).
+   */
+  browser?: boolean;
 }
 
 export type TransportState = "ok" | "backoff" | "disabled";
 
 const MAX_BATCH_EVENTS = 500; // IngestBatch max
 const MAX_BATCH_BYTES = 512 * 1024;
+const MAX_KEEPALIVE_BYTES = 60 * 1024;
 const BACKOFF_BASE_MS = 1000;
 const BACKOFF_MAX_MS = 5 * 60_000;
 
@@ -132,9 +139,10 @@ export class Transport {
   private takeBatch(): OutgoingEvent[] {
     const batch: OutgoingEvent[] = [];
     let bytes = 16;
+    const maxBytes = this.opts.browser ? MAX_KEEPALIVE_BYTES : MAX_BATCH_BYTES;
     for (const ev of this.queue) {
       const size = JSON.stringify(ev).length + 1;
-      if (batch.length > 0 && (batch.length >= MAX_BATCH_EVENTS || bytes + size > MAX_BATCH_BYTES)) break;
+      if (batch.length > 0 && (batch.length >= MAX_BATCH_EVENTS || bytes + size > maxBytes)) break;
       batch.push(ev);
       bytes += size;
     }
@@ -190,14 +198,17 @@ export class Transport {
       // Called as a plain function: Workers and browsers throw "Illegal invocation" if fetch runs
       // with `this` bound to anything but the global object.
       const doFetch = this.opts.fetch;
+      const body = JSON.stringify({ events });
+      const headers: Record<string, string> = {
+        "content-type": "application/json",
+        authorization: `Bearer ${this.opts.key}`,
+      };
+      if (!this.opts.browser) headers["x-pagerless-sdk"] = `${SDK_NAME}/${SDK_VERSION}`;
       const res = await doFetch(this.opts.url, {
         method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${this.opts.key}`,
-          "x-pagerless-sdk": `${SDK_NAME}/${SDK_VERSION}`,
-        },
-        body: JSON.stringify({ events }),
+        headers,
+        body,
+        ...(this.opts.browser && body.length <= MAX_KEEPALIVE_BYTES ? { keepalive: true } : {}),
         ...(controller ? { signal: controller.signal } : {}),
       });
       // Release the connection; the body is not needed.

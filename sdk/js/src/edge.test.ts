@@ -116,6 +116,27 @@ describe("withPagerless (function handler, Vercel Edge)", () => {
   });
 });
 
+describe("withPagerless (Cloudflare Pages Functions)", () => {
+  it("reads the key from context.env, routes by context.request, rethrows and flushes via context.waitUntil", async () => {
+    const ingest = fakeIngest();
+    const boom = new Error("pages middleware failed");
+    const onRequest = withPagerless(
+      async (_context: { request: Request; env: unknown }) => {
+        throw boom;
+      },
+      { fetch: ingest.fetch, service: "pages-shop" },
+    );
+    const c = ctx();
+    const context = { request: new Request("https://shop.dev/api/orders/42", { method: "POST" }), env, ...c };
+    await expect(onRequest(context)).rejects.toBe(boom);
+    expect(c.waitUntil).toHaveBeenCalledTimes(1);
+    await Promise.all(c.promises);
+    expect(ingest.sent[0]?.url).toBe(env.PAGERLESS_ENDPOINT);
+    const err = ingest.events().find((e) => e.type === "error");
+    expect(err).toMatchObject({ service: "pages-shop", route: "POST /api/orders/:id", status: 500 });
+  });
+});
+
 describe("instrumentGlobalFetch", () => {
   it("reports failing outbound calls, rethrows, and keeps the original for our own sends", async () => {
     const ingest = fakeIngest();

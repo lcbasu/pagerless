@@ -2,13 +2,32 @@
   "name": "pagerless",
   "version": "0.1.0",
   "description": "Pagerless: wake the right person when your app breaks. One import groups, scrubs and sends errors.",
+  "keywords": [
+    "error-tracking",
+    "alerting",
+    "on-call",
+    "incident",
+    "cloudflare-workers",
+    "nodejs",
+    "monitoring"
+  ],
+  "homepage": "https://pagerless.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lcbasu/pagerless.git",
+    "directory": "sdk/js"
+  },
+  "license": "MIT",
+  "author": "Lokesh Basu",
   "type": "module",
   "sideEffects": [
     "./dist/auto.*",
     "./dist/auto-node.*"
   ],
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=18.19"
@@ -89,12 +108,23 @@
         "default": "./dist/auto.cjs"
       }
     },
+    "./browser": {
+      "import": {
+        "types": "./dist/browser.d.ts",
+        "default": "./dist/browser.js"
+      },
+      "require": {
+        "types": "./dist/browser.d.cts",
+        "default": "./dist/browser.cjs"
+      }
+    },
     "./package.json": "./package.json"
   },
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc --noEmit -p .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "prepublishOnly": "pnpm run typecheck && pnpm run test && pnpm run build"
   },
   "devDependencies": {
     "@pagerless/schema": "workspace:*",
@@ -102,5 +132,8 @@
     "tsdown": "^0.23.1",
     "typescript": "^7.0.2",
     "vitest": "^5.0.5"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

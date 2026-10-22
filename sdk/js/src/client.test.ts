@@ -181,6 +181,15 @@ describe("Client", () => {
     expect(client.stats.dropped).toBe(1); // fp3 made room for the heartbeat; reported next time
   });
 
+  it("heartbeat: false never sends a heartbeat, at start or later", async () => {
+    const { client, ingest, clock: c } = testClient({ heartbeat: false });
+    client.start();
+    c.advance(120_000);
+    client.tick();
+    await client.flush();
+    expect(ingest.events().filter((e) => e.type === "heartbeat")).toEqual([]);
+  });
+
   it("truncates to schema limits so the batch always validates", async () => {
     const { client, ingest } = testClient();
     const e = new Error("m".repeat(5000));
