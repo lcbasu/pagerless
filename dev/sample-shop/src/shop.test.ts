@@ -210,6 +210,46 @@ describe("pagerless wrapper", () => {
     expect(imported[0]).toMatch(/sdk\/js\/src\/auto\.ts$/);
   });
 
+  it("picks the Node build of sdk/js (node.import), not the edge build listed under import", async () => {
+    // sdk/js exports "./auto" as { workerd, …, node: { import }, import }; the edge build has no flush timer,
+    // so the shop would capture errors and never send them.
+    const root = mkdtempSync(join(tmpdir(), "pl-shop-"));
+    mkdirSync(join(root, "sdk/js"), { recursive: true });
+    writeFileSync(
+      join(root, "sdk/js/package.json"),
+      JSON.stringify({
+        name: "pagerless",
+        exports: {
+          "./auto": {
+            workerd: { default: "./dist/auto.js" },
+            node: { import: { types: "./dist/auto-node.d.ts", default: "./dist/auto-node.js" } },
+            import: { types: "./dist/auto.d.ts", default: "./dist/auto.js" },
+          },
+        },
+      }),
+    );
+    const imported: string[] = [];
+    const importer = async (s: string) => {
+      if (s.startsWith("file:")) {
+        imported.push(s);
+        return {};
+      }
+      return notFound(s);
+    };
+    await createReporter({
+      key: "k",
+      endpoint: "http://i",
+      service: "s",
+      env: "e",
+      fetch,
+      now: () => 0,
+      log: () => {},
+      importer,
+      repoRoot: root,
+    });
+    expect(imported[0]).toMatch(/sdk\/js\/dist\/auto-node\.js$/);
+  });
+
   it("surfaces an SDK that crashes while loading instead of silently falling back", async () => {
     const importer = async () => {
       throw new TypeError("bug inside the SDK");

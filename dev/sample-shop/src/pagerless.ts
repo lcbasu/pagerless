@@ -55,7 +55,8 @@ function pickExport(e: unknown): string | null {
   if (typeof e === "string") return e;
   if (e && typeof e === "object") {
     const o = e as Record<string, unknown>;
-    for (const k of ["import", "node", "default"]) {
+    // Node conditions first: sdk/js lists the edge build (no flush timer) under the plain "import" key.
+    for (const k of ["node", "import", "default"]) {
       const v = pickExport(o[k]);
       if (v) return v;
     }
