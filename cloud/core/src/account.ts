@@ -399,9 +399,22 @@ export class AccountDO
     this.enqueue("fix", actionId, WorkflowIds.fix(actionId), { problemId });
   }
 
-  /** One helper diagnosis per problem: helper calls cost allowance. */
-  private enqueueDiagnose(problemId: string): void {
-    if (this.first("SELECT 1 AS x FROM outbox WHERE kind = 'diagnose' AND ref = ?", problemId)) return;
+  /**
+   * One helper diagnosis per problem: helper calls cost allowance. One exception: when the floor upgrades a
+   * problem whose only diagnosis is the "couldn't diagnose" placeholder (the first error arrived alone, before
+   * there was enough signal), it gets exactly one more try.
+   */
+  private enqueueDiagnose(problemId: string, opts: { floorUpgrade?: boolean } = {}): void {
+    const queued = this.first<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM outbox WHERE kind = 'diagnose' AND ref = ?",
+      problemId,
+    );
+    const n = queued?.n ?? 0;
+    if (n > 0) {
+      if (!opts.floorUpgrade || n >= 2) return;
+      const row = this.problemRow(problemId);
+      if (row.diagnosis !== null && !isPlaceholderDiagnosis(row.diagnosis)) return;
+    }
     this.enqueue("diagnose", problemId, null, { problemId });
   }
 
@@ -816,7 +829,7 @@ export class AccountDO
         this.audit_("system", "problem.floor", { problemId: row.id, floor: opts.floor, from: d.level });
         this.event_(row.id, "floor", `${FLOOR_TITLES[opts.floor]}: this always wakes someone`, { hot: true });
         this.enqueueEscalate(row.id);
-        this.enqueueDiagnose(row.id);
+        this.enqueueDiagnose(row.id, { floorUpgrade: true });
       }
     }
     this.sql.exec(
@@ -963,7 +976,8 @@ export class AccountDO
   /** Helper diagnosis for an escalated problem. The helper never throws; it returns "unavailable". */
   private async runDiagnose(problemId: string): Promise<void> {
     const row = this.first<ProblemRow>("SELECT * FROM problems WHERE id = ?", problemId);
-    if (!row || row.state === "resolved" || row.diagnosis !== null) return;
+    if (!row || row.state === "resolved") return;
+    if (row.diagnosis !== null && !isPlaceholderDiagnosis(row.diagnosis)) return;
     const helper = this.ai().helper;
     if (!helper) return;
     const p = toProblem(row);
@@ -980,7 +994,9 @@ export class AccountDO
     if (!parsed.success) throw new Error("helper returned an invalid diagnosis");
     this.tx(() => {
       const current = this.problemRow(problemId);
-      if (current.diagnosis !== null) return;
+      if (current.diagnosis !== null && !isPlaceholderDiagnosis(current.diagnosis)) return;
+      // A second placeholder never overwrites the first: nothing new to show.
+      if (current.diagnosis !== null && parsed.data.model === "none") return;
       this.landDiagnosis(current, parsed.data, "helper");
     });
   }
@@ -2143,5 +2159,15 @@ export class AccountDO
 
   async verifyAudit(): Promise<{ ok: boolean; brokenAt: number | null }> {
     return verifyChain(this.sql);
+  }
+}
+
+/** The helper's "couldn't diagnose" answer (model "none", no plan). Replaceable by a real diagnosis. */
+function isPlaceholderDiagnosis(stored: string): boolean {
+  try {
+    const d = JSON.parse(stored) as { model?: unknown };
+    return d.model === "none";
+  } catch {
+    return false;
   }
 }

@@ -233,3 +233,46 @@ describe("host connections", () => {
     expect(await wf.getOutput()).toMatchObject({ outcome: "missing" });
   });
 });
+
+describe("first incident on a fresh account", () => {
+  it("re-diagnoses when the floor upgrades a problem whose diagnosis is the 'couldn't diagnose' placeholder", async () => {
+    // Regression (make e2e run 1): the first error arrives alone, so the problem opens as "tell" and the
+    // helper can't diagnose it yet. When payments cross the floor a few seconds later, the helper must run again.
+    const placeholder: Diagnosis = {
+      what: "The helper couldn't diagnose this problem.",
+      why: "Not enough signal yet.",
+      plan: [],
+      confidence: 0,
+      model: "none",
+    };
+    let calls = 0;
+    const flaky: Helper = {
+      diagnose: async () => {
+        calls += 1;
+        return calls === 1 ? placeholder : MAYA_DIAGNOSIS;
+      },
+    };
+    const acc = uid("acc");
+    const out = await inDO(
+      acc,
+      async (o) => {
+        await o.upsertPerson(maya);
+        const ref = await o.putSecret("host_token", "con_fakehost", "tok-fake", "per_maya");
+        await o.upsertConnection(conn({ secretRef: ref }), "per_maya");
+        const first = await o.ingest([msg(acc, event({ route: "/api/checkout", tags: { provider: "stripe" } }))]);
+        const pid = first.opened[0] ?? "";
+        const before = await o.getProblem(pid);
+        await o.ingest([msg(acc, event({ route: "/api/checkout" })), msg(acc, event({ route: "/api/checkout" }))]);
+        const after = await o.getProblem(pid);
+        const actions = (await o.listActions(pid)).filter((a) => a.kind === "undo_update");
+        return { before, after, actions };
+      },
+      { helper: flaky },
+    );
+    expect(out.before?.diagnosis?.model).toBe("none");
+    expect(out.after?.decision).toMatchObject({ level: "wake", floor: "payments_failing" });
+    expect(out.after?.diagnosis?.what).toBe(MAYA_DIAGNOSIS.what);
+    expect(out.actions).toHaveLength(1);
+    expect(out.actions[0]).toMatchObject({ state: "awaiting_approval", policy: "ask" });
+  });
+});
