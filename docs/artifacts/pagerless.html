@@ -1117,7 +1117,7 @@ flowchart LR
       what: "Agents/helper propose; policy says alone/ask/never; act through connector; verify recovery or undo the fix.", why: "Autonomy as a setting (D-3).", how: "Typed policy rules evaluated in AccountDO; Fix flow steps idempotent.", done: "Never-list actions are refused even with approval; failed verify reverts.", ref: "Build" },
     { id: 9, s: "m4", st: "To do", size: "L", t: "iOS app (Swift)",
       what: "Sign in, pair, alerts (Time-Sensitive now, Critical when granted), passkey approve, timeline.", why: "Approve in seconds from bed.", how: "APNs; ASAuthorization passkeys bound to the action challenge.", done: "Approve from a locked, silenced device; Simulator for everything but Critical and passkeys.", ref: "Local" },
-    { id: 10, s: "m4", st: "To do", size: "L", t: "Android app (Kotlin)",
+    { id: 10, s: "m4", st: "Moved", size: "L", t: "Android app (Kotlin): deferred, web + iOS first (22 Oct)",
       what: "Same as iOS; DND-bypass channel after the user grants access.", why: "Parity.", how: "FCM; setBypassDnd with notification policy access.", done: "Same drill passes on emulator + device.", ref: "" },
     { id: 11, s: "m7", st: "To do", size: "M", t: "Dogfood on Rivane, driffle, 2500",
       what: "Install the package in each; real problems through the loop.", why: "Grow the hard floor; measure Jev and cost per diagnosis.", how: "Prod environment, our own accounts.", done: "Four weeks with no missed problem.", ref: "" },
