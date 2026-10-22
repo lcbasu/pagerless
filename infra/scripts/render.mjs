@@ -64,7 +64,18 @@ export const PACKAGE_DIR = {
  * @param {Record<string,string>} ctx.inputs      non-secret values from infra/.env.<env>
  */
 export function hosts(ctx) {
-  return { origin: `https://${ctx.webHost}`, rpId: ctx.webHost };
+  // With a domain, passkeys belong to the registrable domain (pagerless.dev) so they keep working on
+  // every *.pagerless.dev page and in the iOS app; without one, to the workers.dev host itself.
+  return { origin: `https://${ctx.webHost}`, rpId: ctx.domain ?? ctx.webHost };
+}
+
+/**
+ * Custom domains per service, from infra/<env>.json: the app (and the bare domain, which redirects to
+ * it) on web; events.<domain> on ingest, the SDKs' default address (packages/schema Ingest.baseUrl).
+ */
+export function customDomains(cfg) {
+  if (!cfg.domain || !cfg.hosts) return {};
+  return { web: [cfg.hosts.app, cfg.domain], ingest: [cfg.hosts.events] };
 }
 
 /** Workflow name for a binding in this environment: pl-<env>-<suffix of the local name>. */
@@ -85,8 +96,11 @@ export function renderConfig(service, base, ctx, opts = {}) {
   // Only the web app (the one public origin) and the watchdog (Twilio callbacks, operator acks) get a
   // workers.dev address; api, ingest, core and deliver are reachable only through bindings.
   const publicWorker = service === "web" || service === "watchdog";
-  c.workers_dev = ctx.workersDev && publicWorker;
+  const domains = ctx.domains?.[service] ?? [];
+  // A custom domain replaces workers.dev: one public address per service, never two.
+  c.workers_dev = ctx.workersDev && publicWorker && domains.length === 0;
   c.preview_urls = c.workers_dev;
+  if (domains.length > 0) c.routes = domains.map((pattern) => ({ pattern, custom_domain: true }));
   c.observability = { enabled: true };
 
   const doBinding = (b) => (b.script_name ? { ...b, script_name: ctx.names.core } : b);
@@ -140,7 +154,7 @@ export function renderConfig(service, base, ctx, opts = {}) {
       API_BASE_URL: origin,
     },
     ingest: c.vars,
-    web: c.vars,
+    web: { ...c.vars, APP_ORIGIN: origin },
     watchdog: {
       ...c.vars,
       PUBLIC_URL: `https://${ctx.watchdogHost}`,

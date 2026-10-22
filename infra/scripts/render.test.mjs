@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { deployPlan, namesFor, PACKAGE_DIR, parseJsonc, renderConfig, SECRETS, SERVICES } from "./render.mjs";
+import { customDomains, deployPlan, namesFor, PACKAGE_DIR, parseJsonc, renderConfig, SECRETS, SERVICES } from "./render.mjs";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "../../..");
 const base = (svc) => parseJsonc(readFileSync(resolve(ROOT, PACKAGE_DIR[svc], "wrangler.jsonc"), "utf8"));
@@ -81,4 +81,23 @@ test("secrets: every one is generated or typed by the operator, and none is also
 test("only the web app and the watchdog are public on workers.dev", () => {
   for (const svc of SERVICES)
     assert.equal(renderConfig(svc, base(svc), ctx).workers_dev, svc === "web" || svc === "watchdog", svc);
+});
+
+test("with pagerless.dev: app + marketing on web, events on ingest, passkeys on the domain, no workers.dev", () => {
+  const cfg = { domain: "pagerless.dev", hosts: { app: "app.pagerless.dev", events: "events.pagerless.dev" } };
+  const d = { ...ctx, domain: cfg.domain, domains: customDomains(cfg), webHost: cfg.hosts.app };
+  const web = renderConfig("web", base("web"), d);
+  assert.deepEqual(web.routes, [
+    { pattern: "app.pagerless.dev", custom_domain: true },
+    { pattern: "pagerless.dev", custom_domain: true },
+  ]);
+  assert.equal(web.workers_dev, false);
+  assert.equal(web.vars.APP_ORIGIN, "https://app.pagerless.dev");
+  const ingest = renderConfig("ingest", base("ingest"), d);
+  assert.deepEqual(ingest.routes, [{ pattern: "events.pagerless.dev", custom_domain: true }]);
+  const api = renderConfig("api", base("api"), d);
+  assert.equal(api.vars.RP_ID, "pagerless.dev");
+  assert.equal(api.vars.API_ORIGIN, "https://app.pagerless.dev");
+  assert.equal(renderConfig("core", base("core"), d).vars.WEBAUTHN_RP_ID, "pagerless.dev");
+  assert.equal(renderConfig("api", base("api"), d).routes, undefined, "the api has no public address of its own");
 });

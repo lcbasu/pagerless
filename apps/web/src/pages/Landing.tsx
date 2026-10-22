@@ -1,6 +1,32 @@
+import { Ingest } from "@pagerless/schema";
+import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { Pager } from "../components/Lcd";
 import { Wordmark } from "../components/Wordmark";
+
+/** The product's own domain (pagerless.dev), from the SDKs' default events host. */
+const PRODUCT_DOMAIN = new URL(Ingest.baseUrl).host.replace(/^[^.]+\./, "");
+
+/**
+ * Where a link into the app goes. On the marketing site (the bare product domain) the app lives at
+ * app.<domain>, so it's a full link there; anywhere else (app host, workers.dev, local) it's in-app.
+ */
+export function appHref(path: string, host: string): string | null {
+  return host === PRODUCT_DOMAIN ? `https://app.${PRODUCT_DOMAIN}${path}` : null;
+}
+
+function AppLink({ to, className, children }: { to: string; className?: string; children: ReactNode }) {
+  const href = appHref(to, window.location.host);
+  return href ? (
+    <a href={href} className={className}>
+      {children}
+    </a>
+  ) : (
+    <Link to={to} className={className}>
+      {children}
+    </Link>
+  );
+}
 
 export function TopBar({ minimal }: { minimal?: boolean }) {
   return (
@@ -16,10 +42,10 @@ export function TopBar({ minimal }: { minimal?: boolean }) {
           <a href="#pricing" className="hide-sm">
             Pricing
           </a>
-          <Link to="/login">Log in</Link>
-          <Link to="/signup" className="btn sm">
+          <AppLink to="/login">Log in</AppLink>
+          <AppLink to="/signup" className="btn sm">
             Start free
-          </Link>
+          </AppLink>
         </nav>
       )}
     </header>
@@ -43,9 +69,9 @@ export function Landing() {
               needs you, and then it takes one tap.
             </p>
             <div className="btn-row">
-              <Link to="/signup" className="btn hot">
+              <AppLink to="/signup" className="btn hot">
                 Start free
-              </Link>
+              </AppLink>
               <a href="#night" className="btn alt">
                 See a night at 3 a.m.
               </a>
@@ -106,16 +132,16 @@ export function Landing() {
             <div className="box planc">
               <b>Free</b>
               <p className="muted">You + 1 backup · 3 apps · unlimited fixes</p>
-              <Link to="/signup" className="btn sm">
+              <AppLink to="/signup" className="btn sm">
                 Start free
-              </Link>
+              </AppLink>
             </div>
             <div className="box planc">
               <b>Team</b>
               <p className="muted">More people · pay per alert we send · no per-seat price</p>
-              <Link to="/signup" className="btn alt sm">
+              <AppLink to="/signup" className="btn alt sm">
                 Start free, upgrade later
-              </Link>
+              </AppLink>
             </div>
           </div>
           <p className="note">Phone calls use your own Twilio account, so we never mark them up.</p>

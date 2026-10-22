@@ -2,6 +2,11 @@
   "env": "prod",
   "accountId": "4ecbe430a7e41895279602086feb6fce",
   "workersSubdomain": "lokesh-4ec",
+  "domain": "pagerless.dev",
+  "hosts": {
+    "app": "app.pagerless.dev",
+    "events": "events.pagerless.dev"
+  },
   "emailFrom": "Pagerless <pagerless@updates.kovoslabs.com>",
   "apnsBundleId": "dev.pagerless.app",
   "ingestQueueRetentionSeconds": 345600,

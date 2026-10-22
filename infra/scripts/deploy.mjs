@@ -13,7 +13,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { deployPlan, namesFor, PACKAGE_DIR, parseJsonc, renderConfig, SECRETS } from "./render.mjs";
+import { customDomains, deployPlan, namesFor, PACKAGE_DIR, parseJsonc, renderConfig, SECRETS } from "./render.mjs";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "../../..");
 const envName = process.argv[2] ?? "prod";
@@ -91,8 +91,11 @@ else {
 
 // ---------------------------------------------------------------- configs
 
-const webHost = `${names.web}.${cfg.workersSubdomain}.workers.dev`;
+const domains = customDomains(cfg);
+const webHost = cfg.hosts?.app ?? `${names.web}.${cfg.workersSubdomain}.workers.dev`;
 const ctx = {
+  domain: cfg.domain,
+  domains,
   env: cfg.env,
   names,
   kvKeysId: kv.id,
@@ -159,9 +162,11 @@ for (const { service, withoutServices } of deployPlan({ withWatchdog })) {
 // ---------------------------------------------------------------- smoke test
 
 step(`Smoke test https://${webHost}`);
-async function check(path, ok, label) {
-  for (let i = 0; i < 15; i++) {
-    const r = await fetch(`https://${webHost}${path}`).catch(() => null);
+/** New custom domains need a minute or two for DNS and certificates, so each check retries ~2 minutes. */
+async function check(url, ok, label, init) {
+  const full = url.startsWith("https://") ? url : `https://${webHost}${url}`;
+  for (let i = 0; i < 40; i++) {
+    const r = await fetch(full, init).catch(() => null);
     if (r && ok(r)) return console.log(`  ✓ ${label}`);
     await new Promise((res) => setTimeout(res, 3000));
   }
@@ -171,6 +176,18 @@ await check("/health", (r) => r.status === 200, "api answers through the web ori
 await check("/", (r) => r.status === 200 && (r.headers.get("content-type") ?? "").includes("text/html"), "web app is served (/)");
 await check("/home", (r) => r.status === 200, "app routes fall back to the app (/home)");
 await check("/v1/me", (r) => r.status === 401, "signed-out /v1/me is refused (401)");
+if (cfg.hosts?.events)
+  await check(`https://${cfg.hosts.events}/v1/events`, (r) => r.status === 401, `${cfg.hosts.events} takes events (no key: 401)`, {
+    method: "POST",
+    body: "{}",
+  });
+if (cfg.domain)
+  await check(
+    `https://${cfg.domain}/pricing`,
+    (r) => r.status === 301 && r.headers.get("location") === `https://${webHost}/pricing`,
+    `${cfg.domain} redirects to ${webHost}`,
+    { redirect: "manual" },
+  );
 
 // ---------------------------------------------------------------- what you still have to type
 
@@ -181,5 +198,5 @@ for (const [svc, list] of Object.entries(SECRETS)) {
   for (const s of list) if (s.by === "you" && !have.has(s.name)) todo.push(`${names[svc]} ${s.name}: ${s.note}`);
 }
 console.log(`\n✓ Pagerless ${cfg.env} is live: https://${webHost}`);
-console.log(`  Apps send to (PAGERLESS_ENDPOINT): https://${webHost}/ingest/v1/events`);
+console.log(`  Apps send to: ${cfg.hosts?.events ? `https://${cfg.hosts.events}/v1/events (the SDK default)` : `https://${webHost}/ingest/v1/events (PAGERLESS_ENDPOINT)`}`);
 if (todo.length) console.log(`\n  Not set yet (run \`make prod-secrets\` in your terminal):\n    ${todo.join("\n    ")}`);

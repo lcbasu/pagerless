@@ -54,7 +54,9 @@ function SetupFrame({
  * Regression (prod, 22 Oct): setup never mentioned it, so a connected app sent to a host that didn't exist.
  */
 export function ingestEndpoint(origin: string): string | null {
-  return new URL(origin).host === new URL(Ingest.baseUrl).host ? null : `${origin}/ingest${Ingest.eventsPath}`;
+  const host = new URL(origin).host;
+  const product = new URL(Ingest.baseUrl).host.replace(/^[^.]+\./, ""); // events.pagerless.dev → pagerless.dev
+  return host === product || host.endsWith(`.${product}`) ? null : `${origin}/ingest${Ingest.eventsPath}`;
 }
 
 export function aiPrompt(key: string, endpoint: string | null = null): string {
