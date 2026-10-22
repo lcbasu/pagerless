@@ -4,8 +4,7 @@
     "noEmit": true,
     "declaration": false,
     "lib": ["ES2022", "ESNext.Disposable"],
-    "types": ["@cloudflare/workers-types", "@cloudflare/vitest-plugin/types"],
-    "paths": { "@pagerless/connectors": ["./src/connectors-shim.d.ts"] }
+    "types": ["@cloudflare/workers-types", "@cloudflare/vitest-plugin/types"]
   },
   "include": ["src", "test"]
 }

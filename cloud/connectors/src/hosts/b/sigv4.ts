@@ -90,7 +90,8 @@ export async function signV4(input: SignInput): Promise<Record<string, string>> 
 
   const scope = `${day}/${input.region}/${input.service}/aws4_request`;
   const stringToSign = ["AWS4-HMAC-SHA256", date, scope, await sha256Hex(canonicalRequest)].join("\n");
-  const kDate = await hmac(enc.encode(`AWS4${input.credentials.secretAccessKey}`), day);
+  // Copy into a fresh ArrayBuffer-backed view: Workers types give TextEncoder an ArrayBufferLike, which WebCrypto rejects.
+  const kDate = await hmac(new Uint8Array(enc.encode(`AWS4${input.credentials.secretAccessKey}`)), day);
   const kRegion = await hmac(kDate, input.region);
   const kService = await hmac(kRegion, input.service);
   const kSigning = await hmac(kService, "aws4_request");
