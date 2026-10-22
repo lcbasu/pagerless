@@ -1,5 +1,8 @@
 import {
+  AlertSettings,
   type AlertSettingsView,
+  ChannelKind,
+  ClockTime,
   type FeedItem,
   type HomeView,
   type HostConnection,
@@ -14,7 +17,7 @@ import { type AppEnv, type Ctx, readJson, requireAccount, upstream } from "../co
 import { hmacSha1Hex, newId, newSecret, safeEqual } from "../crypto.js";
 import { ApiError, forbidden, notFound } from "../errors.js";
 import { readSecret } from "../secrets.js";
-import { mintIngestKey, PLAN_LIMITS, projectView } from "./projects.js";
+import { heartbeats, mintIngestKey, PLAN_LIMITS, projectView, upDaysOf } from "./projects.js";
 
 const DAY_MS = 24 * 3600_000;
 const WEEK_MS = 7 * DAY_MS;
@@ -33,10 +36,11 @@ home.get("/", async (c) => {
   const a = await requireAccount(c);
   const acc = c.var.deps.account(a.accountId);
   const now = c.var.deps.now();
-  const [week, today, recent] = await Promise.all([
+  const [week, today, recent, beats] = await Promise.all([
     upstream(c, "load this week", () => acc.weekStats(now - WEEK_MS, now)),
     upstream(c, "load today", () => acc.weekStats(now - (now % DAY_MS), now)),
     upstream(c, "load problems", () => acc.listProblems({ limit: 20 })),
+    heartbeats(c, a.accountId),
   ]);
   const feed: FeedItem[] = recent
     .filter((p) => p.lastSeenAt >= now - WEEK_MS && p.decision.level !== "log")
@@ -51,8 +55,8 @@ home.get("/", async (c) => {
   const view: HomeView = {
     stats: { fixed: week.fixedByHelper, told: week.told, needed: week.neededYou },
     fixedToday: today.fixedByHelper,
-    // Needs per-app uptime history, which the contract doesn't carry yet.
-    upDays: null,
+    // Across all apps: any service down counts as an outage.
+    upDays: upDaysOf(beats),
     feed,
   };
   return c.json(view);
@@ -62,15 +66,47 @@ home.get("/", async (c) => {
 
 export const alerts = new Hono<AppEnv>();
 
-/** The floor signals always wake someone (they can never be demoted); quiet hours and summaries aren't stored yet. */
-alerts.get("/", async (c) => {
-  await requireAccount(c);
-  const view: AlertSettingsView = {
-    wakeFor: ["Payments down", "App down", "App keeps crashing", "Server errors"],
-    quietHours: null,
-    summary: null,
+/** Screen shape (AlertSettingsView) plus the stored settings, so clients can round-trip either. */
+function alertView(s: AlertSettings): AlertSettingsView & { settings: AlertSettings } {
+  return {
+    wakeFor: s.wakeFor,
+    quietHours: s.quietHours ? { from: s.quietHours.start, to: s.quietHours.end, tz: s.quietHours.tz } : null,
+    summary: s.morningSummary ? { at: s.morningSummary.at, where: s.morningSummary.channelKind } : null,
+    settings: s,
   };
-  return c.json(view);
+}
+
+/** The screen's own shape is accepted too (quiet hours then need their time zone). */
+const AlertViewBody = z.object({
+  wakeFor: z.array(z.string().trim().min(1).max(100)).max(20),
+  quietHours: z.object({ from: ClockTime, to: ClockTime, tz: z.string().min(1).max(64) }).nullable(),
+  summary: z.object({ at: ClockTime, where: ChannelKind }).nullable(),
+});
+
+/** Quiet hours, what wakes you, and the morning summary. Floor signals always wake someone. */
+alerts.get("/", async (c) => {
+  const a = await requireAccount(c);
+  const s = await upstream(c, "load alert settings", () => c.var.deps.account(a.accountId).getAlertSettings());
+  return c.json(alertView(s));
+});
+
+alerts.put("/", async (c) => {
+  const a = await requireAccount(c, { humanOnly: true });
+  const acc = c.var.deps.account(a.accountId);
+  const body = await readJson(c, z.union([AlertSettings, AlertViewBody]));
+  let next: AlertSettings;
+  if ("morningSummary" in body) next = body;
+  else {
+    next = {
+      wakeFor: body.wakeFor,
+      quietHours: body.quietHours
+        ? { start: body.quietHours.from, end: body.quietHours.to, tz: body.quietHours.tz }
+        : null,
+      morningSummary: body.summary ? { at: body.summary.at, channelKind: body.summary.where } : null,
+    };
+  }
+  const saved = await upstream(c, "save alert settings", () => acc.setAlertSettings(next, a.actor));
+  return c.json(alertView(saved));
 });
 
 // ------------------------------------------------------------------ setup step 1 (screen 3)

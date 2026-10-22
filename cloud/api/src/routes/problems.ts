@@ -1,51 +1,16 @@
 import {
-  type Action,
   ActionKind,
   ActionTarget,
   type ApprovalProof,
-  type AuditEntry,
   HumanAnswer,
   ProblemState,
+  type ProblemView,
 } from "@pagerless/schema";
 import { Hono } from "hono";
 import { z } from "zod";
 import { AssertionJson } from "../auth/passkey.js";
-import {
-  type AppEnv,
-  type Ctx,
-  parseQuery,
-  personOf,
-  readJson,
-  requireAccount,
-  requireUser,
-  upstream,
-} from "../context.js";
+import { type AppEnv, parseQuery, personOf, readJson, requireAccount, requireUser, upstream } from "../context.js";
 import { notFound } from "../errors.js";
-
-/** Audit pages scanned for a timeline. The contract has no per-problem audit query yet. */
-const AUDIT_PAGE = 500;
-const AUDIT_MAX_PAGES = 20;
-
-async function problemAudit(c: Ctx, accountId: string, problemId: string): Promise<AuditEntry[]> {
-  const acc = c.var.deps.account(accountId);
-  const out: AuditEntry[] = [];
-  let from = 0;
-  for (let page = 0; page < AUDIT_MAX_PAGES; page++) {
-    const batch = await upstream(c, "load the timeline", () => acc.audit(from, AUDIT_PAGE));
-    for (const e of batch) if (e.data.problemId === problemId) out.push(e);
-    if (batch.length < AUDIT_PAGE) break;
-    from = (batch[batch.length - 1]?.seq ?? from) + 1;
-  }
-  return out;
-}
-
-/** Actions for a problem, found through the audit trail (every action write carries actionId). */
-async function problemActions(c: Ctx, accountId: string, entries: AuditEntry[]): Promise<Action[]> {
-  const ids = [...new Set(entries.map((e) => e.data.actionId).filter((x): x is string => typeof x === "string"))];
-  const acc = c.var.deps.account(accountId);
-  const actions = await Promise.all(ids.map((id) => upstream(c, "load the fixes", () => acc.getAction(id))));
-  return actions.filter((a): a is Action => a !== null).sort((a, b) => a.createdAt - b.createdAt);
-}
 
 export const problems = new Hono<AppEnv>();
 
@@ -61,66 +26,47 @@ problems.get("/", async (c) => {
   return c.json({ problems: list });
 });
 
-/** Plain words for an audit entry. Unknown kinds fall back to the kind itself, humanized. */
-export function timelineText(e: AuditEntry): string {
-  const title = typeof e.data.title === "string" ? e.data.title : null;
-  const summary = typeof e.data.summary === "string" ? e.data.summary : null;
-  const words = e.kind.replace(/[._]/g, " ").trim();
-  const base = words.charAt(0).toUpperCase() + words.slice(1);
-  return (summary ?? (title ? `${base}: ${title}` : base)).slice(0, 300);
-}
+const TimelineQuery = z.object({ limit: z.coerce.number().int().min(1).max(500).optional() });
 
-const HOT = /open|page|call|fail|wake|broke|escalat/i;
-const PAGED = /^(deliver|delivery|escalat|page|call)/i;
-
-/** ProblemView (web) and { problem, actions } (phones): one superset. */
+/**
+ * ProblemView (web) and { problem, actions } (phones): one superset, from one AccountDO read over
+ * indexed per-problem tables (actions by problem, the plain-words timeline, pagedAt).
+ */
 problems.get("/:id", async (c) => {
   const a = await requireAccount(c);
   const deps = c.var.deps;
   const id = c.req.param("id");
-  const problem = await upstream(c, "load this problem", () => deps.account(a.accountId).getProblem(id));
-  if (!problem) throw notFound("We couldn't find this problem.");
-  const entries = await problemAudit(c, a.accountId, id);
-  const project = await deps.directory.getProject(a.accountId, problem.projectId);
-  const paged = entries.find((e) => PAGED.test(e.kind));
-  return c.json({
-    problem,
-    actions: await problemActions(c, a.accountId, entries),
-    timeline: entries.map((e) => ({ at: e.at, text: timelineText(e), hot: HOT.test(e.kind) })),
-    appName: project?.name ?? "Your app",
-    pagedAt: paged?.at ?? null,
-  });
+  const q = parseQuery(c, TimelineQuery);
+  const detail = await upstream(c, "load this problem", () => deps.account(a.accountId).problemDetail(id, q.limit));
+  if (!detail) throw notFound("We couldn't find this problem.");
+  const project = await deps.directory.getProject(a.accountId, detail.problem.projectId);
+  const view: ProblemView = { ...detail, appName: project?.name ?? "Your app" };
+  return c.json(view);
 });
 
 /**
- * "I'll handle it": turns down every fix still waiting for a yes, then marks the problem as yours.
- * Two AccountDO calls (the contract has no single method); each is idempotent to retry.
+ * "I'll handle it": AccountDO turns down every fix still waiting for a yes and marks the problem as
+ * yours in one transaction, so it can never half-apply.
  */
 problems.post("/:id/handle", async (c) => {
   const a = await requireAccount(c, { humanOnly: true });
   const id = c.req.param("id");
-  const acc = c.var.deps.account(a.accountId);
-  const problem = await upstream(c, "load this problem", () => acc.getProblem(id));
-  if (!problem) throw notFound("We couldn't find this problem.");
-  const pending = (await problemActions(c, a.accountId, await problemAudit(c, a.accountId, id))).filter(
-    (x) => x.state === "proposed" || x.state === "awaiting_approval",
+  const handled = await upstream(c, "mark this as yours", () =>
+    c.var.deps.account(a.accountId).handleProblem(id, personOf(a)),
   );
-  const rejected = await Promise.all(
-    pending.map((x) => upstream(c, "turn down the fix", () => acc.reject(x.id, personOf(a)))),
-  );
-  const acked = await upstream(c, "mark this as yours", () => acc.ack(id, personOf(a)));
-  return c.json({ problem: acked, actions: rejected });
+  return c.json(handled);
 });
 
+/** The plain-words timeline on its own (newest `limit` entries, oldest first). */
 problems.get("/:id/timeline", async (c) => {
   const a = await requireAccount(c);
   const id = c.req.param("id");
-  const problem = await upstream(c, "load this problem", () => c.var.deps.account(a.accountId).getProblem(id));
+  const q = parseQuery(c, TimelineQuery);
+  const acc = c.var.deps.account(a.accountId);
+  const problem = await upstream(c, "load this problem", () => acc.getProblem(id));
   if (!problem) throw notFound("We couldn't find this problem.");
-  const entries = await problemAudit(c, a.accountId, id);
-  return c.json({
-    timeline: entries.map((e) => ({ seq: e.seq, at: e.at, actor: e.actor, kind: e.kind, data: e.data })),
-  });
+  const timeline = await upstream(c, "load the timeline", () => acc.problemTimeline(id, q.limit));
+  return c.json({ timeline });
 });
 
 problems.post("/:id/ack", async (c) => {

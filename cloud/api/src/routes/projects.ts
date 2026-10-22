@@ -1,4 +1,5 @@
 import {
+  type HeartbeatStatus,
   hashIngestKey,
   IdPrefix,
   type IngestKeyRecord,
@@ -32,11 +33,6 @@ export const PLAN_LIMITS: Record<Plan, { people: number | null; apps: number | n
   team: { people: null, apps: null },
 };
 
-export type Heartbeat = { projectId: string; service: string; env: string; lastAt: number; armed: boolean };
-type HeartbeatApi = { heartbeatStatus(): Promise<Heartbeat[]> };
-/** A service counts as up while its last heartbeat is this recent (core's HEARTBEAT_SILENT_S default). */
-const HEARTBEAT_FRESH_MS = 300_000;
-
 /** Ingest keys look like the mock: `pl_live_` + 32 hex chars (128 bits). */
 export const INGEST_KEY_PREFIX = "pl_live_";
 /** How long ingest may keep accepting a revoked key (its cache TTL plus KV propagation). */
@@ -51,30 +47,36 @@ async function planOf(c: Ctx, accountId: string): Promise<Plan> {
 export const projects = new Hono<AppEnv>();
 
 /**
- * The dashboard's app card. Liveness needs a per-project "last event" signal the contract doesn't
- * carry yet, so a running app shows "waiting" until it does.
+ * The dashboard's app card, from AccountDO's heartbeat status: "waiting" until the first heartbeat,
+ * "up" while any service is online (AccountDO applies its own silence window), else "down".
  */
-export function projectView(p: Project, beats: Heartbeat[] = [], now = 0): ProjectView {
+export function projectView(p: Project, beats: HeartbeatStatus[] = []): ProjectView {
   if (p.pausedAt !== null) return { id: p.id, name: p.name, host: p.host, state: "paused", since: p.pausedAt };
   const mine = beats.filter((b) => b.projectId === p.id);
   if (mine.length === 0) return { id: p.id, name: p.name, host: p.host, state: "waiting", since: p.createdAt };
-  const last = Math.max(...mine.map((b) => b.lastAt));
-  const up = now - last <= HEARTBEAT_FRESH_MS;
-  return { id: p.id, name: p.name, host: p.host, state: up ? "up" : "down", since: up ? p.createdAt : last };
+  const online = mine.filter((b) => b.online);
+  if (online.length > 0) {
+    const since = Math.min(...online.map((b) => b.upSince ?? b.firstAt));
+    return { id: p.id, name: p.name, host: p.host, state: "up", since };
+  }
+  return { id: p.id, name: p.name, host: p.host, state: "down", since: Math.max(...mine.map((b) => b.lastAt)) };
 }
 
-/** Heartbeats per service from AccountDO (pl-core; not yet in the shared contract). Empty when unavailable. */
-async function heartbeats(c: Ctx, accountId: string): Promise<Heartbeat[]> {
-  const acc = c.var.deps.account(accountId) as unknown as Partial<HeartbeatApi>;
-  if (typeof acc.heartbeatStatus !== "function") return [];
-  return upstream(c, "load app status", () => (acc as HeartbeatApi).heartbeatStatus());
+/** Days since this set of services last had an outage: the smallest, since any service down is the app down. */
+export function upDaysOf(beats: HeartbeatStatus[]): number | null {
+  if (beats.length === 0 || beats.some((b) => !b.online)) return beats.length === 0 ? null : 0;
+  return Math.min(...beats.map((b) => b.upDays ?? 0));
+}
+
+/** Heartbeat status per service, from AccountDO. */
+export async function heartbeats(c: Ctx, accountId: string): Promise<HeartbeatStatus[]> {
+  return upstream(c, "load app status", () => c.var.deps.account(accountId).heartbeatStatus());
 }
 
 projects.get("/", async (c) => {
   const a = await requireAccount(c);
   const [list, beats] = await Promise.all([c.var.deps.directory.listProjects(a.accountId), heartbeats(c, a.accountId)]);
-  const now = c.var.deps.now();
-  return c.json({ projects: list.map((p) => ({ ...p, ...projectView(p, beats, now) })) });
+  return c.json({ projects: list.map((p) => ({ ...p, ...projectView(p, beats) })) });
 });
 
 /** Setup screen: "MAYAS-SHOP IS ONLINE" once the SDK's first heartbeat arrives. */
@@ -87,9 +89,10 @@ projects.get("/:id/status", async (c) => {
     .sort((x, y) => y.lastAt - x.lastAt);
   const first = mine[0];
   const status: ProjectStatusView = {
-    online: first !== undefined && c.var.deps.now() - first.lastAt <= HEARTBEAT_FRESH_MS,
+    online: mine.some((b) => b.online),
     service: first?.service.slice(0, 100) ?? null,
     found: [...new Set(mine.map((b) => b.service.slice(0, 100)))],
+    upDays: upDaysOf(mine),
   };
   return c.json(status);
 });

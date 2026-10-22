@@ -1,8 +1,11 @@
 import type {
+  AccountAlertsApi,
   AccountApi,
   AccountConnectionsApi,
   AccountPasskeysApi,
+  AccountProblemsApi,
   AccountSecretsApi,
+  AccountStatusApi,
   AgentLoopApi,
   DeliverApi,
 } from "@pagerless/schema";
@@ -37,7 +40,14 @@ export interface Env {
 export type DirectoryApi = Pick<DirectoryDO, Exclude<keyof DirectoryDO, keyof DurableObject>>;
 
 /** Everything AccountDO (pl-core) exposes over RPC. */
-export type AccountStub = AccountApi & AccountPasskeysApi & AgentLoopApi & AccountSecretsApi & AccountConnectionsApi;
+export type AccountStub = AccountApi &
+  AccountPasskeysApi &
+  AgentLoopApi &
+  AccountSecretsApi &
+  AccountConnectionsApi &
+  AccountProblemsApi &
+  AccountAlertsApi &
+  AccountStatusApi;
 
 export type Config = {
   rpId: string;

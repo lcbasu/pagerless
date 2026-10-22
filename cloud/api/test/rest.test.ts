@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import {
   type Action,
+  AlertSettingsView,
   type Channel,
   HomeView,
   hashIngestKey,
@@ -10,7 +11,7 @@ import {
   ProblemView,
   WeeklyView,
 } from "@pagerless/schema";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { twilioSignature, verifyTwilioSignature } from "../src/routes/twilio.js";
 import { email, harness, WEB } from "./harness.js";
 
@@ -76,20 +77,36 @@ describe("ingest keys", () => {
       online: false,
       service: null,
       found: [],
+      upDays: null,
     });
-    me.acc.beats = [
-      { projectId: prj, service: "mayas-shop", env: "production", lastAt: h.clock.t - 1000, armed: true },
-    ];
+    const beat = {
+      projectId: prj,
+      service: "mayas-shop",
+      env: "production",
+      lastAt: h.clock.t - 1000,
+      firstAt: h.clock.t - 3 * 86_400_000,
+      armed: true,
+      droppedTotal: 0,
+      online: true,
+      upSince: h.clock.t - 3 * 86_400_000,
+      upDays: 3,
+    };
+    me.acc.beats = [beat];
+    me.acc.stats = { fromMs: 0, toMs: 1, problems: 0, fixedByHelper: 0, told: 0, neededYou: 0, humanSeconds: 0 };
     expect(await json(await h.req("GET", `/v1/projects/${prj}/status`))).toEqual({
       online: true,
       service: "mayas-shop",
       found: ["mayas-shop"],
+      upDays: 3,
     });
-    const list = await json<{ projects: Array<{ state: string }> }>(await h.req("GET", "/v1/projects"));
-    expect(list.projects[0]?.state).toBe("up");
-    h.clock.t += 600_000;
+    const list = await json<{ projects: Array<{ state: string; since: number }> }>(await h.req("GET", "/v1/projects"));
+    expect(list.projects[0]).toMatchObject({ state: "up", since: beat.upSince });
+    expect(HomeView.parse(await json(await h.req("GET", "/v1/home"))).upDays).toBe(3);
+    // AccountDO decides "online" with its own silence window; the api just reports it.
+    me.acc.beats = [{ ...beat, online: false, upSince: null, upDays: null }];
     const later = await json<{ projects: Array<{ state: string }> }>(await h.req("GET", "/v1/projects"));
     expect(later.projects[0]?.state).toBe("down");
+    expect(HomeView.parse(await json(await h.req("GET", "/v1/home"))).upDays).toBe(0);
   });
 
   it("setup/connect makes the first app and a key in one step", async () => {
@@ -307,19 +324,66 @@ describe("dashboard views (apps/web shapes)", () => {
         json: { kind: "undo_update", title: "Undo the 3:08 update", reversible: true },
       }),
     );
-    await me.acc.recordAudit("deliver", "delivery.sent", { problemId: "prb_pay" });
+    me.acc.addProblem({ id: "prb_other" });
+    await me.acc.proposeAction({ ...proposed.action, problemId: "prb_other", proposedBy: "human" });
+    await me.acc.recordDelivery("prb_pay", { personId: me.personId, channelKind: "push_ios", ok: false, at: 5 });
+    await me.acc.recordDelivery("prb_pay", { personId: me.personId, channelKind: "call", ok: true, at: 7 });
+    // The audit log is never scanned for the view any more.
+    const auditSpy = vi.spyOn(me.acc, "audit");
 
     const view = ProblemView.parse(await json(await h.req("GET", "/v1/problems/prb_pay")));
     expect(view.actions.map((a) => a.id)).toEqual([proposed.action.id]);
-    expect(view.timeline.length).toBeGreaterThan(0);
-    expect(view.pagedAt).toBe(h.clock.t);
+    expect(view.timeline.map((t) => t.text)).toEqual([
+      "Fix proposed: Undo the 3:08 update",
+      `Couldn't reach ${me.personId} by push_ios`,
+      `Paged ${me.personId} by call`,
+    ]);
+    expect(view.pagedAt).toBe(7);
     expect(view.appName).toBe("Your app");
+    const tl = await json<{ timeline: unknown[] }>(await h.req("GET", "/v1/problems/prb_pay/timeline?limit=2"));
+    expect(tl.timeline).toHaveLength(2);
 
-    const handled = await json<{ actions: Action[] }>(await h.req("POST", "/v1/problems/prb_pay/handle", { json: {} }));
-    if (proposed.action.state === "awaiting_approval" || proposed.action.state === "proposed") {
-      expect(handled.actions.map((a) => a.state)).toEqual(["rejected"]);
-    }
-    expect(me.acc.acks).toEqual([{ problemId: "prb_pay", personId: me.personId }]);
+    const handle = vi.spyOn(me.acc, "handleProblem");
+    const handled = await json<{ problem: { state: string; ackedBy: string }; actions: Action[] }>(
+      await h.req("POST", "/v1/problems/prb_pay/handle", { json: {} }),
+    );
+    expect(handle).toHaveBeenCalledTimes(1);
+    expect(handle).toHaveBeenCalledWith("prb_pay", me.personId);
+    expect(handled.actions.map((a) => [a.id, a.state])).toEqual([[proposed.action.id, "rejected"]]);
+    expect(handled.problem).toMatchObject({ state: "acked", ackedBy: me.personId });
+    expect(auditSpy).not.toHaveBeenCalled();
+    expect((await h.req("GET", "/v1/problems/prb_nope")).status).toBe(404);
+  });
+
+  it("stores alert settings: quiet hours, wake-for and the morning summary", async () => {
+    const h = harness();
+    const me = await h.signIn(email());
+    const first = AlertSettingsView.parse(await json(await h.req("GET", "/v1/alerts")));
+    expect(first).toEqual({
+      wakeFor: ["Payments down", "App down", "App keeps crashing", "Server errors"],
+      quietHours: null,
+      summary: null,
+    });
+    const put = await h.req("PUT", "/v1/alerts", {
+      json: {
+        wakeFor: [...first.wakeFor, "Signups broken"],
+        quietHours: { from: "22:00", to: "07:00", tz: "Europe/London" },
+        summary: { at: "08:30", where: "email" },
+      },
+    });
+    expect(put.status).toBe(200);
+    expect(me.acc.alertSettings).toEqual({
+      wakeFor: [...first.wakeFor, "Signups broken"],
+      quietHours: { start: "22:00", end: "07:00", tz: "Europe/London" },
+      morningSummary: { at: "08:30", channelKind: "email" },
+    });
+    const again = AlertSettingsView.parse(await json(await h.req("GET", "/v1/alerts")));
+    expect(again.quietHours).toEqual({ from: "22:00", to: "07:00", tz: "Europe/London" });
+    expect(again.summary).toEqual({ at: "08:30", where: "email" });
+    const bad = await h.req("PUT", "/v1/alerts", {
+      json: { wakeFor: [], quietHours: { from: "25:00", to: "07:00", tz: "UTC" }, summary: null },
+    });
+    expect(bad.status).toBe(400);
   });
 });
 

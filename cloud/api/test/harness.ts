@@ -17,7 +17,6 @@ import {
   type PolicyRule,
   PRESETS,
   type Problem,
-  type ProposeActionInput,
   type QueueMessage,
   type WeekStats,
 } from "@pagerless/schema";
@@ -92,31 +91,12 @@ export class ApiFakeAccount extends FakeAccount {
     return this.resolveSecret(c.secretRef);
   }
 
-  beats: Array<{ projectId: string; service: string; env: string; lastAt: number; armed: boolean }> = [];
-  async heartbeatStatus() {
-    return this.beats;
-  }
-
   ingested: QueueMessage[] = [];
   override async ingest(messages?: QueueMessage[]): Promise<IngestResult> {
     this.ingested.push(...(messages ?? []));
     return { opened: [], updated: [], ignored: 0 };
   }
 
-  /** Like AccountDO, every action audit entry carries the problem id. */
-  override async proposeAction(input: ProposeActionInput): Promise<Action> {
-    const a = await super.proposeAction(input);
-    await this.recordAudit(input.actor ?? input.proposedBy, "action.problem", {
-      actionId: a.id,
-      problemId: a.problemId,
-    });
-    return a;
-  }
-  override async reject(actionId: string, personId: string): Promise<Action> {
-    const a = await super.reject(actionId, personId);
-    await this.recordAudit(personId, "action.rejected", { actionId, problemId: a.problemId });
-    return a;
-  }
   override async weekStats(): Promise<WeekStats> {
     if (!this.stats) throw new Error("no stats");
     return this.stats;
