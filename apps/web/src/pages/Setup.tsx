@@ -4,6 +4,7 @@ import { Link, useNavigate } from "react-router";
 import type { Project, ProjectStatus } from "../api";
 import { ScreenHead } from "../components/ScreenHead";
 import { ErrorNote, Loading } from "../components/Shell";
+import { Wordmark } from "../components/Wordmark";
 import { useDeps, useResource } from "../context";
 import { connectPager, type PagerView, peoplePager, setupHelperPager } from "../lib/pager";
 
@@ -25,7 +26,7 @@ function SetupFrame({
         <div className="win">
           <div className="setup-bar">
             <Link to="/" className="logo" style={{ fontSize: 24 }}>
-              pagerless
+              <Wordmark />
             </Link>
             <ol className="prog" aria-hidden="true">
               {[1, 2, 3].map((i) => (

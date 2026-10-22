@@ -3,6 +3,7 @@ import { Link, Navigate, NavLink, Outlet, useLocation, useOutletContext } from "
 import { ApiError } from "../api";
 import { useResource } from "../context";
 import { PagerChip } from "./Lcd";
+import { Wordmark } from "./Wordmark";
 
 export function Loading({ what = "Loading" }: { what?: string }) {
   return (
@@ -90,7 +91,7 @@ export function Shell() {
       </a>
       <header className="topbar2">
         <Link to="/home" className="logo" aria-label="Pagerless home">
-          pagerless
+          <Wordmark />
         </Link>
         <nav aria-label="Main" ref={navRef}>
           {NAV.map((n) => (
