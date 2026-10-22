@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Ingest } from "./contracts.js";
-import { GenericAlert, GenericAlertBatch, HookSource, HookSources, hookUrl } from "./hooks.js";
+import { GenericAlert, GenericAlertBatch, HookPayloads, HookSource, HookSources, hookUrl } from "./hooks.js";
 import { IngestKeyRecord } from "./keys.js";
 
 describe("alert webhooks contract", () => {
@@ -15,6 +15,10 @@ describe("alert webhooks contract", () => {
       "http://localhost:8787/ingest/v1/hooks/generic/k%2F1",
     );
     expect(Ingest.otlpMetricsPath).toBe("/v1/otlp/v1/metrics");
+  });
+
+  it("payload templates are valid JSON once the tool fills them in", () => {
+    for (const p of Object.values(HookPayloads)) expect(() => JSON.parse(p)).not.toThrow();
   });
 
   it("generic alert: firing by default; batch of up to 100", () => {

@@ -121,3 +121,16 @@ export type GenericAlert = z.infer<typeof GenericAlert>;
 
 export const GenericAlertBatch = z.object({ alerts: z.array(GenericAlert).min(1).max(100) });
 export type GenericAlertBatch = z.infer<typeof GenericAlertBatch>;
+
+/**
+ * Payload templates for tools that let you write the webhook body. Ingest reads these field names
+ * (cloud/ingest/src/hooks); the web page and the connect CLI print them.
+ */
+export const HookPayloads = {
+  /** Datadog Webhooks integration, "Payload". */
+  datadog:
+    '{"id":"$ID","alert_id":"$ALERT_ID","scope":"$ALERT_SCOPE","transition":"$ALERT_TRANSITION","priority":"$ALERT_PRIORITY","title":"$EVENT_TITLE","body":"$EVENT_MSG","date":"$DATE","link":"$LINK","tags":"$TAGS","host":"$HOSTNAME"}',
+  /** UptimeRobot webhook alert contact, "POST value (JSON)". */
+  uptimerobot:
+    '{"monitorID":"*monitorID*","monitorURL":"*monitorURL*","monitorFriendlyName":"*monitorFriendlyName*","alertType":"*alertType*","alertTypeFriendlyName":"*alertTypeFriendlyName*","alertDetails":"*alertDetails*","alertDateTime":"*alertDateTime*"}',
+} as const;
