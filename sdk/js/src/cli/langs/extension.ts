@@ -18,6 +18,10 @@ type Manifest = {
   manifest_version?: number;
   name?: string;
   background?: { service_worker?: string; scripts?: string[] };
+  action?: { default_popup?: string };
+  options_page?: string;
+  options_ui?: { page?: string };
+  side_panel?: { default_path?: string };
   content_scripts?: Array<{ js?: string[] }>;
 };
 
@@ -30,12 +34,50 @@ function readManifest(repo: Repo, path: string): Manifest | null {
   }
 }
 
+/** A bundler builds this folder: its own script or config (esbuild's build.mjs, Vite, webpack, Rollup). */
+const BUNDLER = /^(build|bundle)\.[cm]?[jt]s$|^(vite|webpack|rollup|esbuild)\.config\.[cm]?[jt]s$/;
+
 /** The folder with the package.json a bundler builds the extension from: the manifest's own, or its parent's (public/). */
 function packageDir(repo: Repo, dir: string): string | null {
   const parent = dir === "." ? null : dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : ".";
   for (const d of parent === null ? [dir] : [dir, parent])
     if (repo.read(joinPath(d, "package.json")) !== null) return d;
   return null;
+}
+
+/**
+ * A bundled extension with no package.json of its own resolves imports from an ancestor's node_modules
+ * (proofsource's apps/extension: esbuild from the repo root), so that package.json takes the dependency.
+ * Null when nothing bundles the folder: then an import couldn't resolve.
+ */
+/** Something bundles this folder: a bundler script/config in it, or a bundler in its package.json. */
+function bundles(repo: Repo, dir: string): boolean {
+  const prefix = dir === "." ? "" : `${dir}/`;
+  if (
+    repo.files.some((f) => f.startsWith(prefix) && !f.slice(prefix.length).includes("/") && BUNDLER.test(baseName(f)))
+  )
+    return true;
+  const pkg = repo.read(joinPath(dir, "package.json"));
+  return pkg !== null && /"(vite|webpack|esbuild|rollup|parcel|@crxjs\/vite-plugin|plasmo|wxt)"\s*:/.test(pkg);
+}
+
+export function ancestorPackage(repo: Repo, dir: string): string | null {
+  if (!bundles(repo, dir) || dir === ".") return null;
+  for (let d = dirOf(dir); ; d = dirOf(d)) {
+    if (repo.read(joinPath(d, "package.json")) !== null) return d;
+    if (d === ".") return null;
+  }
+}
+
+/** The page script to start in when there is no background worker: popup, options or side panel. */
+function pageSource(repo: Repo, dir: string, m: Manifest): string | null {
+  const page = m.action?.default_popup ?? m.options_ui?.page ?? m.options_page ?? m.side_panel?.default_path;
+  if (!page) return null;
+  const stem = baseName(page).replace(/\.html?$/, "");
+  const candidates = ["src/", ""].flatMap((sub) =>
+    ["ts", "tsx", "js", "jsx"].map((ext) => joinPath(dir, `${sub}${stem}.${ext}`)),
+  );
+  return candidates.find((p) => repo.read(p) !== null) ?? null;
 }
 
 function detect(repo: Repo): Unit[] {
@@ -65,7 +107,10 @@ function detect(repo: Repo): Unit[] {
       dir: pkg ?? dir,
       runtime: "extension",
       framework: "mv3",
-      entry: src ?? null,
+      // No background: start in the popup/options page, but only when it's bundled (an import must resolve).
+      entry:
+        src ??
+        (worker || !(bundles(repo, dir) || (pkg !== null && bundles(repo, pkg))) ? null : pageSource(repo, dir, m)),
       deploy: { kind: "local" },
     });
   }
@@ -104,7 +149,9 @@ export function extensionBackground(text: string, wxt: boolean): string | null {
 
 function change(repo: Repo, u: Unit): LangChange {
   const out: LangChange = { edits: [], manual: [] };
-  const pkg = joinPath(u.dir, "package.json");
+  const own = joinPath(u.dir, "package.json");
+  const up = repo.read(own) === null ? ancestorPackage(repo, u.dir) : null;
+  const pkg = up === null ? own : joinPath(up, "package.json");
   const pBefore = repo.read(pkg);
   if (pBefore === null) {
     out.manual.push(
@@ -112,16 +159,17 @@ function change(repo: Repo, u: Unit): LangChange {
     );
     return out;
   }
-  const pAfter = addDependency(pBefore, "pagerless", `^${SDK_VERSION}`);
-  if (pAfter === null) out.manual.push(`add "pagerless" to ${pkg}'s dependencies`);
-  else if (pAfter !== pBefore)
-    out.edits.push({ path: pkg, before: pBefore, after: pAfter, why: "add the pagerless package" });
+  // Nowhere to start it: no dependency either (an unused package is noise in the PR).
   if (!u.entry) {
     out.manual.push(
       `import { init } from "pagerless/extension" and call init({ key }) in your background service worker`,
     );
     return out;
   }
+  const pAfter = addDependency(pBefore, "pagerless", `^${SDK_VERSION}`);
+  if (pAfter === null) out.manual.push(`add "pagerless" to ${pkg}'s dependencies`);
+  else if (pAfter !== pBefore)
+    out.edits.push({ path: pkg, before: pBefore, after: pAfter, why: "add the pagerless package" });
   const before = repo.read(u.entry);
   if (before === null) return out;
   const after = extensionBackground(before, u.framework === "wxt");
