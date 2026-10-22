@@ -3,7 +3,15 @@ import { describe, expect, it } from "vitest";
 import { envCredentials, MissingCredentials } from "./credentials.js";
 import { seconds } from "./env.js";
 import { viewOf } from "./escalate.js";
-import { type ActionView, capacityFactor, gate, pickUndoTarget, REVERT_RULES, RUNNABLE_KINDS } from "./fix.js";
+import {
+  type ActionView,
+  capacityFactor,
+  gate,
+  pickUndoTarget,
+  REVERT_RULES,
+  RUNNABLE_KINDS,
+  updateName,
+} from "./fix.js";
 import {
   alertTitle,
   channelsFor,
@@ -129,6 +137,24 @@ describe("pickUndoTarget", () => {
     expect(pickUndoTarget([v("v1", 1), v("v2", 2, true)], "v2")).toHaveProperty("error");
     expect(pickUndoTarget([v("v1", 1, true)], null)).toHaveProperty("error");
     expect(pickUndoTarget([v("v1", 1)], null)).toHaveProperty("error");
+  });
+  it("B2: the blamed update is no longer live (live is older): gone, not 'no earlier update'", () => {
+    // Walkthrough, 22 Oct: v2 was already undone, live was v1, the undo failed and paged everyone.
+    expect(pickUndoTarget([v("v1", 1, true), v("v2", 2)], null, "v2")).toEqual({ gone: v("v2", 2) });
+    // Labels match on the release name too ("v2: new checkout").
+    const labelled = { ...v("dpl_2", 2), label: "v2: new checkout" };
+    expect(pickUndoTarget([v("dpl_1", 1, true), labelled], null, "v2")).toEqual({ gone: labelled });
+    expect(pickUndoTarget([v("dpl_1", 1, true), { ...v("dpl_2", 2), label: "v20" }], null, "v2")).toHaveProperty(
+      "error",
+    );
+    // Still live, or live is newer: the normal undo.
+    expect(pickUndoTarget([v("v1", 1), v("v2", 2, true)], null, "v2")).toMatchObject({ to: { id: "v1" } });
+    expect(pickUndoTarget([v("v1", 1), v("v2", 2), v("v3", 3, true)], null, "v2")).toMatchObject({ to: { id: "v2" } });
+  });
+  it("updateName names the update from the fix title", () => {
+    expect(updateName("Undo the 10:29 update")).toBe("The 10:29 update");
+    expect(updateName("Undo the latest update")).toBe("The latest update");
+    expect(updateName("Go back")).toBe("That update");
   });
 });
 

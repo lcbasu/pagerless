@@ -503,6 +503,34 @@ describe("dashboard views (apps/web shapes)", () => {
   });
 });
 
+describe("problem detail", () => {
+  it("B3: after the helper's fix fails and people are paged, the problem says it needs you", async () => {
+    // Walkthrough, 22 Oct: the screen still read "the helper is watching / nothing needs you".
+    const h = harness();
+    const me = await h.signIn(email());
+    me.acc.addProblem({ id: "prb_pay", title: "Payments stopped working" });
+    const view = async () => json<{ needsYou: boolean }>(await h.req("GET", "/v1/problems/prb_pay"));
+    expect((await view()).needsYou).toBe(false); // the helper is still on it
+    me.acc.actions.set("act_1", {
+      id: "act_1",
+      problemId: "prb_pay",
+      kind: "undo_update",
+      title: "Undo the 10:29 update",
+      params: {},
+      target: null,
+      proposedBy: "helper",
+      policy: "alone",
+      state: "failed",
+      reversible: true,
+      approval: null,
+      result: { ok: false, detail: "There is no earlier update to go back to." },
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    expect((await view()).needsYou).toBe(true);
+  });
+});
+
 describe("account settings", () => {
   it("the owner sets the account time zone; typos are refused; members can't change it", async () => {
     const h = harness();

@@ -11,6 +11,35 @@ const sendsOf = async (accountId: string) =>
   (await account(accountId).state()).deliveries.map((d) => `${d.personId}:${d.kind}:${d.ok ? "ok" : "fail"}`);
 
 describe("EscalateWorkflow", () => {
+  it("B1: two runs for one problem (a failed fix restarts escalation) page each person once, not twice", async () => {
+    // Walkthrough, 22 Oct: the problem's own run and the failed fix's run both paged, same second.
+    const acc = uid("acc");
+    const prb = uid("prb");
+    await seed(acc, { problem: problem(prb), ...team() });
+    const a = await start(acc, prb, `esc_${prb}`);
+    const b = await start(acc, prb, `esc_${prb}_act_1`);
+    await using wa = await introspectWorkflowInstance(env.ESCALATE, a.id);
+    await using wb = await introspectWorkflowInstance(env.ESCALATE, b.id);
+    for (const wf of [wa, wb]) {
+      await wf.modify(async (m) => {
+        await m.disableSleeps();
+      });
+    }
+    await Promise.all([a.create(), b.create()]);
+    await wa.waitForStatus("complete");
+    await wb.waitForStatus("complete");
+
+    const outcomes = [
+      ((await wa.getOutput()) as EscalateResult).outcome,
+      ((await wb.getOutput()) as EscalateResult).outcome,
+    ];
+    expect(outcomes.filter((o) => o === "duplicate")).toHaveLength(1);
+    const sent = await sendsOf(acc);
+    expect(sent).toEqual([...new Set(sent)]);
+    expect(sent).toContain("per_maya:push_ios:ok");
+    expect((await account(acc).state()).claims?.[prb]).toBeUndefined(); // released at the end
+  });
+
   it("stops as soon as the first person acks: one push, no call, no backup", async () => {
     const acc = uid("acc");
     const prb = uid("prb");

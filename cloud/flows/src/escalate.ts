@@ -27,11 +27,18 @@ export type EscalateOutcome =
   /** Level "log": nothing to send. */
   | "logged"
   /** Nobody to escalate to. */
-  | "no_people";
+  | "no_people"
+  /** Another run already holds this problem's escalation; this one sent nothing (B1: no double pages). */
+  | "duplicate"
+  /** A newer "wake" run took the problem over (a tell upgraded to wake); this one stopped. */
+  | "superseded";
 
 export type EscalateResult = { outcome: EscalateOutcome; sends: SendRecord[] };
 
 type Loaded = { problem: ProblemView | null; people: Person[]; channels: Channel[] };
+
+/** Lease slack on top of the next planned wait: sends and retries between checks. */
+const LEASE_SLACK_MS = 5 * 60_000;
 
 /** Reads are idempotent: retry fast. */
 const READ: WorkflowStepConfig = {
@@ -116,6 +123,31 @@ export async function runEscalate(
       return p ? viewOf(p, loadedProblem.app ?? null) : null;
     });
 
+  // One escalation at a time per problem: claim it before paging, renew at every check, release at
+  // the end. The lease covers the next planned wait, so a run that died frees the problem.
+  const claimLevel = problem.level === "tell" ? "tell" : "wake";
+  const hold = (name: string, waitMs: number) =>
+    step.do<boolean>(`hold:${name}`, READ, async () => {
+      const c = await account().claimEscalation(problemId, event.instanceId, claimLevel, waitMs + LEASE_SLACK_MS);
+      return c.go;
+    });
+  const release = async () => {
+    try {
+      await step.do("release", SIDE, async () => {
+        await account().releaseEscalation(problemId, event.instanceId);
+        return true;
+      });
+    } catch (e) {
+      // The lease runs out on its own; a stuck claim delays nothing beyond it.
+      console.error(JSON.stringify({ msg: "could not release the escalation", problemId, error: errorText(e) }));
+    }
+  };
+  /** null: keep going. Otherwise why this run stops. */
+  const stop = async (name: string, waitMs: number): Promise<EscalateOutcome | null> => {
+    if (isHandled(await check(name))) return "handled";
+    return (await hold(name, waitMs)) ? null : "superseded";
+  };
+
   /**
    * The fix waiting for a yes, if any. Looked up per send (its own step), because the helper usually
    * proposes the fix seconds after the problem opens, between escalation steps.
@@ -197,52 +229,65 @@ export async function runEscalate(
     return any;
   };
 
-  if (problem.level === "tell") {
-    // Account quiet hours. If they can't be read, send now: louder, never quieter.
-    let quiet: QuietHours | null = null;
-    try {
-      quiet = await step.do("quiet-hours", SIDE, async () => (await account().getAlertSettings()).quietHours);
-    } catch (e) {
-      console.error(JSON.stringify({ msg: "alert settings unavailable; no quiet hours", error: errorText(e) }));
-    }
-    const told = note ? messages.tellNote(problem, note) : messages.tell(problem);
-    const msg: Compose = (fix) => (fix ? messages.pendingFix(problem, fix, []) : told);
-    return runTell(msg, people, loaded.channels, quiet, step, deps, check, sendAll, sends);
+  if (!(await hold("start", 2 * stepS * 1000))) return { outcome: "duplicate", sends };
+  try {
+    return await ladder();
+  } finally {
+    await release();
   }
 
-  // Wake: for each person in order, push, wait, call, wait, then the next person.
-  const missed: Person[] = [];
-  for (const [i, person] of people.entries()) {
-    const first = i === 0;
-    if (!first && isHandled(await check(`${i}:push`))) return { outcome: "handled", sends };
-    const before = [...missed];
-    const pushMsg: Compose = (fix) =>
-      fix
-        ? messages.pendingFix(problem, fix, before)
-        : first
-          ? messages.wakePush(problem, stepS)
-          : messages.backupPush(problem, before);
-    const pushChans = channelsFor(loaded.channels, person, "wake", { includeShared: first, calls: false });
-    const pushed = await sendAll(`${i}:push`, person, pushChans, pushMsg, "wake");
-
-    // Louder, never quieter: if the push reached nobody, call now instead of waiting.
-    if (pushed) {
-      await step.sleep(`wait:${i}:push`, stepS * 1000);
-      if (isHandled(await check(`${i}:call`))) return { outcome: "handled", sends };
+  async function ladder(): Promise<EscalateResult> {
+    if (problem.level === "tell") {
+      // Account quiet hours. If they can't be read, send now: louder, never quieter.
+      let quiet: QuietHours | null = null;
+      try {
+        quiet = await step.do("quiet-hours", SIDE, async () => (await account().getAlertSettings()).quietHours);
+      } catch (e) {
+        console.error(JSON.stringify({ msg: "alert settings unavailable; no quiet hours", error: errorText(e) }));
+      }
+      const told = note ? messages.tellNote(problem, note) : messages.tell(problem);
+      const msg: Compose = (fix) => (fix ? messages.pendingFix(problem, fix, []) : told);
+      return runTell(msg, people, loaded.channels, quiet, step, deps, stop, sendAll, sends);
     }
-    const callMsg: Compose = (fix) =>
-      first ? messages.wakeCall(problem, fix) : messages.backupCall(problem, before, fix);
-    const callChans = channelsFor(loaded.channels, person, "wake", { includeShared: false, calls: true });
-    const called = await sendAll(`${i}:call`, person, callChans, callMsg, "wake");
-    missed.push(person);
 
-    // If the call failed too, the next person hears now. Otherwise give this person one step to answer.
-    if (called && i < people.length - 1) {
-      await step.sleep(`wait:${i}:call`, stepS * 1000);
+    // Wake: for each person in order, push, wait, call, wait, then the next person.
+    const missed: Person[] = [];
+    for (const [i, person] of people.entries()) {
+      const first = i === 0;
+      if (!first) {
+        const why = await stop(`${i}:push`, 2 * stepS * 1000);
+        if (why) return { outcome: why, sends };
+      }
+      const before = [...missed];
+      const pushMsg: Compose = (fix) =>
+        fix
+          ? messages.pendingFix(problem, fix, before)
+          : first
+            ? messages.wakePush(problem, stepS)
+            : messages.backupPush(problem, before);
+      const pushChans = channelsFor(loaded.channels, person, "wake", { includeShared: first, calls: false });
+      const pushed = await sendAll(`${i}:push`, person, pushChans, pushMsg, "wake");
+
+      // Louder, never quieter: if the push reached nobody, call now instead of waiting.
+      if (pushed) {
+        await step.sleep(`wait:${i}:push`, stepS * 1000);
+        const why = await stop(`${i}:call`, 2 * stepS * 1000);
+        if (why) return { outcome: why, sends };
+      }
+      const callMsg: Compose = (fix) =>
+        first ? messages.wakeCall(problem, fix) : messages.backupCall(problem, before, fix);
+      const callChans = channelsFor(loaded.channels, person, "wake", { includeShared: false, calls: true });
+      const called = await sendAll(`${i}:call`, person, callChans, callMsg, "wake");
+      missed.push(person);
+
+      // If the call failed too, the next person hears now. Otherwise give this person one step to answer.
+      if (called && i < people.length - 1) {
+        await step.sleep(`wait:${i}:call`, stepS * 1000);
+      }
     }
+    if (!sends.some((s) => s.ok)) return { outcome: "unreachable", sends };
+    return { outcome: isHandled(await check("final")) ? "handled" : "exhausted", sends };
   }
-  if (!sends.some((s) => s.ok)) return { outcome: "unreachable", sends };
-  return { outcome: isHandled(await check("final")) ? "handled" : "exhausted", sends };
 }
 
 /** The copy for one send, given the fix waiting for a yes (if any). */
@@ -255,7 +300,7 @@ async function runTell(
   quiet: QuietHours | null,
   step: WorkflowStep,
   deps: FlowDeps,
-  check: (name: string) => Promise<ProblemView | null>,
+  stop: (name: string, waitMs: number) => Promise<EscalateOutcome | null>,
   sendAll: (name: string, person: Person, chans: Channel[], msg: Compose, level: Level) => Promise<boolean>,
   sends: SendRecord[],
 ): Promise<EscalateResult> {
@@ -272,8 +317,12 @@ async function runTell(
     }
     let delivered = nowChans.length > 0 && (await sendAll(`${i}:tell`, person, nowChans, msg, "tell"));
     for (const until of [...deferred.keys()].sort((a, b) => a - b)) {
+      // Hold the problem through the quiet hours, then make sure it is still ours to tell.
+      const held = await stop(`${i}:before-quiet:${until}`, Math.max(0, until - now));
+      if (held) return { outcome: held, sends };
       await step.sleepUntil(`quiet:${i}:${until}`, until);
-      if (isHandled(await check(`${i}:quiet:${until}`))) return { outcome: "handled", sends };
+      const why = await stop(`${i}:quiet:${until}`, 0);
+      if (why) return { outcome: why, sends };
       if (await sendAll(`${i}:tell:${until}`, person, deferred.get(until) ?? [], msg, "tell")) delivered = true;
     }
     // Every channel for this person failed: the next person hears instead.

@@ -213,6 +213,26 @@ export interface AccountAlertsApi {
   setAlertSettings(s: AlertSettings, personId: string): Promise<AlertSettings>;
 }
 
+/**
+ * One escalation at a time per problem. Every Escalate run claims the problem before it pages and
+ * keeps the claim alive (a lease) while it runs. A second run for the same problem stands down
+ * (`go: false`) while the holder is alive, so nobody is paged twice. A "wake" run takes over from a
+ * "tell" run (an upgrade must page now). An expired lease (holder died) can be taken: louder, never
+ * quieter.
+ */
+export type EscalationClaim = {
+  go: boolean;
+  /** The run holding the problem after this call. */
+  holder: string;
+};
+
+export interface AccountEscalationApi {
+  /** Claim or refresh. Idempotent for the holder (Workflow step retries). */
+  claimEscalation(problemId: string, runId: string, level: "wake" | "tell", leaseMs: number): Promise<EscalationClaim>;
+  /** Drop the claim if `runId` holds it. Idempotent. */
+  releaseEscalation(problemId: string, runId: string): Promise<void>;
+}
+
 /** Account-wide settings: the time zone people see times in. */
 export interface AccountSettingsApi {
   getSettings(): Promise<AccountSettings>;

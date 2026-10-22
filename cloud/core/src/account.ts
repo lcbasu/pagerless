@@ -5,6 +5,7 @@ import {
   type AccountApi,
   type AccountConnectionsApi,
   AccountError,
+  type AccountEscalationApi,
   type AccountPasskeysApi,
   type AccountProblemsApi,
   type AccountProjectNamesApi,
@@ -32,6 +33,7 @@ import {
   type DeliveryRecord,
   type DiagnoseInput,
   Diagnosis,
+  type EscalationClaim,
   evaluatePolicy,
   type FloorKind,
   type HeartbeatStatus,
@@ -191,6 +193,7 @@ export class AccountDO
     AccountConnectionsApi,
     AccountProblemsApi,
     AccountAlertsApi,
+    AccountEscalationApi,
     AccountSettingsApi,
     AccountProjectNamesApi,
     AccountStatusApi,
@@ -918,6 +921,7 @@ export class AccountDO
       at,
       row.id,
     );
+    if (!isNew) this.maybeRediagnose(row);
     const grouped = groupedMilestone(row.event_count, row.event_count + n);
     if (grouped !== null) this.event_(row.id, "grouped", groupedText(grouped), { at });
     const minute = Math.floor(at / 60_000) * 60_000;
@@ -1008,7 +1012,7 @@ export class AccountDO
       case "question":
         return this.deliverQuestion(row.ref);
       case "diagnose":
-        return this.runDiagnose(row.ref);
+        return this.runDiagnose(row.ref, typeof payload.redo === "string" ? payload.redo : null);
       case "digest":
         return this.startWorkflow("DIGEST", row.workflow_id ?? row.ref, {
           accountId: this.accountId(),
@@ -1053,11 +1057,39 @@ export class AccountDO
     });
   }
 
-  /** Helper diagnosis for an escalated problem. The helper never throws; it returns "unavailable". */
-  private async runDiagnose(problemId: string): Promise<void> {
+  /**
+   * B4 (walkthrough, 22 Oct): a new update went out while a problem was still open after its fix
+   * failed; its errors joined the problem but nobody looked again, so Maya had nothing to tap. When
+   * errors arrive for an open problem whose fixes are all over (failed or done) and an update came
+   * after the last fix, diagnose once more for that update. Once per update. Call inside a transaction.
+   */
+  private maybeRediagnose(row: ProblemRow): void {
+    if (row.state !== "open" || row.diagnosis === null || isPlaceholderDiagnosis(row.diagnosis)) return;
+    const deploy = this.first<{ release: string; at: number }>(
+      "SELECT release, at FROM deploys WHERE project_id = ? ORDER BY at DESC LIMIT 1",
+      row.project_id,
+    );
+    if (!deploy) return;
+    const acts = this.rows<{ state: string; created_at: number }>(
+      "SELECT state, created_at FROM actions WHERE problem_id = ?",
+      row.id,
+    );
+    if (acts.length === 0 || acts.some((a) => a.state !== "failed" && a.state !== "done")) return;
+    if (deploy.at <= Math.max(...acts.map((a) => a.created_at))) return;
+    const key = `rediagnosed:${row.id}:${deploy.release}`;
+    if (this.meta(key) !== null) return;
+    this.setMeta(key, String(this.now()));
+    this.enqueue("diagnose", row.id, null, { problemId: row.id, redo: deploy.release });
+  }
+
+  /**
+   * Helper diagnosis for an escalated problem. The helper never throws; it returns "unavailable".
+   * `redo`: a new update came after the last fix failed (maybeRediagnose); replace the old diagnosis.
+   */
+  private async runDiagnose(problemId: string, redo: string | null = null): Promise<void> {
     const row = this.first<ProblemRow>("SELECT * FROM problems WHERE id = ?", problemId);
     if (!row || row.state === "resolved") return;
-    if (row.diagnosis !== null && !isPlaceholderDiagnosis(row.diagnosis)) return;
+    if (!redo && row.diagnosis !== null && !isPlaceholderDiagnosis(row.diagnosis)) return;
     const helper = this.ai().helper;
     if (!helper) return;
     const p = toProblem(row);
@@ -1074,8 +1106,9 @@ export class AccountDO
     if (!parsed.success) throw new Error("helper returned an invalid diagnosis");
     this.tx(() => {
       const current = this.problemRow(problemId);
-      if (current.diagnosis !== null && !isPlaceholderDiagnosis(current.diagnosis)) return;
-      // A second placeholder never overwrites the first: nothing new to show.
+      if (current.state === "resolved") return;
+      if (!redo && current.diagnosis !== null && !isPlaceholderDiagnosis(current.diagnosis)) return;
+      // A placeholder never overwrites a diagnosis: nothing new to show.
       if (current.diagnosis !== null && parsed.data.model === "none") return;
       this.landDiagnosis(current, parsed.data, "helper");
     });
@@ -1516,6 +1549,38 @@ export class AccountDO
       timeline: await this.problemTimeline(problemId, timelineLimit),
       pagedAt: row.paged_at,
     };
+  }
+
+  /**
+   * One escalation at a time per problem (B1: a failed fix used to start a second run next to the
+   * first, and everyone was paged twice). See AccountEscalationApi for the rules.
+   */
+  async claimEscalation(
+    problemId: string,
+    runId: string,
+    level: "wake" | "tell",
+    leaseMs: number,
+  ): Promise<EscalationClaim> {
+    const key = escalationKey(problemId);
+    return this.tx(() => {
+      const now = this.now();
+      const held = parseClaim(this.meta(key));
+      const lease = Math.max(1_000, Math.min(Math.floor(leaseMs), 7 * 24 * 3600_000));
+      const takes = !held || held.runId === runId || held.until <= now || (level === "wake" && held.level === "tell");
+      if (!takes) return { go: false, holder: held.runId };
+      this.setMeta(key, JSON.stringify({ runId, level, until: now + lease }));
+      if (held && held.runId !== runId) {
+        this.audit_("flow", "escalation.taken_over", { problemId, from: held.runId, to: runId, level });
+      }
+      return { go: true, holder: runId };
+    });
+  }
+
+  async releaseEscalation(problemId: string, runId: string): Promise<void> {
+    const key = escalationKey(problemId);
+    this.tx(() => {
+      if (parseClaim(this.meta(key))?.runId === runId) this.sql.exec("DELETE FROM meta WHERE k = ?", key);
+    });
   }
 
   /**
@@ -2269,6 +2334,23 @@ export class AccountDO
 
   async verifyAudit(): Promise<{ ok: boolean; brokenAt: number | null }> {
     return verifyChain(this.sql);
+  }
+}
+
+type ClaimRow = { runId: string; level: "wake" | "tell"; until: number };
+
+const escalationKey = (problemId: string) => `escalation:${problemId}`;
+
+function parseClaim(raw: string | null): ClaimRow | null {
+  if (!raw) return null;
+  try {
+    const c = JSON.parse(raw) as Partial<ClaimRow>;
+    return typeof c.runId === "string" && typeof c.until === "number" && (c.level === "wake" || c.level === "tell")
+      ? { runId: c.runId, level: c.level, until: c.until }
+      : null;
+  } catch {
+    // An unreadable claim holds nothing: the next run pages.
+    return null;
   }
 }
 
