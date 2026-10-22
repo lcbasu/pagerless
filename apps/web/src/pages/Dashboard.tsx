@@ -151,11 +151,22 @@ export function Home() {
           </section>
         ))
       )}
+      {hiddenThisWeek(total, h.feed.length) > 0 && (
+        // The feed holds the latest problems only; say how many more there are so the count and list agree (G1).
+        <p className="muted" style={{ marginTop: "var(--s3)" }}>
+          {hiddenThisWeek(total, h.feed.length)} more this week · <Link to="/problems">See all</Link>
+        </p>
+      )}
       <p className="h3">
         <Link to="/weekly">Weekly report</Link>
       </p>
     </>
   );
+}
+
+/** Problems counted in the week's total that the feed didn't send (it holds the latest ones only). */
+export function hiddenThisWeek(total: number, inFeed: number): number {
+  return Math.max(0, total - inFeed);
 }
 
 /** How a week row is shown: the server's outcome, except that an open problem needs you (bug a). */

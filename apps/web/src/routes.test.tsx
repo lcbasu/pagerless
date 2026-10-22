@@ -153,6 +153,23 @@ describe("screens with data", () => {
     expect(await screen.findByText("ALL GOOD YOU FIXED 1 TODAY", { selector: ".sr-only" })).toBeInTheDocument();
   });
 
+  it("G1: when the feed holds fewer problems than the week's count, the list ends with 'N more · See all'", async () => {
+    const state = seed();
+    // 152 this week (148 resolved + 4 told); the feed sends 3.
+    renderApp("/home", { mock: { state } });
+    expect(await screen.findByRole("heading", { name: "This week · 152 problems" })).toBeInTheDocument();
+    const more = screen.getByText(/^149 more this week/);
+    expect(within(more).getByRole("link", { name: "See all" })).toHaveAttribute("href", "/problems");
+  });
+
+  it("G1: no 'more' line when the list shows them all", async () => {
+    const state = seed();
+    state.stats = { fixed: 2, told: 1, needed: 0, resolved: 2, fixedByHelper: 2, neededYou: 0 };
+    renderApp("/home", { mock: { state } });
+    expect(await screen.findByRole("heading", { name: "This week · 3 problems" })).toBeInTheDocument();
+    expect(screen.queryByText(/more this week/)).not.toBeInTheDocument();
+  });
+
   it("E1: the top-bar chip is unlit, never ALL GOOD, until the problems are loaded", async () => {
     const server = createMockServer({ now: () => SEED_NOW });
     let release: () => void = () => {};
