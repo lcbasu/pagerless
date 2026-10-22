@@ -82,8 +82,11 @@ export function renderConfig(service, base, ctx, opts = {}) {
   delete c.env;
   delete c.dev;
   c.name = ctx.names[service];
-  c.workers_dev = ctx.workersDev;
-  c.preview_urls = ctx.workersDev;
+  // Only the web app (the one public origin) and the watchdog (Twilio callbacks, operator acks) get a
+  // workers.dev address; api, ingest, core and deliver are reachable only through bindings.
+  const publicWorker = service === "web" || service === "watchdog";
+  c.workers_dev = ctx.workersDev && publicWorker;
+  c.preview_urls = c.workers_dev;
   c.observability = { enabled: true };
 
   const doBinding = (b) => (b.script_name ? { ...b, script_name: ctx.names.core } : b);

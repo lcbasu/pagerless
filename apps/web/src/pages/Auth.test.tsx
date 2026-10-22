@@ -62,3 +62,21 @@ describe("Log in", () => {
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ email: "maya@mayasshop.com", next: "/home" });
   });
 });
+
+describe("Sign-in providers (regression: prod showed Google and GitHub buttons that could only fail)", () => {
+  it("shows only the providers the server is set up for", async () => {
+    renderApp("/signup");
+    expect(await screen.findByRole("button", { name: "Continue with GitHub" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continue with Google" })).toBeInTheDocument();
+  });
+
+  it("with none set up, sign-up and log-in offer only the email link (and passkey)", async () => {
+    const r = renderApp("/signup");
+    r.unmount();
+    const api = { ...r.deps.api, oauthProviders: async () => [] };
+    renderApp("/signup", { deps: { api } });
+    expect(await screen.findByRole("button", { name: "Send me a sign-in link" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Continue with/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("or")).not.toBeInTheDocument();
+  });
+});

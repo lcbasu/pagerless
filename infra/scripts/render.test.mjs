@@ -77,3 +77,8 @@ test("secrets: every one is generated or typed by the operator, and none is also
   }
   assert.ok(SECRETS.core.some((s) => s.name === "SECRETS_MASTER_KEY" && s.by === "generated" && s.bytes === 32));
 });
+
+test("only the web app and the watchdog are public on workers.dev", () => {
+  for (const svc of SERVICES)
+    assert.equal(renderConfig(svc, base(svc), ctx).workers_dev, svc === "web" || svc === "watchdog", svc);
+});

@@ -172,6 +172,11 @@ export function createApi({ fetch: doFetch, base = "" }: ApiOptions) {
         next: safePath(r.next),
       })),
     oauthStartUrl: (provider: "google" | "github") => `${base}/v1/auth/oauth/${provider}/start`,
+    /** Sign-in providers this server is set up for; the pages show only those buttons. */
+    oauthProviders: () =>
+      call("GET", "/v1/auth/oauth/providers", z.object({ providers: z.array(z.enum(["google", "github"])) })).then(
+        (r) => r.providers,
+      ),
     passkeyLoginOptions: () => call("POST", "/v1/auth/passkey/login/options", WebAuthnOptions, {}),
     passkeyLoginVerify: (response: unknown) =>
       call("POST", "/v1/auth/passkey/login/verify", z.object({ ok: z.boolean() }), { response }),

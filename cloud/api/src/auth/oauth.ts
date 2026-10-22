@@ -83,6 +83,13 @@ const redirectUri = (config: Config, id: ProviderId) => `${config.apiOrigin}/v1/
 
 export const oauthAuth = new Hono<AppEnv>();
 
+/** Providers this server can sign in with, so the web shows only working buttons. */
+export function configuredProviders(config: Config): ProviderId[] {
+  return (Object.keys(PROVIDERS) as ProviderId[]).filter((id) => PROVIDERS[id].credentials(config) !== null);
+}
+
+oauthAuth.get("/providers", (c) => c.json({ providers: configuredProviders(c.var.deps.config) }));
+
 oauthAuth.get("/:provider/start", async (c) => {
   const [id, p, creds] = providerOf(c);
   const { directory, random, now, config } = c.var.deps;

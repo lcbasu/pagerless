@@ -109,6 +109,7 @@ export function createMockServer(opts: MockOptions = {}) {
         return json({ user: { id: "usr_maya", email: state.me.person.email }, isNew: false, next: "/home" });
       },
     ],
+    ["GET", "/v1/auth/oauth/providers", () => json({ providers: ["google", "github"] })],
     [
       "POST",
       "/v1/auth/email",

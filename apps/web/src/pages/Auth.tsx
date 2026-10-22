@@ -2,7 +2,7 @@ import { type FormEvent, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { Lcd } from "../components/Lcd";
 import { ErrorNote } from "../components/Shell";
-import { useDeps } from "../context";
+import { useDeps, useResource } from "../context";
 import { PasskeyCancelled } from "../lib/passkey";
 import { TopBar } from "./Landing";
 
@@ -54,8 +54,30 @@ function EmailLinkForm({ next }: { next?: string }) {
   );
 }
 
-export function Signup() {
+const PROVIDER_LABEL = { google: "Google", github: "GitHub" } as const;
+
+/**
+ * "Continue with Google / GitHub", only for providers this server is set up for. While loading or if
+ * the list can't be read, nothing: a button that can only fail is worse than none.
+ */
+function ProviderButtons({ divider }: { divider?: boolean }) {
   const { api, redirect } = useDeps();
+  const providers = useResource((a) => a.oauthProviders());
+  const list = providers.status === "ok" ? providers.data : [];
+  if (list.length === 0) return null;
+  return (
+    <>
+      {list.map((p) => (
+        <button key={p} type="button" className="btn alt wide" onClick={() => redirect(api.oauthStartUrl(p))}>
+          Continue with {PROVIDER_LABEL[p]}
+        </button>
+      ))}
+      {divider && <div className="or">or</div>}
+    </>
+  );
+}
+
+export function Signup() {
   return (
     <>
       <title>Create your account · Pagerless</title>
@@ -63,13 +85,7 @@ export function Signup() {
       <main id="main" className="center">
         <div className="win auth">
           <h1 className="h2">Create your account</h1>
-          <button type="button" className="btn alt wide" onClick={() => redirect(api.oauthStartUrl("google"))}>
-            Continue with Google
-          </button>
-          <button type="button" className="btn alt wide" onClick={() => redirect(api.oauthStartUrl("github"))}>
-            Continue with GitHub
-          </button>
-          <div className="or">or</div>
+          <ProviderButtons divider />
           <EmailLinkForm />
           <p className="note">We'll ask you to save a passkey after this.</p>
           <p className="note">
@@ -82,7 +98,7 @@ export function Signup() {
 }
 
 export function Login() {
-  const { api, passkey, redirect } = useDeps();
+  const { api, passkey } = useDeps();
   const navigate = useNavigate();
   const location = useLocation();
   const from = (location.state as { from?: string } | null)?.from ?? "/home";
@@ -120,14 +136,12 @@ export function Login() {
           {error &&
             (error instanceof PasskeyCancelled ? (
               <p className="err" role="alert">
-                Face ID was cancelled. Try again, or use Google or an email link.
+                Face ID was cancelled. Try again, or use an email link.
               </p>
             ) : (
               <ErrorNote error={error} />
             ))}
-          <button type="button" className="btn alt wide" onClick={() => redirect(api.oauthStartUrl("google"))}>
-            Continue with Google
-          </button>
+          <ProviderButtons />
           {byEmail ? (
             <EmailLinkForm next={from} />
           ) : (
@@ -135,7 +149,7 @@ export function Login() {
               Email me a sign-in link
             </button>
           )}
-          <p className="note">No passkey on this device? Use Google or an email link. No passwords to forget.</p>
+          <p className="note">No passkey on this device? Use an email link. No passwords to forget.</p>
           <p className="note">
             New here? <Link to="/signup">Create an account</Link>
           </p>
