@@ -247,7 +247,7 @@ const TERMS: Term[] = [
     slug: "opentelemetry",
     term: "OpenTelemetry",
     def: "A vendor-neutral standard and set of SDKs for producing logs, metrics and traces, sent over the OTLP protocol.",
-    inPagerless: "Accepted as OTLP/HTTP JSON. See [OpenTelemetry](/docs/opentelemetry).",
+    inPagerless: "Accepted as OTLP over HTTP, protobuf or JSON. See [OpenTelemetry](/docs/opentelemetry).",
     see: ["observability"],
   },
 ];

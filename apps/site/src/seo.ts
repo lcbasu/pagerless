@@ -69,6 +69,8 @@ export function softwareApplication(): object {
       "One-tap undo of a bad deploy on 20+ hosts",
       "Scheduled job (cron) check-ins",
       "AWS CloudWatch alarms over SNS",
+      "Alerts from Prometheus Alertmanager, Grafana, Datadog, New Relic, Sentry, Stripe, GitHub Actions and more",
+      "SDKs for JavaScript, Go and Python, plus OpenTelemetry",
       "MCP server for AI coding agents",
     ],
   };
@@ -215,7 +217,8 @@ export const LLMS_FACTS = [
   "Four signals can never be played down by the AI: app silent (no heartbeat for 5 minutes), crash loop, a burst of HTTP 5xx errors, and payments failing. These always wake someone.",
   "Alerts go to the Pagerless iPhone app, Slack, Telegram, email, a signed webhook, and phone calls through the customer's own Twilio account (never marked up). There is no SMS channel and no Android app yet.",
   "An AI helper (Claude) explains what broke and why in plain words and proposes a fix. Pagerless can itself undo a bad deploy, restart or add capacity on hosts such as Vercel, Netlify, Cloudflare, Railway, Render, Fly.io, Heroku, AWS (ECS, Lambda, Amplify), Google Cloud Run and Azure. Risky fixes wait for a Face ID or passkey approval.",
-  'Setup: run `npx pagerless connect` in the repo, or `npm i pagerless` and `import "pagerless/auto"` first in a Node app. Go: `go get github.com/lcbasu/pagerless-go`. Any language: the HTTP events API or OpenTelemetry (OTLP/HTTP JSON).',
+  "Setup: run `npx pagerless connect` in the repo. SDKs: JavaScript/TypeScript (`npm i pagerless`; Node, Next.js, Nuxt, SvelteKit, Astro, Remix, NestJS, Express, Fastify, Koa, Hono, tRPC, Bun, Deno, Workers, Electron, React Native), Go (`github.com/lcbasu/pagerless-go`, with Gin, Echo, Fiber, chi, gRPC and Temporal adapters) and Python (Django, Flask, FastAPI, Celery, AWS Lambda). Any language: the HTTP events API or OpenTelemetry (OTLP over HTTP).",
+  "Alert sources: Prometheus Alertmanager, Grafana, Datadog, New Relic, Google Cloud Monitoring, Azure Monitor, Sentry, Better Stack, UptimeRobot, Pingdom, Checkly, Stripe (failed payments), GitHub Actions and any JSON webhook, plus AWS CloudWatch alarms over SNS.",
   "Also watches scheduled jobs (cron check-ins) and AWS CloudWatch alarms delivered over SNS.",
   "Pricing: Free covers you plus one backup person and 3 apps, with no card. A Team plan for more people is planned, priced per alert sent with no per-seat price; upgrades are not open yet.",
   "AI coding agents can work problems through the Pagerless MCP server at https://app.pagerless.dev/mcp (tools: problem_list, problem_get, action_propose, action_status, action_report, human_ask, human_answer_get, verify, problem_resolve).",

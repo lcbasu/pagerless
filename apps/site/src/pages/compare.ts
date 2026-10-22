@@ -146,7 +146,7 @@ const RIVALS: Rival[] = [
       "You want phone calls without a paid responder license (calls bill on your own Twilio).",
     ],
     migrate: [
-      "Keep Better Stack uptime checks if you like them.",
+      "Keep Better Stack uptime checks if you like them, and point a [Better Stack webhook](/integrations/better-stack) at Pagerless.",
       "Add Pagerless to the app with `npx pagerless connect` for in-app errors and floors.",
       "Move phone paging to Pagerless.",
     ],
@@ -238,7 +238,7 @@ const RIVALS: Rival[] = [
     ],
     migrate: [
       "Run `npx pagerless connect` in each repo.",
-      "Alerts that exist only in Grafana can stay in Grafana Cloud IRM, or be relayed as custom events through the [events API](/docs/events-api).",
+      "Point a Grafana webhook contact point at Pagerless: firing alerts open problems, resolved ones close them. See [Grafana](/integrations/grafana).",
       "Set the escalation order and turn off the old OnCall.",
     ],
     sources: [
@@ -359,7 +359,7 @@ const RIVALS: Rival[] = [
       "Use both: keep Sentry for debugging, let Pagerless decide who to wake.",
     ],
     migrate: [
-      "Keep Sentry.",
+      "Keep Sentry, and send its alerts to Pagerless with an [internal integration](/integrations/sentry): fatal errors wake, resolved issues close the problem.",
       "Add Pagerless with `npx pagerless connect` for floors, phone calls and one-tap undo.",
       "Turn down Sentry's email alerts so you aren't told twice.",
     ],

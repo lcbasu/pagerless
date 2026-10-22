@@ -184,22 +184,18 @@ const docs: Page[] = [
         caption: "Detected in your repo",
         head: ["Stack", "Found by", "Change it makes"],
         rows: [
-          ["Next.js", "`next` in package.json", "Adds `instrumentation.ts` that loads `pagerless/auto`"],
           [
-            "Node servers",
-            "express, fastify, koa, @hono/node-server, @nestjs/core",
-            '`import "pagerless/auto"` at the top of the entry',
+            "JavaScript frameworks",
+            "Next.js, Nuxt, SvelteKit, Astro, Remix, React Router (Shopify apps too), NestJS, Express, Fastify, Koa, Hono, tRPC",
+            "Adds that framework's Pagerless hook (see its [integration page](/integrations))",
           ],
-          [
-            "Remix / React Router",
-            "react-router or @remix-run (Shopify apps too)",
-            '`import "pagerless/auto"` in the server entry',
-          ],
+          ["Mobile and desktop", "Expo, React Native, Electron", "Adds the Pagerless init for that runtime"],
           [
             "Vite single-page apps",
             "react, vue, svelte, solid-js or preact with Vite",
             "Browser init with `VITE_PAGERLESS_KEY`",
           ],
+          ["Deno", "deno.json", '`import "npm:pagerless@^0.2.0/auto"`'],
           ["Cloudflare Workers", "wrangler.toml / .json / .jsonc with `main`", "`export default withPagerless(...)`"],
           [
             "Cloudflare Pages",
@@ -208,8 +204,8 @@ const docs: Page[] = [
           ],
           [
             "Go",
-            "each `func main` run by a Dockerfile",
-            "`pagerless.Init`, `defer pagerless.Close`, `pagerless.Middleware(h)`",
+            "each `func main` run by a Dockerfile; Gin, Echo, Fiber, chi, gorilla/mux, gRPC, Temporal",
+            "`pagerless.Init`, `defer pagerless.Close`, and that framework's adapter or `pagerless.Middleware(h)`",
           ],
           [
             "AWS (Terraform)",
@@ -217,6 +213,12 @@ const docs: Page[] = [
             "SNS subscription to Pagerless, ECS key from SSM",
           ],
           ["Scheduled jobs", "Wrangler crons, EventBridge, AWS Scheduler, Temporal", "A check-in line per job"],
+          [
+            "Other monitoring tools",
+            "Alertmanager (incl. AlertmanagerConfig), Grafana provisioning or Terraform, Datadog Terraform, Sentry",
+            "Prints the receiver, contact point or webhook to add; for tools set up in their own UI, points you to the URL in the app",
+          ],
+          ["Python", "Lambda runtimes in Terraform", "Nothing yet: add the [Python SDK](/integrations/python) by hand"],
         ],
       },
       { t: "h2", text: "Flags" },
@@ -431,8 +433,12 @@ const docs: Page[] = [
           ["`POST /v1/heartbeat`", '`{"service", "env", "release"}` or `?service=`'],
           ["`POST /v1/checkins/<job>`", "Empty means ok. See [check-ins](/docs/check-ins)."],
           [
-            "`POST /v1/otlp/v1/logs`, `/v1/otlp/v1/traces`",
-            "OTLP/HTTP JSON. See [OpenTelemetry](/docs/opentelemetry).",
+            "`POST /v1/otlp/v1/logs`, `/v1/otlp/v1/traces`, `/v1/otlp/v1/metrics`",
+            "OTLP over HTTP, protobuf or JSON. See [OpenTelemetry](/docs/opentelemetry).",
+          ],
+          [
+            "`POST /v1/hooks/<tool>/<key>`",
+            "Alerts from 14 monitoring tools. See [alert sources](/integrations#alert-sources).",
           ],
           ["`POST /v1/aws/sns`", "SNS notifications. See [CloudWatch](/integrations/aws-cloudwatch)."],
         ],
@@ -540,15 +546,15 @@ await monitor("nightly-backup", { cron: "30 3 * * *", tz: "America/New_York" }, 
   {
     path: "/docs/opentelemetry",
     family: "docs",
-    title: "Send OpenTelemetry logs and traces to Pagerless",
+    title: "Send OpenTelemetry logs, traces and metrics to Pagerless",
     description:
-      "Pagerless accepts OTLP over HTTP with JSON encoding. Point an exporter or an OpenTelemetry Collector at events.pagerless.dev to alert from any language.",
+      "Pagerless accepts OTLP over HTTP, protobuf or JSON. Point any OpenTelemetry exporter or Collector at events.pagerless.dev to alert from any language.",
     h1: "OpenTelemetry",
     eyebrow: "Docs · Any language",
-    lede: "No SDK for your language? If it speaks OpenTelemetry, Pagerless can listen: OTLP over HTTP, JSON encoding.",
+    lede: "No SDK for your language? If it speaks OpenTelemetry, Pagerless can listen: OTLP over HTTP, protobuf or JSON.",
     updated: U,
     kind: "TechArticle",
-    summary: "OTLP/HTTP JSON endpoint for logs and traces; Collector config.",
+    summary: "OTLP over HTTP (protobuf or JSON) for logs, traces and HTTP metrics; Collector config.",
     related: ["/docs/events-api", "/integrations/python", "/integrations/opentelemetry"],
     blocks: [
       { t: "h2", text: "What counts as a problem" },
@@ -557,6 +563,7 @@ await monitor("nightly-backup", { cron: "30 3 * * *", tz: "America/New_York" }, 
         items: [
           "Logs with severity ERROR or higher.",
           "Traces with an `exception` span event, or a SERVER span that answered 5xx.",
+          "Metrics: `http.server.request.duration` (or `http.server.duration`) histograms with delta temporality become request counts per route and status, so the 5xx floor works. Cumulative points are skipped.",
         ],
       },
       { t: "h2", text: "Exporter settings" },
@@ -564,12 +571,13 @@ await monitor("nightly-backup", { cron: "30 3 * * *", tz: "America/New_York" }, 
         t: "code",
         lang: "bash",
         code: `OTEL_EXPORTER_OTLP_ENDPOINT=${SITE.events}/v1/otlp
-OTEL_EXPORTER_OTLP_PROTOCOL=http/json
-OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer pl_live_..."`,
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer pl_live_..."
+OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=delta`,
       },
       {
         t: "p",
-        text: "Protobuf is not accepted yet: a protobuf request gets `415` with a message to switch to `http/json`. Many language SDKs only export protobuf; in that case run an OpenTelemetry Collector in between.",
+        text: "`http/json` works too, gzip-compressed or not. gRPC is not accepted: use OTLP over HTTP. Paths: `/v1/otlp/v1/logs`, `/v1/otlp/v1/traces`, `/v1/otlp/v1/metrics`. A partly bad batch returns 200 with partial-success counts.",
       },
       { t: "h2", text: "Through an OpenTelemetry Collector" },
       {
@@ -584,7 +592,6 @@ OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer pl_live_..."`,
 exporters:
   otlphttp/pagerless:
     endpoint: ${SITE.events}/v1/otlp
-    encoding: json
     headers:
       Authorization: "Bearer \${env:PAGERLESS_KEY}"
 service:

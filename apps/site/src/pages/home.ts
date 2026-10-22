@@ -109,7 +109,7 @@ export const home: Page = {
     },
     {
       t: "p",
-      text: "[See all integrations](/integrations): Node, Go, Workers, Vercel, Netlify, Railway, Render, Fly.io, Heroku, AWS, Google Cloud Run, Azure, OpenTelemetry and more.",
+      text: "[See all integrations](/integrations): Node, Python, Go, Next.js, Django, Workers, Vercel, Railway, Render, Fly.io, AWS, Sentry, Datadog, Grafana, Stripe, OpenTelemetry and more.",
     },
     { t: "h2", text: "Pricing" },
     {

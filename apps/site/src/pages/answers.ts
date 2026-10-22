@@ -163,7 +163,12 @@ init({ key: import.meta.env.VITE_PAGERLESS_KEY, service: "web" });`,
     description:
       "How to get a phone alert when Stripe payments fail: Pagerless treats failing payments as a floor that always wakes someone, with the cause and the fix.",
     pager: ["PAYMENTS DOWN", "STRIPE 5XX: 14"],
-    more: [{ t: "p", text: "Details: [payments down alerts](/solutions/payments-down-alerts)." }],
+    more: [
+      {
+        t: "p",
+        text: "No SDK? Point a [Stripe webhook](/integrations/stripe) at Pagerless instead: several failed payments within 5 minutes wake someone. Details: [payments down alerts](/solutions/payments-down-alerts).",
+      },
+    ],
     related: ["/solutions/payments-down-alerts", "/docs/levels"],
   },
   {
@@ -268,7 +273,12 @@ init({ key: import.meta.env.VITE_PAGERLESS_KEY, service: "web" });`,
     title: "Sentry or an on-call tool: which do you need?",
     description:
       "Sentry vs on-call tools like PagerDuty or Pagerless: error tracking versus waking a person, what each does, and when to use both together.",
-    more: [{ t: "p", text: "Compare: [Pagerless vs Sentry alerts](/vs/sentry)." }],
+    more: [
+      {
+        t: "p",
+        text: "You can also send Sentry's alerts into Pagerless: [Sentry to Pagerless](/integrations/sentry). Compare: [Pagerless vs Sentry alerts](/vs/sentry).",
+      },
+    ],
     related: ["/vs/sentry", "/answers/uptime-vs-error-alerting"],
   },
   {

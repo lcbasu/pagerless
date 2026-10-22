@@ -1,6 +1,8 @@
 import type { Block, Page, Tone } from "../model.ts";
-import { SITE } from "../site.ts";
+import { older, RELEASED, SITE } from "../site.ts";
 import { CURL_EVENT } from "./docs.ts";
+import { HOOK_CARDS, hookPages } from "./hooks.ts";
+import { type Fw, GO_FWS, JS_FWS, PY_FWS, PYTHON_CATCHES, PYTHON_NOTE, PYTHON_SETUP } from "./sdk.ts";
 
 /**
  * One page per language, framework, host and alert source Pagerless supports. Every setup line is the
@@ -52,7 +54,7 @@ const LANGS: Lang[] = [
     title: "Node.js error alerts and on-call with Pagerless",
     description:
       "Add on-call alerting to any Node.js app with one import: crashes, 5xx, failing Stripe or OpenAI calls and silence, with a phone call when it matters.",
-    lede: "One import at the top of your entry file. Works with Express, Fastify, Koa, Hono on Node, NestJS and plain node:http.",
+    lede: "One import at the top of your entry file covers any Node server. Framework hooks add the errors your framework catches itself.",
     pager: ["API: 5XX BURST", "CAUSE: 2:51 DEPLOY"],
     setup: [
       install,
@@ -65,6 +67,15 @@ const LANGS: Lang[] = [
     ],
     catches: NODE_CATCHES,
     extra: [
+      { t: "h2", text: "Framework hooks" },
+      {
+        t: "cards",
+        items: JS_FWS.filter((f) => f.slug !== "vite" && f.slug !== "react").map((f) => ({
+          href: `/integrations/${f.slug}`,
+          title: f.name,
+          text: f.lede.split(". ")[0] ?? f.lede,
+        })),
+      },
       { t: "h2", text: "Report things yourself" },
       {
         t: "code",
@@ -113,7 +124,7 @@ event({ title: "Refund queue backed up", severity: "tell" });`,
     lede: "Standard library only. Init, defer Close, wrap your handler.",
     pager: ["ORDERS: PANIC", "GET /ORDERS/{ID}"],
     setup: [
-      { t: "code", lang: "bash", code: "go get github.com/lcbasu/pagerless-go@v0.1.0" },
+      { t: "code", lang: "bash", code: "go get github.com/lcbasu/pagerless-go@v0.2.0" },
       {
         t: "code",
         lang: "go",
@@ -147,9 +158,14 @@ func main() {
         lang: "go",
         code: `err := pagerless.Monitor(ctx, "nightly-backup", pagerless.Schedule{Cron: "30 3 * * *"}, backup)`,
       },
+      { t: "h2", text: "Framework adapters" },
       {
         t: "p",
-        text: "Go 1.24 or newer. `npx pagerless connect` can add all of this to each `func main` your Dockerfiles run. Using Gin, Echo or Chi? See [Gin](/integrations/gin).",
+        text: "Each is its own module, so the core stays dependency-free: [Gin](/integrations/gin), [Echo](/integrations/echo), [Fiber](/integrations/fiber), [chi and gorilla/mux](/integrations/chi), [gRPC](/integrations/grpc) and [Temporal](/integrations/temporal). Structured logs: `slog.SetDefault(slog.New(pagerless.SlogHandler(slog.NewJSONHandler(os.Stderr, nil))))` reports Error and above.",
+      },
+      {
+        t: "p",
+        text: "Go 1.24 or newer. `npx pagerless connect` adds all of this to each `func main` your Dockerfiles run, and wires the adapter for the framework it finds.",
       },
     ],
     faq: [
@@ -168,55 +184,22 @@ func main() {
     slug: "python",
     name: "Python",
     eyebrow: "Integrations · Language",
-    title: "Python app alerts with Pagerless (HTTP or OpenTelemetry)",
+    title: "Python error alerts and on-call with Pagerless",
     description:
-      "No Python SDK yet: send errors from Django, Flask or FastAPI to Pagerless with a small HTTP call or an OpenTelemetry Collector, and get called when it breaks.",
-    lede: "No Python SDK yet. Two honest ways in today: a ten-line HTTP reporter, or OpenTelemetry through a Collector.",
+      "On-call alerting for Python: Django, Flask, FastAPI, Celery, AWS Lambda and logging, standard library only, with a phone call only when it matters.",
+    lede: "One package, standard library only. Django, Flask, FastAPI and any ASGI or WSGI app, Celery, AWS Lambda and logging.",
     pager: ["WORKER: KEYERROR", "12 IN 5 MIN"],
-    setup: [
-      {
-        t: "code",
-        label: "report.py",
-        lang: "python",
-        code: `import os, time, uuid, traceback, requests
-
-def report(exc: BaseException, service="api", route=None):
-    requests.post(
-        "${SITE.events}/v1/events",
-        headers={"Authorization": f"Bearer {os.environ['PAGERLESS_KEY']}"},
-        json={"events": [{
-            "v": 1, "id": uuid.uuid4().hex, "type": "error",
-            "ts": int(time.time() * 1000), "service": service, "route": route,
-            "error": {"type": type(exc).__name__, "message": str(exc),
-                      "stack": "".join(traceback.format_exception(exc))},
-        }]},
-        timeout=3,
-    )`,
-      },
-      {
-        t: "p",
-        text: "Call `report(e)` from your framework's error handler (Django middleware, Flask `errorhandler`, FastAPI exception handler). Send a heartbeat from a timer with `POST /v1/heartbeat?service=api` so a dead app wakes you.",
-      },
-    ],
-    catches: [
-      "Whatever you report: exceptions with type, message and stack, grouped into problems by Pagerless.",
-      "App silence, if you send heartbeats.",
-      "AWS Lambda errors through [CloudWatch alarms](/integrations/aws-cloudwatch), with no code at all.",
-    ],
-    extra: [
-      { t: "h2", text: "Or use OpenTelemetry" },
-      {
-        t: "p",
-        text: "The Python OpenTelemetry exporter sends protobuf, and Pagerless accepts OTLP as JSON today, so run an [OpenTelemetry Collector](/docs/opentelemetry) with the `otlphttp` exporter set to `encoding: json`.",
-      },
-    ],
+    setup: PYTHON_SETUP,
+    catches: PYTHON_CATCHES,
+    extra: [{ t: "p", text: PYTHON_NOTE }],
     faq: [
       {
-        q: "Is a Python SDK coming?",
-        a: "It is being built. Until it ships, the HTTP reporter above is the supported way and keeps working afterwards.",
+        q: "Which frameworks?",
+        a: "[Django](/integrations/django), [Flask](/integrations/flask), [FastAPI and Starlette](/integrations/fastapi) (any ASGI app), any WSGI app, [Celery](/integrations/celery), AWS Lambda and the logging module.",
       },
+      { q: "Does it add dependencies?", a: "No. It is standard library only, Python 3.9 or newer." },
     ],
-    related: ["/docs/events-api", "/docs/opentelemetry", "/integrations/aws-lambda"],
+    related: ["/integrations/django", "/integrations/fastapi", "/integrations/celery"],
   },
   {
     slug: "curl",
@@ -259,28 +242,29 @@ def report(exc: BaseException, service="api", route=None):
     slug: "opentelemetry",
     name: "OpenTelemetry",
     eyebrow: "Integrations · Standard",
-    title: "OpenTelemetry alerting: OTLP logs and traces to Pagerless",
+    title: "OpenTelemetry alerting: OTLP logs, traces, metrics",
     description:
-      "Turn OpenTelemetry logs and traces into on-call alerts. Pagerless accepts OTLP/HTTP JSON directly or through an OpenTelemetry Collector.",
-    lede: "Errors in your OTLP logs and traces become Pagerless problems: grouped, explained and routed to the right person.",
+      "Turn OpenTelemetry logs, traces and HTTP metrics into on-call alerts. Pagerless accepts OTLP over HTTP, protobuf or JSON, from any SDK or Collector.",
+    lede: "Errors in your OTLP logs and traces become Pagerless problems: grouped, explained and routed to the right person. Any OpenTelemetry SDK, protobuf or JSON.",
     pager: ["SPAN EXCEPTION", "CHECKOUT-SVC"],
     setup: [
       {
         t: "code",
         lang: "bash",
         code: `OTEL_EXPORTER_OTLP_ENDPOINT=${SITE.events}/v1/otlp
-OTEL_EXPORTER_OTLP_PROTOCOL=http/json
-OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer pl_live_..."`,
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer pl_live_..."
+OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=delta`,
       },
       {
         t: "p",
-        text: "Exporters that only speak protobuf: put a Collector in between. [Collector config](/docs/opentelemetry).",
+        text: "`http/json` works too, and gzip. gRPC is not accepted; use OTLP over HTTP. More: [OpenTelemetry docs](/docs/opentelemetry).",
       },
     ],
     catches: [
       "Log records with severity ERROR or higher.",
-      "Spans with an `exception` event.",
-      "SERVER spans that answered 5xx.",
+      "Spans with an `exception` event, and SERVER spans that answered 5xx.",
+      "HTTP server request-duration histograms (delta temporality), as request counts per route and status, so the 5xx floor works.",
     ],
     faq: [
       {
@@ -311,6 +295,7 @@ init({ key: import.meta.env.VITE_PAGERLESS_KEY, service: "dashboard" });`,
     ],
     catches: [
       "Uncaught errors and unhandled promise rejections from `window`, with the page path as the route.",
+      "Failing fetch calls (5xx, 429, network errors; not aborts or offline), from pagerless 0.2.0.",
       "Sent when the tab is hidden, so nothing is lost on close.",
       'Cross-origin "Script error." and browser-extension errors are ignored.',
     ],
@@ -327,317 +312,6 @@ init({ key: import.meta.env.VITE_PAGERLESS_KEY, service: "dashboard" });`,
       },
     ],
     related: ["/integrations/vite", "/integrations/nextjs", "/docs/levels"],
-  },
-];
-
-type Fw = {
-  slug: string;
-  name: string;
-  lang: "node" | "go";
-  title: string;
-  description: string;
-  lede: string;
-  pager: [string, string];
-  setup: Block[];
-  catches: string[];
-  notes?: Block[];
-  faq: { q: string; a: string }[];
-  related: string[];
-};
-
-const FWS: Fw[] = [
-  {
-    slug: "nextjs",
-    name: "Next.js",
-    lang: "node",
-    title: "Next.js error alerts and on-call with Pagerless",
-    description:
-      "On-call alerting for Next.js with one instrumentation file: server errors, 5xx bursts, failing Stripe calls and silence, plus one-tap rollback on Vercel.",
-    lede: "One instrumentation file for the Node runtime, one wrapper for Edge route handlers.",
-    pager: ["CHECKOUT 5XX BURST", "ROLL BACK VERCEL?"],
-    setup: [
-      install,
-      {
-        t: "code",
-        label: "instrumentation.ts",
-        lang: "ts",
-        code: `export async function register() {
-  if (process.env.NEXT_RUNTIME === "nodejs") await import("pagerless/auto");
-}`,
-      },
-      { t: "p", text: "Edge runtime route handlers: wrap them." },
-      {
-        t: "code",
-        label: "app/api/hello/route.ts",
-        lang: "ts",
-        code: `import { withPagerless } from "pagerless";
-
-export const runtime = "edge";
-export const GET = withPagerless(async () => Response.json({ ok: true }));`,
-      },
-      keyLine("in Vercel (`vercel env add PAGERLESS_KEY production`) or your host"),
-    ],
-    catches: NODE_CATCHES,
-    notes: [
-      {
-        t: "p",
-        text: "`npx pagerless connect` writes the instrumentation file for you when it finds `next` in package.json.",
-      },
-    ],
-    faq: [
-      {
-        q: "Does it catch errors in React components?",
-        a: "Server-side errors, yes. For errors in the browser, add [pagerless/browser](/integrations/browser) to a client component.",
-      },
-      {
-        q: "Can Pagerless roll back a bad Next.js deploy?",
-        a: "On Vercel and Netlify, yes: it rolls back to the previous deployment after your approval. See [Next.js on Vercel](/integrations/nextjs-vercel).",
-      },
-    ],
-    related: ["/integrations/nextjs-vercel", "/integrations/vercel", "/integrations/browser"],
-  },
-  {
-    slug: "express",
-    name: "Express",
-    lang: "node",
-    title: "Express error alerts and on-call with Pagerless",
-    description:
-      "On-call alerting for Express apps with one import: crashes, 5xx per route, failing payment and AI API calls, and a phone call when the app goes silent.",
-    lede: "One import, first line. Routes are grouped by Express's own route pattern, so `/orders/:id` is one route, not thousands.",
-    pager: ["POST /ORDERS 5XX", "12% OF REQUESTS"],
-    setup: [
-      install,
-      {
-        t: "code",
-        lang: "js",
-        code: `import "pagerless/auto"; // before express is imported
-import express from "express";
-
-const app = express();`,
-      },
-      keyLine("in your host's environment"),
-    ],
-    catches: NODE_CATCHES,
-    faq: [
-      {
-        q: "Do I need error middleware?",
-        a: "No. Errors that reach Express's default handler show up as 5xx for that route. Use `capture(err)` to add context to an error you handle yourself.",
-      },
-    ],
-    related: ["/integrations/nodejs", "/integrations/railway", "/integrations/render"],
-  },
-  {
-    slug: "fastify",
-    name: "Fastify",
-    lang: "node",
-    title: "Fastify error alerts and on-call with Pagerless",
-    description:
-      "On-call alerting for Fastify servers: one import catches crashes, 5xx per route and failing outbound calls, and wakes you when it matters.",
-    lede: "One import before Fastify starts. Status and latency come from Node's HTTP diagnostics, so no plugin is needed.",
-    pager: ["FASTIFY CRASH LOOP", "3 RESTARTS"],
-    setup: [
-      install,
-      {
-        t: "code",
-        lang: "js",
-        code: `import "pagerless/auto";
-import Fastify from "fastify";`,
-      },
-      keyLine("in your host's environment"),
-    ],
-    catches: NODE_CATCHES,
-    faq: [
-      {
-        q: "Is there a Fastify plugin?",
-        a: "No plugin is needed: the SDK listens to Node's own HTTP diagnostics channels, which Fastify uses.",
-      },
-    ],
-    related: ["/integrations/nodejs", "/integrations/fly-io", "/integrations/render"],
-  },
-  {
-    slug: "hono",
-    name: "Hono",
-    lang: "node",
-    title: "Hono error alerts on Node and Cloudflare Workers",
-    description:
-      "On-call alerting for Hono apps: wrap the app on Cloudflare Workers, or import pagerless/auto on Node. Errors, 5xx and silence, with rollback on Workers.",
-    lede: "On Workers, wrap the app's fetch. On Node (@hono/node-server), one import.",
-    pager: ["HONO API 5XX", "UNDO VERSION 3:02?"],
-    setup: [
-      install,
-      {
-        t: "code",
-        label: "Cloudflare Workers",
-        lang: "ts",
-        code: `import { Hono } from "hono";
-import { withPagerless } from "pagerless";
-
-const app = new Hono();
-app.get("/", (c) => c.text("ok"));
-
-export default withPagerless({ fetch: app.fetch });`,
-      },
-      {
-        t: "code",
-        label: "Node",
-        lang: "ts",
-        code: `import "pagerless/auto";
-import { serve } from "@hono/node-server";`,
-      },
-    ],
-    catches: EDGE_CATCHES,
-    faq: [
-      {
-        q: "Where does the key go on Workers?",
-        a: "`npx wrangler secret put PAGERLESS_KEY`. The SDK reads it from the Worker's env.",
-      },
-    ],
-    related: ["/integrations/cloudflare-workers", "/integrations/nodejs"],
-  },
-  {
-    slug: "koa",
-    name: "Koa",
-    lang: "node",
-    title: "Koa error alerts and on-call with Pagerless",
-    description:
-      "On-call alerting for Koa apps: one import catches crashes, 5xx per route, failing outbound calls and silence. Phone call only when it matters.",
-    lede: "One import before Koa is loaded.",
-    pager: ["KOA: TIMEOUTS", "PAYMENTS CALLS FAIL"],
-    setup: [
-      install,
-      {
-        t: "code",
-        lang: "js",
-        code: `import "pagerless/auto";
-import Koa from "koa";`,
-      },
-      keyLine("in your host's environment"),
-    ],
-    catches: NODE_CATCHES,
-    faq: [
-      {
-        q: "Are routes grouped?",
-        a: 'By path as Node sees it. Report a pattern yourself with `capture(err, { route: "GET /users/:id" })` for finer grouping.',
-      },
-    ],
-    related: ["/integrations/nodejs", "/integrations/express"],
-  },
-  {
-    slug: "nestjs",
-    name: "NestJS",
-    lang: "node",
-    title: "NestJS error alerts and on-call with Pagerless",
-    description:
-      "Add on-call alerting to a NestJS app with one import in main.ts: crashes, 5xx, failing outbound calls and silence, with a call when it matters.",
-    lede: "One import at the top of `main.ts`.",
-    pager: ["NEST API SILENT", "NO HEARTBEAT 5 MIN"],
-    setup: [
-      install,
-      {
-        t: "code",
-        label: "main.ts",
-        lang: "ts",
-        code: `import "pagerless/auto";
-import { NestFactory } from "@nestjs/core";`,
-      },
-      keyLine("in your host's environment"),
-    ],
-    catches: NODE_CATCHES,
-    faq: [
-      {
-        q: "Exceptions caught by Nest filters?",
-        a: "They become 5xx responses, which Pagerless counts per route. Call `capture(err)` inside a filter to keep the stack.",
-      },
-    ],
-    related: ["/integrations/nodejs", "/integrations/aws-ecs"],
-  },
-  {
-    slug: "remix",
-    name: "Remix and React Router",
-    lang: "node",
-    title: "Remix and React Router error alerts with Pagerless",
-    description:
-      "On-call alerting for Remix and React Router apps, including Shopify apps: one import in the server entry catches errors, 5xx and failing calls.",
-    lede: "One import in the server entry. Shopify apps built on the Remix or React Router template work the same way.",
-    pager: ["SHOP APP 5XX", "WEBHOOKS FAILING"],
-    setup: [
-      install,
-      { t: "code", label: "app/entry.server.tsx", lang: "ts", code: `import "pagerless/auto";` },
-      keyLine("in your host's environment"),
-    ],
-    catches: NODE_CATCHES,
-    faq: [
-      {
-        q: "Does connect recognise Shopify apps?",
-        a: "Yes. When it finds `@shopify/shopify-app-*` it labels the service a Shopify app and makes the same change.",
-      },
-    ],
-    related: ["/solutions/shopify-apps", "/integrations/nodejs"],
-  },
-  {
-    slug: "vite",
-    name: "Vite (React, Vue, Svelte)",
-    lang: "node",
-    title: "Vite app error alerts: React, Vue, Svelte, Solid",
-    description:
-      "Catch frontend errors in Vite single-page apps built with React, Vue, Svelte, Solid or Preact and route them to the right person with Pagerless.",
-    lede: "For single-page apps built with Vite. The key comes from `VITE_PAGERLESS_KEY`.",
-    pager: ["SPA: CHUNK LOAD ERR", "AFTER 4:10 DEPLOY"],
-    setup: [
-      install,
-      {
-        t: "code",
-        label: "src/main.ts",
-        lang: "ts",
-        code: `import { init } from "pagerless/browser";
-
-init({ key: import.meta.env.VITE_PAGERLESS_KEY, service: "web" });`,
-      },
-    ],
-    catches: ["Uncaught errors and unhandled rejections in the page, grouped by path.", "Sent when the tab is hidden."],
-    faq: [
-      {
-        q: "Is it safe to ship the key?",
-        a: "Yes. Ingest keys can only send events. Use a separate key for the browser so you can revoke it alone.",
-      },
-    ],
-    related: ["/integrations/browser", "/integrations/netlify", "/integrations/cloudflare-pages"],
-  },
-  {
-    slug: "gin",
-    name: "Gin, Echo and Chi",
-    lang: "go",
-    title: "Gin, Echo and Chi error alerts with Pagerless (Go)",
-    description:
-      "On-call alerting for Go web frameworks: report panics from Gin, Echo or Chi recovery hooks and wrap the router for status and latency.",
-    lede: "Framework recoverers catch panics before net/http middleware sees them, so report from their hook and wrap the router.",
-    pager: ["GIN: NIL POINTER", "GET /ORDERS/:ID"],
-    setup: [
-      {
-        t: "code",
-        label: "Gin",
-        lang: "go",
-        code: `r := gin.New()
-r.Use(gin.Logger(), gin.CustomRecovery(func(c *gin.Context, v any) {
-	pagerless.Recovered(v, c.Request, c.FullPath())
-	c.AbortWithStatus(http.StatusInternalServerError)
-}))
-r.GET("/orders/:id", getOrder)
-http.ListenAndServe(":8080", pagerless.Middleware(r))`,
-      },
-    ],
-    catches: [
-      "Panics with the stack starting at the panic, so the same panic groups as one problem.",
-      "Status and latency per request.",
-      "Heartbeat and deploy marker.",
-    ],
-    notes: [
-      { t: "p", text: "Echo and Chi: call `pagerless.Recovered(v, r, route)` from their recovery hook the same way." },
-    ],
-    faq: [
-      { q: "Is there a Fiber adapter?", a: "No. Fiber does not use net/http; report errors with `pagerless.Capture`." },
-    ],
-    related: ["/integrations/go", "/integrations/google-cloud-run"],
   },
 ];
 
@@ -772,7 +446,7 @@ export const onRequest = withPagerless((context) => context.next());`,
     scale: "Clones or stops Machines",
     access: "a Fly deploy token",
     keyHow: "`fly secrets set PAGERLESS_KEY=pl_live_...`",
-    runtime: "Node or Go SDK. `FLY_APP_NAME` and `FLY_IMAGE_REF` are read automatically.",
+    runtime: "Node, Go or Python SDK. `FLY_APP_NAME` and `FLY_IMAGE_REF` are read automatically.",
     pager: ["FLY: CRASH LOOP", "UNDO 1:15 IMAGE?"],
     tone: "red",
   },
@@ -786,7 +460,7 @@ export const onRequest = withPagerless((context) => context.next());`,
     events: true,
     access: "a Heroku API key",
     keyHow: "`heroku config:set PAGERLESS_KEY=pl_live_...`",
-    runtime: "Node or Go SDK. The app name and release come from Heroku's dyno metadata.",
+    runtime: "Node, Go or Python SDK. The app name and release come from Heroku's dyno metadata.",
     pager: ["HEROKU H12 TIMEOUTS", "ADD 1 DYNO?"],
     tone: "amber",
   },
@@ -799,7 +473,7 @@ export const onRequest = withPagerless((context) => context.next());`,
     scale: "Changes instance count",
     access: "a DigitalOcean API token",
     keyHow: "the app's environment variables in the control panel",
-    runtime: "Node or Go SDK.",
+    runtime: "Node, Go or Python SDK.",
     pager: ["DO APP 5XX BURST", "ROLL BACK? [YES]"],
   },
   {
@@ -811,7 +485,7 @@ export const onRequest = withPagerless((context) => context.next());`,
     scale: "Changes scaling",
     access: "a Koyeb API token",
     keyHow: "the service's environment settings",
-    runtime: "Node or Go SDK.",
+    runtime: "Node, Go or Python SDK.",
     pager: ["KOYEB SERVICE 502", "REDEPLOY PREVIOUS?"],
   },
   {
@@ -824,7 +498,7 @@ export const onRequest = withPagerless((context) => context.next());`,
     events: true,
     access: "a Northflank API token",
     keyHow: "the service's runtime variables",
-    runtime: "Node or Go SDK.",
+    runtime: "Node, Go or Python SDK.",
     pager: ["NORTHFLANK 5XX", "ROLL BACK? [YES]"],
   },
   {
@@ -836,7 +510,7 @@ export const onRequest = withPagerless((context) => context.next());`,
     events: true,
     access: "a team API token and your Coolify URL",
     keyHow: "the application's environment variables",
-    runtime: "Node or Go SDK.",
+    runtime: "Node, Go or Python SDK.",
     pager: ["COOLIFY APP DOWN", "RESTART? [YES]"],
     tone: "red",
   },
@@ -850,7 +524,7 @@ export const onRequest = withPagerless((context) => context.next());`,
     events: true,
     access: "an IAM role you create with a CloudFormation link, with an external ID",
     keyHow: "SSM Parameter Store: connect writes `pagerless.tf` so ECS reads `/pagerless/<app>/key`",
-    runtime: "Node or Go SDK in the container.",
+    runtime: "Node, Go or Python SDK in the container.",
     pager: ["ECS: TASKS FAILING", "UNDO TASK DEF 41?"],
     tone: "red",
   },
@@ -864,7 +538,7 @@ export const onRequest = withPagerless((context) => context.next());`,
     access: "an IAM role with an external ID",
     keyHow: "the function's environment variables",
     runtime:
-      'Node functions: `import "pagerless/auto"`. Any runtime, including Python: [CloudWatch alarms over SNS](/integrations/aws-cloudwatch).',
+      'Node functions: `import "pagerless/auto"`. Python: `@pagerless.aws_lambda.handler` ([Python SDK](/integrations/python)). Any runtime, no code: [CloudWatch alarms over SNS](/integrations/aws-cloudwatch).',
     pager: ["LAMBDA ERRORS ALARM", "UNDO ALIAS TO V12?"],
     tone: "red",
   },
@@ -889,7 +563,7 @@ export const onRequest = withPagerless((context) => context.next());`,
     events: true,
     access: "Google OAuth or an IAM service account",
     keyHow: "`gcloud run services update SERVICE --update-env-vars PAGERLESS_KEY=pl_live_...`",
-    runtime: "Node or Go SDK. `K_SERVICE` and `K_REVISION` are read automatically.",
+    runtime: "Node, Go or Python SDK. `K_SERVICE` and `K_REVISION` are read automatically.",
     pager: ["CLOUD RUN 5XX", "TRAFFIC TO REV 17?"],
     tone: "red",
   },
@@ -914,7 +588,7 @@ export const onRequest = withPagerless((context) => context.next());`,
     events: true,
     access: "an Entra app with an RBAC role",
     keyHow: "`az webapp config appsettings set --name APP --resource-group RG --settings PAGERLESS_KEY=pl_live_...`",
-    runtime: "Node or Go SDK.",
+    runtime: "Node, Go or Python SDK.",
     pager: ["AZURE APP 5XX", "SWAP SLOT BACK?"],
     tone: "red",
   },
@@ -928,7 +602,7 @@ export const onRequest = withPagerless((context) => context.next());`,
     events: true,
     access: "an Entra app with an RBAC role",
     keyHow: "`az containerapp update -n APP -g RG --set-env-vars PAGERLESS_KEY=pl_live_...`",
-    runtime: "Node or Go SDK.",
+    runtime: "Node, Go or Python SDK.",
     pager: ["CONTAINER APP DOWN", "PREVIOUS REVISION?"],
     tone: "red",
   },
@@ -1057,7 +731,7 @@ export const onRequest = withPagerless((context) => context.next());`,
     kind: "builder",
     access: "an Expo token (guided fix only)",
     keyHow: "your server's environment",
-    runtime: "Watch the API your app calls with the Node or Go SDK.",
+    runtime: "Watch the API your app calls with the Node, Go or Python SDK.",
     guided: [
       "Run `eas update:rollback`.",
       "Choose the earlier update, or the build's embedded update.",
@@ -1202,27 +876,6 @@ terraform apply`,
       },
     ],
   },
-  {
-    slug: "temporal",
-    name: "Temporal schedules",
-    title: "Monitor Temporal schedules with Pagerless check-ins",
-    description:
-      "Know when a Temporal schedule misses a run or a workflow fails: add a Pagerless check-in to the workflow with the Go SDK.",
-    lede: "connect finds `ScheduleOptions` with cron expressions or intervals and suggests one check-in line per schedule.",
-    pager: ["TEMPORAL SYNC LATE", "MISSED 02:00 RUN"],
-    related: ["/docs/check-ins", "/integrations/go"],
-    blocks: [
-      {
-        t: "code",
-        lang: "go",
-        code: `pagerless.CheckIn(ctx, "nightly-sync", pagerless.WithSchedule(pagerless.Schedule{Cron: "0 2 * * *"}))`,
-      },
-      {
-        t: "p",
-        text: "Intervals (`Every:`) become `expectEverySeconds`. A failed run: `pagerless.CheckIn(ctx, slug, pagerless.Failed(err))`.",
-      },
-    ],
-  },
 ];
 
 /** Framework × host pages, only where the setup really differs from the parts. */
@@ -1247,16 +900,9 @@ const COMBOS: Page[] = [
           { title: "Install", text: "In your Next.js project:", code: "npm i pagerless" },
           {
             title: "Add the instrumentation file",
-            text: "Node runtime code is covered by this one file.",
+            text: "Pages, route handlers, server actions and middleware, on Node and the edge. onRequestError needs Next.js 15 or newer (pagerless 0.2.0).",
             code: `// instrumentation.ts
-export async function register() {
-  if (process.env.NEXT_RUNTIME === "nodejs") await import("pagerless/auto");
-}`,
-          },
-          {
-            title: "Wrap Edge route handlers",
-            text: 'Only routes with `export const runtime = "edge"` need it.',
-            code: "export const GET = withPagerless(handler);",
+export { register, onRequestError } from "pagerless/next";`,
           },
           {
             title: "Add the key",
@@ -1269,7 +915,7 @@ export async function register() {
           },
         ],
       },
-      { t: "p", text: "Or run `npx pagerless connect` and it does steps 1, 2 and 4." },
+      { t: "p", text: "Or run `npx pagerless connect` and it does steps 1 to 3." },
       { t: "h2", text: "What Pagerless reads from Vercel" },
       {
         t: "p",
@@ -1282,23 +928,32 @@ export async function register() {
     family: "integrations",
     title: "Hono on Cloudflare Workers: alerts and version undo",
     description:
-      "Pagerless for Hono on Cloudflare Workers: wrap app.fetch with withPagerless, store the key with wrangler, and undo a bad Worker version with one tap.",
+      "Pagerless for Hono on Cloudflare Workers: one middleware (or withPagerless), the key in a Wrangler secret, and one-tap undo of a bad Worker version.",
     h1: "Hono on Cloudflare Workers",
     eyebrow: "Integrations · Framework × host",
-    lede: "Hono runs on Workers through `app.fetch`, so wrap that. Cron triggers become job check-ins.",
+    lede: "One middleware reads the key from the Worker's env and sends in waitUntil. On pagerless 0.1, wrap `app.fetch` instead.",
     pager: { lines: ["HONO WORKER THROWS", "UNDO VERSION 3:02?"], tone: "red" },
     updated: U,
     related: ["/integrations/hono", "/integrations/cloudflare-workers"],
     blocks: [
       {
         t: "code",
-        label: "src/index.ts",
+        label: "src/index.ts (pagerless 0.2.0)",
         lang: "ts",
         code: `import { Hono } from "hono";
-import { withPagerless } from "pagerless";
+import { pagerlessMiddleware } from "pagerless/hono";
 
 const app = new Hono();
+app.use(pagerlessMiddleware());
 app.get("/", (c) => c.text("ok"));
+
+export default app;`,
+      },
+      {
+        t: "code",
+        label: "src/index.ts (any version)",
+        lang: "ts",
+        code: `import { withPagerless } from "pagerless";
 
 export default withPagerless({ fetch: app.fetch });`,
       },
@@ -1427,14 +1082,29 @@ function langPage(l: Lang): Page {
   };
 }
 
+/** A short note when a page's setup needs a release that isn't on the registry yet (site.ts RELEASED). */
+function releaseNote(f: Fw): Block[] {
+  if (f.lang === "node" && f.npm && older(RELEASED.npm, f.npm))
+    return [
+      {
+        t: "note",
+        text: `Needs pagerless ${f.npm}, which is being published to npm now (the current release is ${RELEASED.npm}). Until then, \`import "pagerless/auto"\` covers crashes, 5xx and failing calls on Node.`,
+      },
+    ];
+  if (f.lang === "python" && !RELEASED.pypi)
+    return [{ t: "note", text: "The Python package is being published to PyPI now." }];
+  return [];
+}
+
 function fwPage(f: Fw): Page {
+  const kind = { node: "JavaScript framework", go: "Go framework", python: "Python framework" }[f.lang];
   return {
     path: `/integrations/${f.slug}`,
     family: "integrations",
     title: f.title,
     description: f.description,
     h1: `Pagerless for ${f.name}`,
-    eyebrow: `Integrations · ${f.lang === "go" ? "Go framework" : "Framework"}`,
+    eyebrow: `Integrations · ${kind}`,
     lede: f.lede,
     pager: { lines: f.pager, tone: "red" },
     updated: U,
@@ -1442,6 +1112,7 @@ function fwPage(f: Fw): Page {
     related: f.related,
     blocks: [
       { t: "h2", text: "Set up" },
+      ...releaseNote(f),
       ...f.setup,
       ...(f.notes ?? []),
       { t: "h2", text: "What it catches" },
@@ -1581,10 +1252,13 @@ function verify(header, body, secret) {
 
 export const integrationPages: Page[] = [
   ...LANGS.map(langPage),
-  ...FWS.map(fwPage),
+  ...JS_FWS.map(fwPage),
+  ...GO_FWS.map(fwPage),
+  ...PY_FWS.map(fwPage),
   ...COMBOS,
   ...HOSTS.map(hostPage),
   ...SOURCES.map(sourcePage),
+  ...hookPages,
   ...CHANNELS,
 ];
 
@@ -1603,14 +1277,18 @@ export const integrationsHub: Page = {
   blocks: [
     { t: "h2", text: "Languages" },
     { t: "cards", items: LANGS.map((l) => ({ href: `/integrations/${l.slug}`, title: l.name, text: l.lede })) },
-    { t: "h2", text: "Frameworks" },
+    { t: "h2", text: "JavaScript and TypeScript frameworks" },
     {
       t: "cards",
       items: [
-        ...FWS.map((f) => ({ href: `/integrations/${f.slug}`, title: f.name, text: f.lede })),
+        ...JS_FWS.map((f) => ({ href: `/integrations/${f.slug}`, title: f.name, text: f.lede })),
         ...COMBOS.map((c) => ({ href: c.path, title: c.h1, text: c.lede })),
       ],
     },
+    { t: "h2", text: "Go frameworks" },
+    { t: "cards", items: GO_FWS.map((f) => ({ href: `/integrations/${f.slug}`, title: f.name, text: f.lede })) },
+    { t: "h2", text: "Python frameworks" },
+    { t: "cards", items: PY_FWS.map((f) => ({ href: `/integrations/${f.slug}`, title: f.name, text: f.lede })) },
     { t: "h2", text: "Hosts and clouds" },
     {
       t: "cards",
@@ -1641,12 +1319,15 @@ export const integrationsHub: Page = {
       })),
     },
     { t: "h2", text: "Alert sources" },
-    { t: "cards", items: SOURCES.map((s) => ({ href: `/integrations/${s.slug}`, title: s.name, text: s.lede })) },
+    {
+      t: "cards",
+      items: [...SOURCES.map((s) => ({ href: `/integrations/${s.slug}`, title: s.name, text: s.lede })), ...HOOK_CARDS],
+    },
     { t: "h2", text: "Alert channels" },
     { t: "cards", items: CHANNELS.map((c) => ({ href: c.path, title: c.h1, text: c.lede })) },
     {
       t: "note",
-      text: "Not listed: Sentry, Datadog and uptime-checker webhooks are not accepted as sources today. Anything that can POST JSON can use the [events API](/docs/events-api).",
+      text: "Tool not listed? Anything that can POST JSON can use the [generic webhook](/integrations/generic-webhook) or the [events API](/docs/events-api).",
     },
   ],
 };

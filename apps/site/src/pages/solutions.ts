@@ -195,7 +195,7 @@ const S: Sol[] = [
         head: ["Source", "How"],
         rows: [
           ["CloudWatch alarms", "[SNS subscription](/integrations/aws-cloudwatch); ALARM opens, OK closes"],
-          ["Your services", "Node or Go SDK in the container or function"],
+          ["Your services", "Node, Go or Python SDK in the container or function"],
           ["Terraform", "[`npx pagerless connect`](/integrations/terraform-aws) writes `pagerless.tf`"],
         ],
       },
@@ -237,6 +237,11 @@ const S: Sol[] = [
             text: "If your deploy caused it, undo with one tap. If Stripe is down, there is nothing to undo, and the alert says so.",
           },
         ],
+      },
+      { t: "h2", text: "Or straight from Stripe" },
+      {
+        t: "p",
+        text: "Add a [Stripe webhook](/integrations/stripe) to Pagerless: failed payments count toward the floor and successes are the baseline, with or without the SDK. One decline never wakes anyone.",
       },
       { t: "h2", text: "Report your own payment errors" },
       {
