@@ -1,4 +1,4 @@
-import type { Action, Decision, Diagnosis, HumanQuestion, Problem } from "@pagerless/schema";
+import type { Action, Decision, Diagnosis, HostConnection, HumanQuestion, Problem } from "@pagerless/schema";
 
 /** Row shapes as stored in SQLite, and their mapping to wire types. */
 
@@ -139,3 +139,23 @@ export type PatternRow = {
   prev_count: number;
   ewma: number | null;
 };
+
+export type ConnectionRow = {
+  id: string;
+  project_id: string;
+  host_id: string;
+  resource: string;
+  secret_ref: string;
+  created_at: number;
+};
+
+export function toConnection(r: ConnectionRow): HostConnection {
+  return {
+    id: r.id,
+    projectId: r.project_id,
+    hostId: r.host_id,
+    resource: r.resource,
+    secretRef: r.secret_ref,
+    createdAt: r.created_at,
+  };
+}

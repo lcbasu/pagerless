@@ -12,6 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@pagerless/connectors": "workspace:*",
     "@pagerless/decide": "workspace:*",
     "@pagerless/flows": "workspace:*",
     "@pagerless/schema": "workspace:*",

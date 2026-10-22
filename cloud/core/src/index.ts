@@ -1,10 +1,10 @@
 import type { Env } from "./env.js";
 import { accountTarget, consume } from "./queue.js";
 
-// The Workflow classes live in @pagerless/flows; core binds them (wrangler.jsonc) so they share its env.
-export { ChannelCheckWorkflow, DigestWorkflow, EscalateWorkflow, FixWorkflow } from "@pagerless/flows";
 export { AccountDO, PASSKEY_REQUIRED } from "./account.js";
 export type { Env } from "./env.js";
+// The Workflow classes live in @pagerless/flows; core binds them (wrangler.jsonc) so they share its env.
+export { ChannelCheckWorkflow, DigestWorkflow, EscalateWorkflow, FixWorkflow } from "./flows.js";
 
 export default {
   async fetch(): Promise<Response> {

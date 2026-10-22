@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { createDecide } from "@pagerless/decide";
 import {
   type AccountApi,
+  type AccountConnectionsApi,
   AccountError,
   type AccountPasskeysApi,
   type AccountSecretsApi,
@@ -24,6 +25,7 @@ import {
   evaluatePolicy,
   type FloorKind,
   type Helper,
+  HostConnection,
   type HumanAnswer,
   type HumanQuestion,
   type IngestEvent,
@@ -54,8 +56,10 @@ import { base64url, canonicalJson } from "./hash.js";
 import { cryptoRandom, newId, type Random } from "./ids.js";
 import { DEFAULT_MONTHLY_ALLOWANCE_MICRO_USD, SqlMeter } from "./meter.js";
 import { challengeOf, verifyPasskey } from "./passkey.js";
+import { planActions } from "./plan.js";
 import {
   type ActionRow,
+  type ConnectionRow,
   type CounterRow,
   type OutboxKind,
   type OutboxRow,
@@ -63,6 +67,7 @@ import {
   type ProblemRow,
   type QuestionRow,
   toAction,
+  toConnection,
   toProblem,
   toQuestion,
 } from "./rows.js";
@@ -142,7 +147,7 @@ function errText(err: unknown): string {
  */
 export class AccountDO
   extends DurableObject<Env>
-  implements AccountApi, AgentLoopApi, AccountPasskeysApi, AccountSecretsApi
+  implements AccountApi, AgentLoopApi, AccountPasskeysApi, AccountSecretsApi, AccountConnectionsApi
 {
   private readonly sql: SqlStorage;
   /** Injectable for tests: clock, randomness, AI and workflow starter. Null AI = built on first use. */
@@ -291,6 +296,12 @@ export class AccountDO
     const a = this.actionRow(actionId);
     if (a.proposed_by === "agent" && a.target === null) return;
     this.enqueue("fix", actionId, WorkflowIds.fix(actionId), { problemId });
+  }
+
+  /** One helper diagnosis per problem: helper calls cost allowance. */
+  private enqueueDiagnose(problemId: string): void {
+    if (this.first("SELECT 1 AS x FROM outbox WHERE kind = 'diagnose' AND ref = ?", problemId)) return;
+    this.enqueue("diagnose", problemId, null, { problemId });
   }
 
   private enqueueEscalate(problemId: string): void {
@@ -659,7 +670,7 @@ export class AccountDO
       if (decision.decidedBy === "floor" || opts.severity) {
         if (decision.level !== "log") {
           this.enqueueEscalate(id);
-          this.enqueue("diagnose", id, null, { problemId: id });
+          this.enqueueDiagnose(id);
         }
       } else {
         this.enqueue("decide", id, null, { problemId: id });
@@ -679,6 +690,7 @@ export class AccountDO
         this.sql.exec("UPDATE problems SET decision = ? WHERE id = ?", JSON.stringify(decision), row.id);
         this.audit_("system", "problem.floor", { problemId: row.id, floor: opts.floor, from: d.level });
         this.enqueueEscalate(row.id);
+        this.enqueueDiagnose(row.id);
       }
     }
     this.sql.exec(
@@ -814,7 +826,7 @@ export class AccountDO
       });
       if (decision.level !== "log" && row.state !== "resolved") {
         this.enqueueEscalate(problemId);
-        this.enqueue("diagnose", problemId, null, { problemId });
+        this.enqueueDiagnose(problemId);
       }
     });
   }
@@ -840,14 +852,103 @@ export class AccountDO
     this.tx(() => {
       const current = this.problemRow(problemId);
       if (current.diagnosis !== null) return;
-      this.sql.exec("UPDATE problems SET diagnosis = ? WHERE id = ?", JSON.stringify(parsed.data), problemId);
-      this.audit_("helper", "problem.diagnosed", {
-        problemId,
-        model: parsed.data.model,
-        confidence: parsed.data.confidence,
-        plan: parsed.data.plan.map((s) => s.kind),
-      });
+      this.landDiagnosis(current, parsed.data, "helper");
     });
+  }
+
+  /**
+   * Stores a diagnosis and turns its host fixes into actions (target = the project's connection);
+   * the rest stays advice in `guide`. Call inside a transaction.
+   */
+  private landDiagnosis(current: ProblemRow, d: Diagnosis, actor: string): void {
+    const problemId = current.id;
+    const { proposals, guide } = planActions(d, this.connectionFor(current.project_id), {
+      problemTitle: current.title,
+      openedAt: current.opened_at,
+      timeZone: this.timeZone(),
+    });
+    const diagnosis: Diagnosis = { ...d, ...(guide ? { guide } : {}) };
+    this.sql.exec("UPDATE problems SET diagnosis = ? WHERE id = ?", JSON.stringify(diagnosis), problemId);
+    this.audit_(actor, "problem.diagnosed", {
+      problemId,
+      model: d.model,
+      confidence: d.confidence,
+      plan: d.plan.map((s) => s.kind),
+    });
+    // Each host fix the helper suggests becomes an action; policy decides alone / ask / never.
+    for (const p of proposals) {
+      const dup = this.first<{ id: string }>(
+        `SELECT id FROM actions WHERE problem_id = ? AND kind = ?
+         AND state IN ('proposed', 'awaiting_approval', 'approved', 'running', 'verifying')`,
+        problemId,
+        p.kind,
+      );
+      if (!dup) this.proposeInTx({ ...p, problemId });
+    }
+  }
+
+  /** The project's host connection; the newest wins when there are several. */
+  private connectionFor(projectId: string): HostConnection | null {
+    const row = this.first<ConnectionRow>(
+      "SELECT * FROM connections WHERE project_id = ? ORDER BY created_at DESC LIMIT 1",
+      projectId,
+    );
+    return row ? toConnection(row) : null;
+  }
+
+  // ───────────────────────────── connections ─────────────────────────────
+
+  async upsertConnection(c: HostConnection, actor: string): Promise<HostConnection> {
+    const parsed = HostConnection.safeParse(c);
+    if (!parsed.success) throw new AccountError("invalid_input", "connection does not match the schema");
+    return this.tx(() => {
+      const existing = this.first<ConnectionRow>("SELECT * FROM connections WHERE id = ?", parsed.data.id);
+      if (existing && existing.project_id !== parsed.data.projectId) {
+        throw new AccountError("invalid_input", "a connection can't move to another project");
+      }
+      this.sql.exec(
+        `INSERT OR REPLACE INTO connections (id, project_id, host_id, resource, secret_ref, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        parsed.data.id,
+        parsed.data.projectId,
+        parsed.data.hostId,
+        parsed.data.resource,
+        parsed.data.secretRef,
+        existing?.created_at ?? parsed.data.createdAt,
+      );
+      this.audit_(actor, "connection.upserted", {
+        connectionId: parsed.data.id,
+        projectId: parsed.data.projectId,
+        hostId: parsed.data.hostId,
+        secretRef: parsed.data.secretRef,
+      });
+      return toConnection(
+        this.first<ConnectionRow>("SELECT * FROM connections WHERE id = ?", parsed.data.id) as ConnectionRow,
+      );
+    });
+  }
+
+  async listConnections(projectId?: string): Promise<HostConnection[]> {
+    const rows =
+      projectId === undefined
+        ? this.rows<ConnectionRow>("SELECT * FROM connections ORDER BY created_at")
+        : this.rows<ConnectionRow>("SELECT * FROM connections WHERE project_id = ? ORDER BY created_at", projectId);
+    return rows.map(toConnection);
+  }
+
+  async removeConnection(connectionId: string, actor: string): Promise<void> {
+    this.tx(() => {
+      const row = this.first<ConnectionRow>("SELECT * FROM connections WHERE id = ?", connectionId);
+      if (!row) throw new AccountError("not_found", `connection ${connectionId} not found`);
+      this.sql.exec("DELETE FROM connections WHERE id = ?", connectionId);
+      this.audit_(actor, "connection.removed", { connectionId, projectId: row.project_id, hostId: row.host_id });
+    });
+  }
+
+  async connectionAccessToken(connectionId: string): Promise<string> {
+    const row = this.first<ConnectionRow>("SELECT * FROM connections WHERE id = ?", String(connectionId));
+    if (!row) throw new AccountError("not_found", `connection ${connectionId} not found`);
+    return this.resolveSecret(row.secret_ref);
   }
 
   private decideInput(p: Problem): DecideInput {
@@ -1089,17 +1190,12 @@ export class AccountDO
   async setDiagnosis(problemId: string, diagnosis: Diagnosis): Promise<Problem> {
     const parsed = Diagnosis.safeParse(diagnosis);
     if (!parsed.success) throw new AccountError("invalid_input", "diagnosis does not match the schema");
-    return this.tx(() => {
-      this.problemRow(problemId);
-      this.sql.exec("UPDATE problems SET diagnosis = ? WHERE id = ?", JSON.stringify(parsed.data), problemId);
-      this.audit_("helper", "problem.diagnosed", {
-        problemId,
-        model: parsed.data.model,
-        confidence: parsed.data.confidence,
-        plan: parsed.data.plan.map((s) => s.kind),
-      });
+    const problem = this.tx(() => {
+      this.landDiagnosis(this.problemRow(problemId), parsed.data, "helper");
       return toProblem(this.problemRow(problemId));
     });
+    await this.afterCommit();
+    return problem;
   }
 
   async ack(problemId: string, personId: string): Promise<Problem> {
@@ -1198,10 +1294,17 @@ export class AccountDO
   // ───────────────────────────── actions ─────────────────────────────
 
   async proposeAction(input: ProposeActionInput): Promise<Action> {
+    const action = this.tx(() => this.proposeInTx(input));
+    await this.afterCommit();
+    return action;
+  }
+
+  /** proposeAction's body; call inside a transaction. */
+  private proposeInTx(input: ProposeActionInput): Action {
     const kind = ActionKind.safeParse(input.kind);
     if (!kind.success) throw new AccountError("invalid_input", "unknown action kind");
     const now = this.now();
-    const action = this.tx(() => {
+    {
       const problem = toProblem(this.problemRow(input.problemId));
       if (problem.state === "resolved") throw new AccountError("invalid_state", "problem is resolved");
       const deploy = this.first<{ at: number }>(
@@ -1245,9 +1348,7 @@ export class AccountDO
       });
       if (state === "approved") this.enqueueFix(id, input.problemId);
       return toAction(this.actionRow(id));
-    });
-    await this.afterCommit();
-    return action;
+    }
   }
 
   async getAction(id: string): Promise<Action | null> {

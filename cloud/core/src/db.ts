@@ -205,6 +205,18 @@ CREATE TABLE heartbeats (
 );
 CREATE INDEX heartbeats_armed ON heartbeats(armed, last_at);
 `,
+  // 3: project → host connections (token in secrets, only its reference here)
+  `
+CREATE TABLE connections (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  host_id TEXT NOT NULL,
+  resource TEXT NOT NULL,
+  secret_ref TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX connections_by_project ON connections(project_id, created_at);
+`,
 ];
 
 /** Runs pending migrations. Must be called inside blockConcurrencyWhile. */

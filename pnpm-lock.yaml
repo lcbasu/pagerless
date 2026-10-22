@@ -140,6 +140,9 @@ importers:
 
   cloud/core:
     dependencies:
+      '@pagerless/connectors':
+        specifier: workspace:*
+        version: link:../connectors
       '@pagerless/decide':
         specifier: workspace:*
         version: link:../decide
