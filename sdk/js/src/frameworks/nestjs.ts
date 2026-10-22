@@ -42,7 +42,11 @@ export class PagerlessExceptionFilter extends BaseExceptionFilter {
     const type = attempt(() => h.getType?.()) ?? "http";
     const req =
       type === "http" ? (attempt(() => h.switchToHttp?.().getRequest?.()) as NestRequestLike | undefined) : undefined;
-    report(exception, { framework: "nestjs", route: routeFromRequest(req), tags: type === "http" ? undefined : { context: type } });
+    report(exception, {
+      framework: "nestjs",
+      route: routeFromRequest(req),
+      tags: type === "http" ? undefined : { context: type },
+    });
     if (type !== "http") throw exception;
     super.catch(exception, host);
   }

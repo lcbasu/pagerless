@@ -115,7 +115,8 @@ export function installProcessHooks(p: Proc, options: ProcessHookOptions = {}): 
               ),
               { code: "ERR_UNHANDLED_REJECTION" },
             );
-      if (!markReported(reason)) getClient()?.capture(reason, { tags: { handled: "no", origin: "unhandledRejection" } });
+      if (!markReported(reason))
+        getClient()?.capture(reason, { tags: { handled: "no", origin: "unhandledRejection" } });
       markReported(err);
       throw err;
     }

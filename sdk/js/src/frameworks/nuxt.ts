@@ -34,7 +34,9 @@ function onNitroError(error: unknown, ctx?: { event?: H3EventLike }): void {
     route: event ? routeOf(event.method, event.context?.matchedRoute?.path ?? event.path) : undefined,
     env: attempt(() => event?.context?.cloudflare?.env),
     waitUntil:
-      waitUntilOf(event) ?? waitUntilOf(event?.context) ?? waitUntilOf(attempt(() => event?.context?.cloudflare?.context)),
+      waitUntilOf(event) ??
+      waitUntilOf(event?.context) ??
+      waitUntilOf(attempt(() => event?.context?.cloudflare?.context)),
   });
 }
 
@@ -59,7 +61,9 @@ export function nuxtAppPlugin(nuxtApp: NuxtAppLike): void {
       report(err, { framework: "nuxt", tags: typeof info === "string" ? { vue_info: info.slice(0, 100) } : undefined });
     };
     nuxtApp.hook("vue:error", onVue as (...args: unknown[]) => unknown);
-    nuxtApp.hook("app:error", ((err: unknown) => report(err, { framework: "nuxt" })) as (...args: unknown[]) => unknown);
+    nuxtApp.hook("app:error", ((err: unknown) => report(err, { framework: "nuxt" })) as (
+      ...args: unknown[]
+    ) => unknown);
   } catch {
     // leave the app as it was
   }

@@ -45,7 +45,11 @@ export function watchApp(app: ElectronAppLike): void {
     getClient()?.event({
       title: `${what} ${reason === "crashed" ? "crashed" : `stopped (${reason})`}`,
       severity: "tell",
-      tags: { process: what.toLowerCase().replace(/\s+/g, "_"), reason, ...(details?.exitCode !== undefined ? { exit_code: String(details.exitCode) } : {}) },
+      tags: {
+        process: what.toLowerCase().replace(/\s+/g, "_"),
+        reason,
+        ...(details?.exitCode !== undefined ? { exit_code: String(details.exitCode) } : {}),
+      },
     });
   };
   app.on("render-process-gone", ((_event: unknown, _contents: unknown, details?: GoneDetails) =>

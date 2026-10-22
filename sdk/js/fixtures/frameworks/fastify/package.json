@@ -1,0 +1,10 @@
+{
+  "name": "catalog",
+  "private": true,
+  "scripts": {
+    "start": "tsx src/index.ts"
+  },
+  "dependencies": {
+    "fastify": "^5.3.0"
+  }
+}

@@ -5,8 +5,9 @@
  * process.env; on Workers `withPagerless` starts it from the handler's env), reports failing
  * outbound fetches, and re-exports `withPagerless` for the handler.
  */
-import { instrumentGlobalFetch } from "./edge.js";
+
 import { detectRuntime } from "./config.js";
+import { instrumentGlobalFetch } from "./edge.js";
 import { getClient, init } from "./global.js";
 import { installRuntimeHooks } from "./runtimes.js";
 

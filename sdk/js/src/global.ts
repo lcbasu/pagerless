@@ -30,7 +30,8 @@ export function getClient(): Client | undefined {
 export function alreadyReported(err: unknown): boolean {
   if (typeof err !== "object" || err === null) return false;
   const s = store();
-  const seen = (s[REPORTED] ??= new WeakSet<object>());
+  const seen = s[REPORTED] ?? new WeakSet<object>();
+  s[REPORTED] = seen;
   if (seen.has(err)) return true;
   seen.add(err);
   return false;

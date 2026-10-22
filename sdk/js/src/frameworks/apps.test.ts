@@ -29,7 +29,8 @@ const tick = () => new Promise((r) => setTimeout(r, 10));
 afterEach(() => {
   resetForTests();
   vi.restoreAllMocks();
-  for (const k of ["pagerless.reactNativeInstalled", "pagerless.nodeInstalled"]) delete (globalThis as Record<symbol, unknown>)[Symbol.for(k)];
+  for (const k of ["pagerless.reactNativeInstalled", "pagerless.nodeInstalled"])
+    delete (globalThis as Record<symbol, unknown>)[Symbol.for(k)];
 });
 
 describe("Electron", () => {
@@ -54,7 +55,15 @@ describe("Electron", () => {
 
   it("before-quit sends what is queued", async () => {
     const ingest = fakeIngest();
-    initGlobal({ key: KEY, endpoint: ENDPOINT, fetch: ingest.fetch, timers: false, envSource: {}, heartbeat: false, deployMarker: false });
+    initGlobal({
+      key: KEY,
+      endpoint: ENDPOINT,
+      fetch: ingest.fetch,
+      timers: false,
+      envSource: {},
+      heartbeat: false,
+      deployMarker: false,
+    });
     const app = new EventEmitter();
     watchApp(app);
     getClient()?.capture(new Error("main failed"));
@@ -64,7 +73,13 @@ describe("Electron", () => {
   });
 
   it("renderer: the browser SDK tagged process=renderer", () => {
-    const c = initRenderer({ key: KEY, endpoint: ENDPOINT, fetch: fakeIngest().fetch, instrument: false, envSource: {} });
+    const c = initRenderer({
+      key: KEY,
+      endpoint: ENDPOINT,
+      fetch: fakeIngest().fetch,
+      instrument: false,
+      envSource: {},
+    });
     expect(c?.config.tags.process).toBe("renderer");
   });
 });
@@ -159,9 +174,21 @@ describe("React", () => {
 
   it("the error boundary reports once, renders the fallback, and resets", async () => {
     const ingest = fakeIngest();
-    initGlobal({ key: KEY, endpoint: ENDPOINT, fetch: ingest.fetch, timers: false, envSource: {}, heartbeat: false, deployMarker: false });
+    initGlobal({
+      key: KEY,
+      endpoint: ENDPOINT,
+      fetch: ingest.fetch,
+      timers: false,
+      envSource: {},
+      heartbeat: false,
+      deployMarker: false,
+    });
     const onError = vi.fn();
-    const b = new PagerlessErrorBoundary({ children: "app", fallback: ({ reset }: { reset: () => void }) => ({ reset }), onError });
+    const b = new PagerlessErrorBoundary({
+      children: "app",
+      fallback: ({ reset }: { reset: () => void }) => ({ reset }),
+      onError,
+    });
     expect(b.render()).toBe("app");
     const err = new Error("render failed");
     b.state = PagerlessErrorBoundary.getDerivedStateFromError(err);
@@ -193,7 +220,15 @@ describe("Deno", () => {
   it("uncaught error: reports, prints, sends, then exits 1", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const ingest = fakeIngest();
-    initGlobal({ key: KEY, endpoint: ENDPOINT, fetch: ingest.fetch, timers: false, envSource: {}, heartbeat: false, deployMarker: false });
+    initGlobal({
+      key: KEY,
+      endpoint: ENDPOINT,
+      fetch: ingest.fetch,
+      timers: false,
+      envSource: {},
+      heartbeat: false,
+      deployMarker: false,
+    });
     const g = new FakeDeno();
     installDenoHooks(g as never);
     const ev = uncaught("error", { error: new Error("deno crash") });
@@ -206,7 +241,15 @@ describe("Deno", () => {
 
   it("an app listener that already prevented it keeps the process alive", async () => {
     const ingest = fakeIngest();
-    initGlobal({ key: KEY, endpoint: ENDPOINT, fetch: ingest.fetch, timers: false, envSource: {}, heartbeat: false, deployMarker: false });
+    initGlobal({
+      key: KEY,
+      endpoint: ENDPOINT,
+      fetch: ingest.fetch,
+      timers: false,
+      envSource: {},
+      heartbeat: false,
+      deployMarker: false,
+    });
     const g = new FakeDeno();
     g.addEventListener("unhandledrejection", (e) => e.preventDefault());
     installDenoHooks(g as never);
@@ -219,7 +262,15 @@ describe("Deno", () => {
 
   it("beforeunload sends what is left", async () => {
     const ingest = fakeIngest();
-    initGlobal({ key: KEY, endpoint: ENDPOINT, fetch: ingest.fetch, timers: false, envSource: {}, heartbeat: false, deployMarker: false });
+    initGlobal({
+      key: KEY,
+      endpoint: ENDPOINT,
+      fetch: ingest.fetch,
+      timers: false,
+      envSource: {},
+      heartbeat: false,
+      deployMarker: false,
+    });
     const g = new FakeDeno();
     installDenoHooks(g as never);
     getClient()?.event({ title: "job done" });
@@ -232,7 +283,15 @@ describe("Deno", () => {
 describe("Bun.serve and Deno.serve", () => {
   it("Bun: the fetch handler's errors are reported and re-thrown; statuses recorded; this is the server", async () => {
     const ingest = fakeIngest();
-    initGlobal({ key: KEY, endpoint: ENDPOINT, fetch: ingest.fetch, timers: false, envSource: {}, heartbeat: false, deployMarker: false });
+    initGlobal({
+      key: KEY,
+      endpoint: ENDPOINT,
+      fetch: ingest.fetch,
+      timers: false,
+      envSource: {},
+      heartbeat: false,
+      deployMarker: false,
+    });
     let handler: ((req: Request) => Promise<unknown>) | undefined;
     const server = { port: 3000 };
     const serve = wrapBunServe((o) => {
@@ -252,13 +311,19 @@ describe("Bun.serve and Deno.serve", () => {
         },
       }),
     ).toBe(server);
-    expect(((await handler?.(new Request("http://x/ok"))) as Response).status).toBe(200);
+    if (!handler) throw new Error("Bun.serve was not called");
+    expect(((await handler(new Request("http://x/ok"))) as Response).status).toBe(200);
     expect(self).toBe(server);
-    await expect(handler?.(new Request("http://x/boom", { method: "POST" }))).rejects.toBe(err);
+    await expect(handler(new Request("http://x/boom", { method: "POST" }))).rejects.toBe(err);
     getClient()?.tick(true);
     await getClient()?.flush();
     expect(ingest.events().find((e) => e.type === "error")?.route).toBe("POST /boom");
-    expect(ingest.events().filter((e) => e.type === "metric").map((e) => [e.route, e.status])).toEqual([
+    expect(
+      ingest
+        .events()
+        .filter((e) => e.type === "metric")
+        .map((e) => [e.route, e.status]),
+    ).toEqual([
       ["GET /ok", 200],
       ["POST /boom", 500],
     ]);
@@ -273,7 +338,8 @@ describe("Bun.serve and Deno.serve", () => {
     serve({ port: 8000, handler: h });
     expect(seen[0]?.[0]).not.toBe(h);
     expect(seen[1]?.[1]).not.toBe(h);
-    expect((seen[2]?.[0] as { handler: unknown; port: number }).port).toBe(8000);
-    expect((seen[2]?.[0] as { handler: unknown }).handler).not.toBe(h);
+    const opts = seen[2]?.[0] as { handler: unknown; port: number } | undefined;
+    expect(opts?.port).toBe(8000);
+    expect(opts?.handler).not.toBe(h);
   });
 });

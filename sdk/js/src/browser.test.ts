@@ -182,7 +182,14 @@ describe("fetch and page hide", () => {
       if (calls === 1) await slow;
       return new Response(null, { status: 202 });
     }) as typeof fetch;
-    init({ key: "pl_test_abcdefgh1234", endpoint: "http://ingest.invalid/v1/events", timers: false, instrument: false, fetch: f, envSource: {} });
+    init({
+      key: "pl_test_abcdefgh1234",
+      endpoint: "http://ingest.invalid/v1/events",
+      timers: false,
+      instrument: false,
+      fetch: f,
+      envSource: {},
+    });
     uninstall = installBrowser(win as unknown as BrowserTarget, { fetch: false });
     getClient()?.capture(new Error("first"));
     const inFlight = getClient()?.flush();

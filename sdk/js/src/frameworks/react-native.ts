@@ -55,7 +55,10 @@ function capture(err: unknown, origin: string, fatal: boolean): void {
 }
 
 export function installReactNative(options: Pick<ReactNativeOptions, "AppState" | "errorUtils" | "hermes"> = {}): void {
-  const g = globalThis as unknown as Record<symbol, unknown> & { ErrorUtils?: ErrorUtilsLike; HermesInternal?: RejectionTracker };
+  const g = globalThis as unknown as Record<symbol, unknown> & {
+    ErrorUtils?: ErrorUtilsLike;
+    HermesInternal?: RejectionTracker;
+  };
   if (g[INSTALLED]) return;
   g[INSTALLED] = true;
   const eu = options.errorUtils ?? g.ErrorUtils;

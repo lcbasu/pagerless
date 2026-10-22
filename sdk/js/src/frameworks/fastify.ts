@@ -20,7 +20,9 @@ interface FastifyLike {
 }
 
 export async function pagerlessOnError(request: FastifyRequestLike, _reply: unknown, error: unknown): Promise<void> {
-  const pattern = [request?.routeOptions?.url, request?.routerPath].find((x) => typeof x === "string") as string | undefined;
+  const pattern = [request?.routeOptions?.url, request?.routerPath].find((x) => typeof x === "string") as
+    | string
+    | undefined;
   report(error, { framework: "fastify", route: routeOf(request?.method, pattern ?? request?.url) });
 }
 

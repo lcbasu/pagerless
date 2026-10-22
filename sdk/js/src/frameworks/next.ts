@@ -31,10 +31,13 @@ export interface NextErrorContext {
 }
 
 /** Control flow Next throws on purpose (redirect(), notFound(), dynamic bailouts), never a failure. */
-const NEXT_CONTROL = /^(NEXT_REDIRECT|NEXT_NOT_FOUND|NEXT_HTTP_ERROR_FALLBACK|DYNAMIC_SERVER_USAGE|BAILOUT_TO_CLIENT_SIDE_RENDERING)/;
+const NEXT_CONTROL =
+  /^(NEXT_REDIRECT|NEXT_NOT_FOUND|NEXT_HTTP_ERROR_FALLBACK|DYNAMIC_SERVER_USAGE|BAILOUT_TO_CLIENT_SIDE_RENDERING)/;
 
 function nextRuntime(): string | undefined {
-  return attempt(() => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.NEXT_RUNTIME);
+  return attempt(
+    () => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.NEXT_RUNTIME,
+  );
 }
 
 /** Starts Pagerless when the Next server starts (from PAGERLESS_KEY). */
@@ -63,7 +66,11 @@ function vercelWaitUntil(): ((p: Promise<unknown>) => void) | undefined {
 }
 
 /** Next.js 15+ calls this for every server error it catches. Resolves once the report is sent (edge) or queued. */
-export async function onRequestError(error: unknown, request?: NextRequestInfo, context?: NextErrorContext): Promise<void> {
+export async function onRequestError(
+  error: unknown,
+  request?: NextRequestInfo,
+  context?: NextErrorContext,
+): Promise<void> {
   try {
     const digest = (error as { digest?: unknown } | null)?.digest;
     if (typeof digest === "string" && NEXT_CONTROL.test(digest)) return;

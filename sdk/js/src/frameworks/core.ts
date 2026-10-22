@@ -26,7 +26,12 @@ export interface FrameworkReport {
 export function started(env?: unknown): Client | undefined {
   try {
     let c = getClient();
-    if (!c && env !== null && typeof env === "object" && typeof (env as { PAGERLESS_KEY?: unknown }).PAGERLESS_KEY === "string") {
+    if (
+      !c &&
+      env !== null &&
+      typeof env === "object" &&
+      typeof (env as { PAGERLESS_KEY?: unknown }).PAGERLESS_KEY === "string"
+    ) {
       c = init({ envSource: env as Record<string, unknown> });
     }
     c ??= ensureClient();
@@ -119,6 +124,8 @@ export function sendSoon(client: Client, waitUntil?: (p: Promise<unknown>) => vo
 export function waitUntilOf(holder: unknown): ((p: Promise<unknown>) => void) | undefined {
   return attempt(() => {
     const w = (holder as { waitUntil?: unknown } | null | undefined)?.waitUntil;
-    return typeof w === "function" ? (p: Promise<unknown>) => (w as (p: Promise<unknown>) => void).call(holder, p) : undefined;
+    return typeof w === "function"
+      ? (p: Promise<unknown>) => (w as (p: Promise<unknown>) => void).call(holder, p)
+      : undefined;
   });
 }

@@ -16,7 +16,12 @@ interface ExpressReq {
   route?: { path?: unknown };
 }
 
-export function pagerlessErrorHandler(): (err: unknown, req: ExpressReq, res: unknown, next: (err?: unknown) => void) => void {
+export function pagerlessErrorHandler(): (
+  err: unknown,
+  req: ExpressReq,
+  res: unknown,
+  next: (err?: unknown) => void,
+) => void {
   // Four parameters: that is how Express knows an error handler.
   return function pagerlessErrorHandler(err, req, _res, next) {
     const pattern = typeof req?.route?.path === "string" ? `${req.baseUrl ?? ""}${req.route.path}` : undefined;

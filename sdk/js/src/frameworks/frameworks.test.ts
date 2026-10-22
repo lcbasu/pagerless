@@ -16,7 +16,7 @@ vi.mock("@nestjs/core", () => ({
 import { getClient, init, resetForTests } from "../global.js";
 import { fakeIngest } from "../test-helpers.js";
 import type { OutgoingEvent } from "../types.js";
-import { onRequest as astroOnRequest, default as astroIntegration } from "./astro.js";
+import { default as astroIntegration, onRequest as astroOnRequest } from "./astro.js";
 import { isServerError, pathOnly, report, statusOf } from "./core.js";
 import { pagerlessErrorHandler } from "./express.js";
 import { pagerlessFastify } from "./fastify.js";
@@ -27,7 +27,7 @@ import { onRequestError, register } from "./next.js";
 import { nuxtAppPlugin, pagerlessNitro } from "./nuxt.js";
 import { handleError as reactRouterHandleError } from "./react-router.js";
 import { handleError as remixHandleError } from "./remix.js";
-import { handleError as svelteHandleError, handleErrorWithPagerless } from "./sveltekit.js";
+import { handleErrorWithPagerless, handleError as svelteHandleError } from "./sveltekit.js";
 import { pagerlessTrpcOnError, trpcOnError } from "./trpc.js";
 
 const KEY = "pl_test_abcdefgh1234";
@@ -109,7 +109,12 @@ describe("Next.js", () => {
     await onRequestError(
       Object.assign(new Error("Cannot read properties of undefined"), { digest: "123" }),
       { path: "/blog/hello?x=1", method: "GET", headers: {} },
-      { routerKind: "App Router", routePath: "/blog/[slug]", routeType: "render", renderSource: "react-server-components" },
+      {
+        routerKind: "App Router",
+        routePath: "/blog/[slug]",
+        routeType: "render",
+        renderSource: "react-server-components",
+      },
     );
     const [e] = await errors(ingest);
     expect(e?.route).toBe("GET /blog/[slug]");
@@ -118,7 +123,11 @@ describe("Next.js", () => {
 
   it("pages router: falls back to the request path without its query", async () => {
     const ingest = start();
-    await onRequestError(new Error("x"), { path: "/api/orders/42?k=v", method: "post" }, { routerKind: "Pages Router" });
+    await onRequestError(
+      new Error("x"),
+      { path: "/api/orders/42?k=v", method: "post" },
+      { routerKind: "Pages Router" },
+    );
     const [e] = await errors(ingest);
     expect(e?.route).toBe("POST /api/orders/:id");
     expect(e?.tags?.router).toBe("pages");
@@ -127,7 +136,9 @@ describe("Next.js", () => {
   it("skips redirect() and notFound(), which Next throws on purpose", async () => {
     const ingest = start();
     await onRequestError(Object.assign(new Error("NEXT_REDIRECT"), { digest: "NEXT_REDIRECT;replace;/login;307;" }));
-    await onRequestError(Object.assign(new Error("NEXT_HTTP_ERROR_FALLBACK;404"), { digest: "NEXT_HTTP_ERROR_FALLBACK;404" }));
+    await onRequestError(
+      Object.assign(new Error("NEXT_HTTP_ERROR_FALLBACK;404"), { digest: "NEXT_HTTP_ERROR_FALLBACK;404" }),
+    );
     expect(await errors(ingest)).toEqual([]);
   });
 
@@ -151,7 +162,12 @@ describe("Nuxt (Nitro)", () => {
     const app = nitro();
     pagerlessNitro(app);
     const waits: Promise<unknown>[] = [];
-    const event = { method: "GET", path: "/api/orders/9?x=1", context: { matchedRoute: { path: "/api/orders/:id" } }, waitUntil: (p: Promise<unknown>) => waits.push(p) };
+    const event = {
+      method: "GET",
+      path: "/api/orders/9?x=1",
+      context: { matchedRoute: { path: "/api/orders/:id" } },
+      waitUntil: (p: Promise<unknown>) => waits.push(p),
+    };
     app.fire.error?.(Object.assign(new Error("not found"), { statusCode: 404 }), { event });
     app.fire.error?.(new Error("db timeout"), { event });
     expect(waits).toHaveLength(1);
@@ -176,7 +192,9 @@ describe("SvelteKit", () => {
     const ingest = start();
     const event = { request: { method: "GET" }, url: { pathname: "/shop/42" }, route: { id: "/shop/[id]" } };
     svelteHandleError({ error: new Error("Not found: /x"), event, status: 404, message: "Not Found" });
-    expect(svelteHandleError({ error: new Error("load failed"), event, status: 500, message: "Internal Error" })).toBeUndefined();
+    expect(
+      svelteHandleError({ error: new Error("load failed"), event, status: 500, message: "Internal Error" }),
+    ).toBeUndefined();
     const errs = await errors(ingest);
     expect(errs.map((e) => [e.error?.message, e.route])).toEqual([["load failed", "GET /shop/[id]"]]);
   });
@@ -185,7 +203,10 @@ describe("SvelteKit", () => {
     const ingest = start();
     const waits: Promise<unknown>[] = [];
     const h = handleErrorWithPagerless(() => ({ message: "Sorry", code: "E1" }));
-    const out = h({ error: new Error("x"), event: { platform: { context: { waitUntil: (p: Promise<unknown>) => waits.push(p) } } } });
+    const out = h({
+      error: new Error("x"),
+      event: { platform: { context: { waitUntil: (p: Promise<unknown>) => waits.push(p) } } },
+    });
     expect(out).toEqual({ message: "Sorry", code: "E1" });
     expect(waits).toHaveLength(1);
     expect(await errors(ingest)).toHaveLength(1);
@@ -248,7 +269,9 @@ describe("NestJS", () => {
     f.catch(Object.assign(new Error("Not Found"), { getStatus: () => 404 }), http(req) as never);
     expect(base).toHaveLength(2);
     const errs = await errors(ingest);
-    expect(errs.map((e) => [e.error?.message, e.route, e.tags?.framework])).toEqual([["db down", "GET /orders/:id", "nestjs"]]);
+    expect(errs.map((e) => [e.error?.message, e.route, e.tags?.framework])).toEqual([
+      ["db down", "GET /orders/:id", "nestjs"],
+    ]);
   });
 
   it("outside HTTP (GraphQL) reports and re-throws, as Nest does", async () => {
@@ -321,7 +344,11 @@ describe("Express / Fastify / Koa", () => {
   it("Fastify: an onError hook, route pattern from routeOptions, 4xx skipped", async () => {
     const ingest = start();
     let hook: ((req: unknown, reply: unknown, err: unknown) => Promise<void>) | undefined;
-    const app = { addHook: (name: string, fn: typeof hook) => name === "onError" && (hook = fn) };
+    const app = {
+      addHook: (name: string, fn: typeof hook) => {
+        if (name === "onError") hook = fn;
+      },
+    };
     expect(pagerlessFastify(app as never)).toBe(app);
     await hook?.({ method: "PUT", url: "/items/3", routeOptions: { url: "/items/:id" } }, {}, new Error("x"));
     await hook?.({ method: "PUT", url: "/items/3" }, {}, Object.assign(new Error("v"), { statusCode: 400 }));
@@ -331,7 +358,9 @@ describe("Express / Fastify / Koa", () => {
   it("Koa: first middleware, reports and re-throws", async () => {
     const ingest = start();
     const err = new Error("koa route failed");
-    await expect(pagerlessKoa()({ method: "GET", path: "/k/1", _matchedRoute: "/k/:id" }, async () => Promise.reject(err))).rejects.toBe(err);
+    await expect(
+      pagerlessKoa()({ method: "GET", path: "/k/1", _matchedRoute: "/k/:id" }, async () => Promise.reject(err)),
+    ).rejects.toBe(err);
     expect((await errors(ingest)).map((e) => e.route)).toEqual(["GET /k/:id"]);
   });
 });
@@ -340,10 +369,20 @@ describe("tRPC", () => {
   it("reports INTERNAL_SERVER_ERROR with its cause; client errors are not reported", async () => {
     const ingest = start();
     const cause = new Error("stripe timeout");
-    pagerlessTrpcOnError({ error: Object.assign(new Error("wrapped"), { code: "INTERNAL_SERVER_ERROR", cause }), type: "mutation", path: "order.pay" });
-    pagerlessTrpcOnError({ error: Object.assign(new Error("nope"), { code: "UNAUTHORIZED" }), type: "query", path: "me" });
+    pagerlessTrpcOnError({
+      error: Object.assign(new Error("wrapped"), { code: "INTERNAL_SERVER_ERROR", cause }),
+      type: "mutation",
+      path: "order.pay",
+    });
+    pagerlessTrpcOnError({
+      error: Object.assign(new Error("nope"), { code: "UNAUTHORIZED" }),
+      type: "query",
+      path: "me",
+    });
     const errs = await errors(ingest);
-    expect(errs.map((e) => [e.error?.message, e.route, e.tags?.trpc_type])).toEqual([["stripe timeout", "trpc order.pay", "mutation"]]);
+    expect(errs.map((e) => [e.error?.message, e.route, e.tags?.trpc_type])).toEqual([
+      ["stripe timeout", "trpc order.pay", "mutation"],
+    ]);
   });
 
   it("trpcOnError calls your handler too", () => {

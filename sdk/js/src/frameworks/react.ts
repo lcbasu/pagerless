@@ -29,7 +29,9 @@ function reportReact(error: unknown, info: ErrorInfo | undefined, origin: string
 }
 
 /** For createRoot / hydrateRoot options (React 19): onUncaughtError, onCaughtError, onRecoverableError. */
-export function reactErrorHandler<I extends ErrorInfo>(callback?: (error: unknown, info: I) => void): (error: unknown, info: I) => void {
+export function reactErrorHandler<I extends ErrorInfo>(
+  callback?: (error: unknown, info: I) => void,
+): (error: unknown, info: I) => void {
   return (error, info) => {
     reportReact(error, info, "react-root");
     callback?.(error, info);

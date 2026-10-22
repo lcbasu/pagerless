@@ -37,7 +37,10 @@ export async function onRequest<R>(context: AstroContextLike, next: () => Promis
 
 export interface AstroIntegrationLike {
   name: string;
-  hooks: Record<string, (options: { addMiddleware?: (m: { entrypoint: string; order: "pre" | "post" }) => void }) => void>;
+  hooks: Record<
+    string,
+    (options: { addMiddleware?: (m: { entrypoint: string; order: "pre" | "post" }) => void }) => void
+  >;
 }
 
 /** The integration: adds the middleware first in the chain. */

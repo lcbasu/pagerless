@@ -6,17 +6,17 @@ exports[`npx pagerless connect --dry-run (proofsource-shaped repo) > prints the 
 12 services in proofsource
   service           runs on                                  change          key
   dashboard         Node · browser app (vite) · ECS          +3 lines        — VITE_PAGERLESS_KEY at build
-  try-proofsource   Cloudflare · pages (static) · Pages      no code change  — static files
-  proofsource-site  Cloudflare · pages · Pages               +16 −1 lines    Pages secret · proofsource-site
-  shopify           Node · react-router (Shopify app) · ECS  +1 line         SSM SecureString → task secret
-  api               Go · gin · ECS                           +10 −1 lines    SSM SecureString → task secret
+  try-proofsource   Cloudflare · Pages (static)              no code change  — static files
+  proofsource-site  Cloudflare · Pages Functions             +16 −1 lines    Pages secret · proofsource-site
+  shopify           Node · React Router (Shopify app) · ECS  +3 lines        SSM SecureString → task secret
+  api               Go · Gin · ECS                           +10 −1 lines    SSM SecureString → task secret
   migrate           Go · ECS                                 +12 lines       SSM SecureString → task secret
-  worker            Go · temporal · ECS                      +9 lines        SSM SecureString → task secret
-  edge_probe        Python · lambda · Lambda                 no code change  — errors via its CloudWatch alarms
-  fleet_compactor   Python · lambda · Lambda                 no code change  — errors via its CloudWatch alarms
-  ops_slack         Python · lambda · Lambda                 no code change  — errors via its CloudWatch alarms
-  security_digest   Python · lambda · Lambda                 no code change  — errors via its CloudWatch alarms
-  status_page       Python · lambda · Lambda                 no code change  — errors via its CloudWatch alarms
+  worker            Go · Temporal · ECS                      +9 lines        SSM SecureString → task secret
+  edge_probe        Python · Lambda                          no code change  — errors via its CloudWatch alarms
+  fleet_compactor   Python · Lambda                          no code change  — errors via its CloudWatch alarms
+  ops_slack         Python · Lambda                          no code change  — errors via its CloudWatch alarms
+  security_digest   Python · Lambda                          no code change  — errors via its CloudWatch alarms
+  status_page       Python · Lambda                          no code change  — errors via its CloudWatch alarms
   Skipped 4 not deployed (tools, backfills): bedrock-smoke, citations-backfill, emailpreview, gosecscan
 
 Alarms
@@ -124,11 +124,15 @@ Changes (12 files)
    },
 --- a/apps/shopify/app/entry.server.tsx
 +++ b/apps/shopify/app/entry.server.tsx
-@@ -1,3 +1,4 @@
+@@ -1,5 +1,8 @@
 +import "pagerless/auto";
  import { ServerRouter } from "react-router";
  
  export default function handleRequest() {
+   return ServerRouter;
+ }
++
++export { handleError } from "pagerless/react-router";
 --- a/cloud/api/main.go
 +++ b/cloud/api/main.go
 @@ -1,11 +1,14 @@
@@ -271,13 +275,13 @@ exports[`npx pagerless connect --dry-run > prints the plan and the diff against 
 
 7 services in proofsource
   service          runs on                            change          key
-  api              Go · gin · ECS                     +10 −1 lines    SSM SecureString → task secret
-  worker           Go · temporal · ECS                +9 lines        SSM SecureString → task secret
-  edge             Cloudflare · workers · Worker      +4 −2 lines     wrangler secret · proofsource-edge
-  ingest_orders    Python · lambda · Lambda           no code change  — errors via its CloudWatch alarms
-  nightly_report   Python · lambda · Lambda           no code change  — errors via its CloudWatch alarms
-  shopify-app      Node · react-router (Shopify app)  +1 line         shopify-app/.env.local
-  proofsource-web  Cloudflare · pages · Pages         new file        Pages secret · proofsource-web
+  api              Go · Gin · ECS                     +10 −1 lines    SSM SecureString → task secret
+  worker           Go · Temporal · ECS                +9 lines        SSM SecureString → task secret
+  edge             Cloudflare · Workers               +4 −2 lines     wrangler secret · proofsource-edge
+  ingest_orders    Python · Lambda                    no code change  — errors via its CloudWatch alarms
+  nightly_report   Python · Lambda                    no code change  — errors via its CloudWatch alarms
+  shopify-app      Node · React Router (Shopify app)  +3 lines        shopify-app/.env.local
+  proofsource-web  Cloudflare · Pages Functions       new file        Pages secret · proofsource-web
 
 Alarms
   4 CloudWatch alarms on 2 SNS topics (proofsource-alerts, proofsource-critical)
@@ -411,6 +415,12 @@ Changes (11 files)
  import { PassThrough } from "node:stream";
  import { createReadableStreamFromReadable } from "@react-router/node";
  import { renderToPipeableStream } from "react-dom/server";
+@@ -23,3 +24,5 @@
+     });
+   });
+ }
++
++export { handleError } from "pagerless/react-router";
 --- a/web/package.json
 +++ b/web/package.json
 @@ -2,5 +2,6 @@
