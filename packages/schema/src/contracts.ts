@@ -7,6 +7,7 @@ import type {
   Decision,
   Diagnosis,
   Level,
+  PasskeyCredential,
   Person,
   PolicyMode,
   PolicyPreset,
@@ -118,6 +119,50 @@ export interface AccountApi {
 
   audit(fromSeq?: number, limit?: number): Promise<AuditEntry[]>;
   verifyAudit(): Promise<{ ok: boolean; brokenAt: number | null }>;
+}
+
+/**
+ * AccountDO passkey store, separate from AccountApi so existing fakes stay valid. cloud/api registers a
+ * credential after the WebAuthn ceremony; AccountDO verifies approval assertions against it.
+ */
+export interface AccountPasskeysApi {
+  addPasskey(c: PasskeyCredential): Promise<void>;
+  listPasskeys(personId: string): Promise<Array<Omit<PasskeyCredential, "publicKey">>>;
+  removePasskey(personId: string, credentialId: string): Promise<void>;
+}
+
+/**
+ * Typed AccountDO errors. Errors lose their class across RPC, so the message starts with `[code]`;
+ * use `accountErrorCode(err)` to read it back.
+ */
+export const AccountErrorCodes = [
+  "not_found",
+  "invalid_input",
+  "invalid_state",
+  "approval_missing",
+  "approval_expired",
+  "approval_replayed",
+  "approval_mismatch",
+  "passkey_required",
+  "proof_invalid",
+] as const;
+export type AccountErrorCode = (typeof AccountErrorCodes)[number];
+
+export class AccountError extends Error {
+  constructor(
+    readonly code: AccountErrorCode,
+    detail: string,
+  ) {
+    super(`[${code}] ${detail}`);
+    this.name = "AccountError";
+  }
+}
+
+/** Reads the AccountErrorCode from an error thrown by AccountDO (works across RPC). */
+export function accountErrorCode(err: unknown): AccountErrorCode | null {
+  if (!(err instanceof Error)) return null;
+  const code = /^\[([a-z_]+)\]/.exec(err.message)?.[1] ?? "";
+  return (AccountErrorCodes as readonly string[]).includes(code) ? (code as AccountErrorCode) : null;
 }
 
 export type DeliveryRequest = {

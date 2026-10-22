@@ -240,3 +240,17 @@ export const WeekStats = z.object({
   humanSeconds: z.number().int().nonnegative(),
 });
 export type WeekStats = z.infer<typeof WeekStats>;
+
+/**
+ * A passkey registered for a person (by cloud/api after a WebAuthn registration ceremony).
+ * `publicKey` is the credential's COSE public key, base64url, exactly as WebAuthn registration returns it.
+ */
+export const PasskeyCredential = z.object({
+  id: z.string().min(1).max(1024),
+  personId: z.string(),
+  publicKey: z.string().min(1).max(4096),
+  counter: z.number().int().nonnegative(),
+  transports: z.array(z.string().max(32)).max(10).optional(),
+  createdAt: z.number().int(),
+});
+export type PasskeyCredential = z.infer<typeof PasskeyCredential>;
