@@ -6,7 +6,7 @@ import {
   appsPager,
   askLine,
   connectPager,
-  fit,
+  fitLine,
   homePager,
   LCD_MAX,
   type PagerView,
@@ -31,11 +31,11 @@ const fits = (v: PagerView) => {
   return v;
 };
 
-describe("fit", () => {
+describe("fitLine", () => {
   it("upper-cases and cuts at a word, never mid-word", () => {
-    expect(fit("Payments stopped working right now")).toBe("PAYMENTS STOPPED");
-    expect(fit("Maya's Shop")).toBe("MAYAS SHOP");
-    expect(fit("ABCDEFGHIJKLMNOPQRSTUVWXYZ")).toBe("ABCDEFGHIJKLMNOPQRSTUV");
+    expect(fitLine("Payments stopped working right now")).toBe("PAYMENTS STOPPED");
+    expect(fitLine("Maya's Shop")).toBe("MAYAS SHOP");
+    expect(fitLine("ABCDEFGHIJKLMNOPQRSTUVWXYZ")).toBe("ABCDEFGHIJKLMNOPQRSTUV");
   });
 });
 

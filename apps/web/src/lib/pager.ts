@@ -13,7 +13,7 @@ export type PagerView = { lines: string[]; tone: Tone };
 export const LCD_MAX = 22;
 
 /** Upper-case LCD text cut at a word boundary so it fits one line. */
-export function fit(s: string, max = LCD_MAX): string {
+export function fitLine(s: string, max = LCD_MAX): string {
   const t = lcdText(s).replace(/\s+/g, " ").trim();
   if (t.length <= max) return t;
   const cut = t.slice(0, max + 1).lastIndexOf(" ");
@@ -21,7 +21,7 @@ export function fit(s: string, max = LCD_MAX): string {
 }
 
 const view = (a: string, b: string | null, tone: Tone): PagerView => ({
-  lines: b === null ? [fit(a)] : [fit(a), fit(b)],
+  lines: b === null ? [fitLine(a)] : [fitLine(a), fitLine(b)],
   tone,
 });
 
@@ -34,7 +34,7 @@ const FLOOR_LCD: Record<FloorKind, string> = {
 
 /** "Payments stopped working" with the payments floor → "PAYMENTS FAILING"; else the title, cut to fit. */
 export function problemShort(p: Problem): string {
-  return p.decision.floor ? FLOOR_LCD[p.decision.floor] : fit(p.title);
+  return p.decision.floor ? FLOOR_LCD[p.decision.floor] : fitLine(p.title);
 }
 
 /** "Undo the 3:08 update" → "UNDO 3:08 UPDATE?" */
@@ -43,7 +43,7 @@ export function askLine(title: string): string {
     .replace(/\b(THE|A|AN|YOUR)\b/g, "")
     .replace(/\s+/g, " ")
     .trim();
-  return `${fit(short, LCD_MAX - 1)}?`;
+  return `${fitLine(short, LCD_MAX - 1)}?`;
 }
 
 const plural = (n: number, one: string, many = `${one}S`) => `${n} ${n === 1 ? one : many}`;
@@ -108,7 +108,7 @@ export function problemPager(n: {
 // ------------------------------------------------------------------ Apps
 
 /** "Maya's Shop" → "MAYAS SHOP" */
-const appName = (p: Project) => fit(p.name, 12);
+const appName = (p: Project) => fitLine(p.name, 12);
 
 export function appsPager(projects: Project[]): PagerView {
   const down = projects.filter((p) => p.state === "down");
@@ -208,13 +208,13 @@ export function planPager(p: PlanInfo): PagerView {
 export function weeklyPager(w: { fixedByHelper: number; neededYou: number; secondsSpent: number }): PagerView {
   if (w.neededYou === 0) return view(`HELPER FIXED ${w.fixedByHelper}`, "0 WAKE-UPS", "green");
   const v = view(`HELPER FIXED ${w.fixedByHelper}`, `NEEDED YOU ${w.neededYou}X`, "amber");
-  return { ...v, lines: [...v.lines, fit(`SPENT ${lcdDuration(w.secondsSpent * 1000)}`)] };
+  return { ...v, lines: [...v.lines, fitLine(`SPENT ${lcdDuration(w.secondsSpent * 1000)}`)] };
 }
 
 // ------------------------------------------------------------------ Setup: connect
 
 export function connectPager(n: { online: boolean; name: string | null }): PagerView {
   return n.online
-    ? view(fit(n.name ?? "YOUR APP").replace(/\s+/g, "-"), "IS ONLINE", "green")
+    ? view(fitLine(n.name ?? "YOUR APP").replace(/\s+/g, "-"), "IS ONLINE", "green")
     : view("WAITING FOR", "YOUR APP", "amber");
 }
