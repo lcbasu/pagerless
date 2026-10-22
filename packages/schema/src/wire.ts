@@ -12,7 +12,11 @@ export type Level = z.infer<typeof Level>;
 export const FloorKind = z.enum(["app_silent", "crash_loop", "http_5xx", "payments_failing"]);
 export type FloorKind = z.infer<typeof FloorKind>;
 
-export const EventType = z.enum(["error", "metric", "heartbeat", "deploy", "custom"]);
+/**
+ * "resolve" (additive): the source says the thing behind `fingerprint` is healthy again (a CloudWatch
+ * alarm back to OK). Core closes the open problem for that fingerprint; without one it is ignored.
+ */
+export const EventType = z.enum(["error", "metric", "heartbeat", "deploy", "custom", "resolve"]);
 export type EventType = z.infer<typeof EventType>;
 
 /** One event as sent by pagerless/auto or the JSON event API. `id` is the idempotency key. */
