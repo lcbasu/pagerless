@@ -41,10 +41,16 @@ describe("setup step 1: connect", () => {
         cliReport: { projectId: "prj_shop", units: [], services: 7, alarms: 4, jobs: 7, at: 1, repo: "proofsource" },
       },
     });
+    // After the terminal set it up, the page says so instead of offering install options again.
+    expect(await screen.findByRole("heading", { name: "proofsource is set up" })).toBeInTheDocument();
     expect(
-      await screen.findByText(/Connected 7 services · 4 alarms · 7 jobs from proofsource\. Deploy as usual/),
+      screen.getByText(/Connected 7 services · 4 alarms · 7 jobs in proofsource\. Merge the pull request/),
     ).toBeInTheDocument();
+    expect(screen.queryByText("Ask your AI to do it")).not.toBeInTheDocument();
     expect(screen.getByText("7 SERVICES SET UP WAITING FOR DEPLOY", { selector: ".sr-only" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next" })).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "Connect another app" }));
+    expect(screen.getByText("Ask your AI to do it")).toBeInTheDocument();
   });
 
   it("one-click connect sends the browser to the host's connect flow", async () => {

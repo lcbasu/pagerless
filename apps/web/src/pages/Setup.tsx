@@ -135,11 +135,10 @@ export function foundLine(name: string | null, status: ProjectStatus | null): st
 }
 
 /** What `npx pagerless connect` set up, polled until the app is online. */
-function useCliReport(online: boolean): CliReportView | null {
+function useCliReport(): CliReportView | null {
   const { api, pollMs } = useDeps();
   const [report, setReport] = useState<CliReportView | null>(null);
   useEffect(() => {
-    if (online) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
@@ -156,7 +155,7 @@ function useCliReport(online: boolean): CliReportView | null {
       live = false;
       if (timer) clearTimeout(timer);
     };
-  }, [api, pollMs, online]);
+  }, [api, pollMs]);
   return report;
 }
 
@@ -196,10 +195,13 @@ export function SetupConnect() {
   const navigate = useNavigate();
   const conn = useResource((a) => a.connect());
   const [how, setHow] = useState<"ai" | "line" | "host">("ai");
+  const [otherWay, setOtherWay] = useState(false);
   const project: Project | null = conn.status === "ok" ? conn.data.project : null;
-  const { status, error } = useFirstEvent(project?.id ?? null);
+  const cli = useCliReport();
+  // Watch the app the terminal connected, when it reported: an account's first app can be another one
+  // (proofsource sent heartbeats while this screen watched "My app" and said WAITING FOR DEPLOY).
+  const { status, error } = useFirstEvent(cli?.projectId ?? project?.id ?? null);
   const online = status?.online === true;
-  const cli = useCliReport(online);
 
   if (conn.status === "loading")
     return (
@@ -270,13 +272,33 @@ export function SetupConnect() {
   return (
     <SetupFrame
       step={1}
-      title={online ? `${project?.name ?? "Your app"} is connected` : "Connect your app"}
+      title={
+        online
+          ? `${project?.name ?? "Your app"} is connected`
+          : cli
+            ? `${cli.repo ?? "Your app"} is set up`
+            : "Connect your app"
+      }
       pager={
         !online && cli ? cliSetupPager(cli) : connectPager({ online, name: project?.name ?? status?.service ?? null })
       }
     >
       {/* Once the app is found, the ways to connect are done with: only the confirmation and Next remain (bug 10). */}
-      {!online && (
+      {/* After `npx pagerless connect` the install choices are done with: say what was set up and what's next. */}
+      {!online && cli && !otherWay && (
+        <div className="box">
+          <b>Set up from your terminal</b>
+          <p className="muted" style={{ margin: "var(--s2) 0 0" }}>
+            {connectedLine(cli)}
+            {cli.repo ? ` in ${cli.repo}` : ""}. Merge the pull request and deploy; this page lights up when the first
+            service checks in.
+          </p>
+          <button type="button" className="link-btn" onClick={() => setOtherWay(true)}>
+            Connect another app
+          </button>
+        </div>
+      )}
+      {!online && (!cli || otherWay) && (
         <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
           <legend className="sr-only">How do you want to connect?</legend>
           <div className="picks">
@@ -303,8 +325,7 @@ export function SetupConnect() {
             <>
               {cli ? (
                 <p className="muted" style={{ margin: 0 }}>
-                  {connectedLine(cli)}
-                  {cli.repo ? ` from ${cli.repo}` : ""}. Deploy as usual; this updates when the first one checks in.
+                  Waiting for the first check-in. You can set up who to wake meanwhile.
                 </p>
               ) : (
                 <p className="muted" style={{ margin: 0 }}>
@@ -316,12 +337,12 @@ export function SetupConnect() {
           )}
         </div>
         <div className="btn-row" style={{ margin: 0 }}>
-          {!online && (
+          {!online && !cli && (
             <button type="button" className="btn alt" onClick={() => navigate("/setup/people")}>
               Skip for now
             </button>
           )}
-          <button type="button" className="btn" disabled={!online} onClick={() => navigate("/setup/people")}>
+          <button type="button" className="btn" disabled={!online && !cli} onClick={() => navigate("/setup/people")}>
             Next
           </button>
         </div>

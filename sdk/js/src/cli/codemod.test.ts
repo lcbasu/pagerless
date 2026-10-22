@@ -205,3 +205,58 @@ describe("codemods", () => {
     expect(gitIgnores(memoryRepo({ ".gitignore": "dist\n" }), ".env.local")).toBe(false);
   });
 });
+
+describe("ecsSecret never replaces the container's own secrets (proofsource api/worker outage, 0.2.8)", () => {
+  const task = {
+    resource: "aws_ecs_task_definition.worker",
+    family: null,
+    service: null,
+    executionRole: null,
+    executionRoleArn: null,
+    container: "worker",
+    file: "ecs.tf",
+  };
+  const tf = (secrets: string) => `resource "aws_ecs_task_definition" "worker" {
+  container_definitions = jsonencode([{
+    name = "worker"
+    environment = concat([
+      { name = "A", value = "1" },
+    ], local.env)
+    ${secrets}
+    logConfiguration = {
+      logDriver = "awslogs"
+    }
+  }])
+}
+`;
+  const count = (t: string) => (t.match(/\bsecrets\s*=/g) ?? []).length;
+
+  it("adds the key inside secrets = concat([...], ...), keeping every other secret", () => {
+    const before = tf(`secrets = concat([
+      { name = "SECRETBOX", valueFrom = "\${local.shared}:SECRETBOX::" },
+    ], local.more)`);
+    const after = ecsSecret(before, task) ?? "";
+    expect(count(after)).toBe(1);
+    expect(after).toContain('{ name = "SECRETBOX"');
+    expect(after).toMatch(/secrets = concat\(\[\n\s+\{ name = "PAGERLESS_KEY"/);
+    expect(after).toContain("], local.more)");
+  });
+
+  it("wraps a reference: secrets = local.x becomes concat(local.x, [key])", () => {
+    const after = ecsSecret(tf("secrets = local.worker_secrets"), task) ?? "";
+    expect(count(after)).toBe(1);
+    expect(after).toContain(
+      'secrets = concat(local.worker_secrets, [{ name = "PAGERLESS_KEY", valueFrom = data.aws_ssm_parameter.pagerless_key.arn }])',
+    );
+  });
+
+  it("leaves anything else to a person rather than adding a second secrets key", () => {
+    expect(ecsSecret(tf("secrets = var.on ? local.a : local.b"), task)).toBeNull();
+  });
+
+  it("still adds a secrets key when the container has none (and ignores one nested deeper)", () => {
+    const after = ecsSecret(tf(""), task) ?? "";
+    expect(count(after)).toBe(1);
+    expect(after).toContain('{ name = "PAGERLESS_KEY"');
+  });
+});
