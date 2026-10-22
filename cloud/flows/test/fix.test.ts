@@ -334,6 +334,32 @@ describe("FixWorkflow", () => {
     expect(out.outcome).toBe("done");
     expect((await hostState(a.target?.resource ?? "")).calls).toEqual(["undo:v1"]);
   });
+
+  it("B2: the blamed update was already undone: says so plainly and checks the errors, no failure", async () => {
+    // Walkthrough, 22 Oct: live was already the older update; the undo failed with "There is no
+    // earlier update to go back to." and paged everyone.
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const first = action(uid("act"), prb, { params: { toVersionId: "v1" } });
+    await seed(acc, { problem: problem(prb), ...team(), action: first, script: { rates: [0] } });
+    await runFix(acc, prb, first.id); // v1 is live now
+
+    const act = uid("act");
+    const a = action(act, prb, {
+      title: "Undo the 10:29 update",
+      params: { fromRelease: "v2", toRelease: "v1" },
+      target: first.target,
+    });
+    await seed(acc, { problem: problem(prb, "wake", "acked"), ...team(), action: a, script: { rates: [0] } });
+    const out = await runFix(acc, prb, act);
+
+    expect(out.outcome).toBe("done");
+    const st = await account(acc).state();
+    expect(st.actionStates).toEqual(["running", "verifying", "done"]);
+    expect(st.action?.result?.detail).toContain("The 10:29 update isn't live any more.");
+    expect(st.reopened).toEqual([]);
+    expect((await hostState(a.target?.resource ?? "")).calls).toEqual(["undo:v1"]); // nothing new ran
+  });
 });
 
 describe("FixWorkflow, verify-only (the customer's agent did the fix)", () => {
