@@ -2258,7 +2258,6 @@ export class AccountDO
   }
 }
 
-/** The helper's "couldn't diagnose" answer (model "none", no plan). Replaceable by a real diagnosis. */
 function isKnownZone(tz: string): boolean {
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: tz });
@@ -2268,6 +2267,7 @@ function isKnownZone(tz: string): boolean {
   }
 }
 
+/** The helper's "couldn't diagnose" answer (model "none", no plan). Replaceable by a real diagnosis. */
 function isPlaceholderDiagnosis(stored: string): boolean {
   try {
     const d = JSON.parse(stored) as { model?: unknown };
