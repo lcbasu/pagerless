@@ -1,4 +1,4 @@
-import { type Channel, type ChannelKind, type PolicyPreset, PRESETS } from "@pagerless/schema";
+import { type Channel, type ChannelKind, Ingest, type PolicyPreset, PRESETS } from "@pagerless/schema";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import type { Project, ProjectStatus } from "../api";
@@ -48,8 +48,22 @@ function SetupFrame({
   );
 }
 
-export function aiPrompt(key: string): string {
-  return `Add Pagerless to my app.\nMy key is ${key}`;
+/**
+ * Where an app should send its events when this server is not the package's built-in address
+ * (Ingest.baseUrl): any self-hosted or workers.dev deploy. Null when the default already points here.
+ * Regression (prod, 22 Oct): setup never mentioned it, so a connected app sent to a host that didn't exist.
+ */
+export function ingestEndpoint(origin: string): string | null {
+  return new URL(origin).host === new URL(Ingest.baseUrl).host ? null : `${origin}/ingest${Ingest.eventsPath}`;
+}
+
+export function aiPrompt(key: string, endpoint: string | null = null): string {
+  return `Add Pagerless to my app.\nMy key is ${key}${endpoint ? `\nSend events to ${endpoint} (PAGERLESS_ENDPOINT)` : ""}`;
+}
+
+/** The environment lines to paste into the app's settings. */
+export function envLines(key: string, endpoint: string | null): string {
+  return `PAGERLESS_KEY=${key}${endpoint ? `\nPAGERLESS_ENDPOINT=${endpoint}` : ""}`;
 }
 
 /** Shows the key masked like the mock ("pl_live_8f2c…a91") until the person copies it. */
@@ -148,6 +162,7 @@ export function SetupConnect() {
       </SetupFrame>
     );
   const key = conn.data.key;
+  const endpoint = ingestEndpoint(window.location.origin);
 
   const choices: Array<{ id: typeof how; title: string; body: ReactNode }> = [
     {
@@ -156,8 +171,8 @@ export function SetupConnect() {
       body: (
         <>
           <p>Paste into Cursor, Lovable, Bolt or Claude.</p>
-          <pre className="code">{`Add Pagerless to my app.\nMy key is ${maskKey(key)}`}</pre>
-          <CopyButton text={aiPrompt(key)} />
+          <pre className="code">{aiPrompt(maskKey(key), endpoint)}</pre>
+          <CopyButton text={aiPrompt(key, endpoint)} />
         </>
       ),
     },
@@ -169,9 +184,11 @@ export function SetupConnect() {
           <p>Do it yourself.</p>
           <pre className="code">{`npm i pagerless\nimport 'pagerless/auto'`}</pre>
           <p className="note" style={{ margin: "0 0 8px" }}>
-            Then set <code>PAGERLESS_KEY</code> to your key.
+            Then set {endpoint ? "these in your app's settings" : <code>PAGERLESS_KEY</code>}
+            {endpoint ? ":" : " to your key."}
           </p>
-          <CopyButton text={key} label="Copy key" />
+          {endpoint && <pre className="code">{envLines(maskKey(key), endpoint)}</pre>}
+          <CopyButton text={endpoint ? envLines(key, endpoint) : key} label={endpoint ? "Copy settings" : "Copy key"} />
         </>
       ),
     },

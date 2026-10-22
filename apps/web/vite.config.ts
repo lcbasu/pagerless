@@ -14,6 +14,7 @@ export default defineConfig({
     proxy: {
       "/v1": { target: API },
       "/mcp": { target: API },
+      "/ingest": { target: API },
     },
   },
   preview: { port: 5180, strictPort: true },

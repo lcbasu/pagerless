@@ -3,7 +3,7 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { renderApp } from "../test-utils";
-import { aiPrompt, foundLine, presetOf } from "./Setup";
+import { aiPrompt, envLines, foundLine, ingestEndpoint, presetOf } from "./Setup";
 
 describe("setup step 1: connect", () => {
   it("shows the ask-your-AI prompt with the key, then goes live when the first event arrives", async () => {
@@ -29,7 +29,9 @@ describe("setup step 1: connect", () => {
   it("copies the ask-your-AI prompt while waiting", async () => {
     const { deps } = renderApp("/setup", { mock: { onlineAfterPolls: 1000 } });
     await userEvent.click((await screen.findAllByRole("button", { name: "Copy" }))[0] as HTMLElement);
-    expect(deps.copy).toHaveBeenCalledWith(aiPrompt("pl_live_8f2c4e7d1b9a0c3e5f6a7b8c9d0e1a91"));
+    expect(deps.copy).toHaveBeenCalledWith(
+      aiPrompt("pl_live_8f2c4e7d1b9a0c3e5f6a7b8c9d0e1a91", ingestEndpoint(window.location.origin)),
+    );
     expect(await screen.findByText("Copied. Paste it into your AI.")).toBeInTheDocument();
   });
 
@@ -114,5 +116,24 @@ describe("presetOf", () => {
     // pager said HELPER: CUSTOM though every row matched Balanced.
     const back = [...PRESETS.balanced, { kind: "undo_update", mode: "ask", when: { floor: ["payments_failing"] } }];
     expect(presetOf(back)).toBe("balanced");
+  });
+});
+
+describe("where the app sends events (regression: prod setup pointed apps at a host that didn't exist)", () => {
+  it("a deploy that isn't the built-in address tells the app its ingest URL", () => {
+    const e = ingestEndpoint("https://pl-prod-web.lokesh-4ec.workers.dev");
+    expect(e).toBe("https://pl-prod-web.lokesh-4ec.workers.dev/ingest/v1/events");
+    expect(aiPrompt("pl_live_x", e)).toContain(
+      "Send events to https://pl-prod-web.lokesh-4ec.workers.dev/ingest/v1/events",
+    );
+    expect(envLines("pl_live_x", e)).toBe(
+      "PAGERLESS_KEY=pl_live_x\nPAGERLESS_ENDPOINT=https://pl-prod-web.lokesh-4ec.workers.dev/ingest/v1/events",
+    );
+  });
+
+  it("the built-in address needs no extra line", () => {
+    expect(ingestEndpoint("https://in.pagerless.dev")).toBeNull();
+    expect(aiPrompt("k")).toBe("Add Pagerless to my app.\nMy key is k");
+    expect(envLines("k", null)).toBe("PAGERLESS_KEY=k");
   });
 });
