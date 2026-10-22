@@ -58,6 +58,18 @@ describe("heroku", () => {
     expect(r).toEqual({ ok: true, detail: 'Heroku is rolling back to "Deploy 1a2b".' });
   });
 
+  it("skips releases Heroku marks ineligible for rollback", async () => {
+    const { ctx } = ctxWith([
+      {
+        body: [
+          { ...releases[0], eligible_for_rollback: true },
+          { ...releases[2], eligible_for_rollback: false },
+        ],
+      },
+    ]);
+    expect((await heroku.listVersions(ctx, "shop")).map((v) => v.id)).toEqual(["r3"]);
+  });
+
   it("undo to a given release", async () => {
     const { ctx, calls } = ctxWith([{ status: 201, body: {} }]);
     await heroku.undo(ctx, "shop", "r1");

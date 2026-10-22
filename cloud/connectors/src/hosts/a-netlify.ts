@@ -73,5 +73,6 @@ export const netlifyConnect: ConnectInfo = {
   scopes: [],
   scopeSeparator: " ",
   resource: "<site id>",
-  notes: "Netlify OAuth has no scopes; the token can act on every site the user can.",
+  notes:
+    "Netlify OAuth has no scopes; the token can act on every site the user can. The code-for-token exchange URL is community-documented, not in Netlify's official docs (verify before launch).",
 };

@@ -21,6 +21,7 @@ type Release = {
   description?: string;
   status?: string;
   current?: boolean;
+  eligible_for_rollback?: boolean;
 };
 type Formation = { type: string; quantity: number };
 
@@ -31,7 +32,11 @@ const app = (resource: string) => `/apps/${encodeURIComponent(resource)}`;
 
 export function parseHerokuReleases(list: Release[]): Version[] {
   return list
-    .filter((r) => r.current === true || r.status === undefined || r.status === "succeeded")
+    .filter(
+      (r) =>
+        r.current === true ||
+        ((r.status === undefined || r.status === "succeeded") && r.eligible_for_rollback !== false),
+    )
     .map((r) => ({
       id: r.id,
       createdAt: toEpochMs(r.created_at),

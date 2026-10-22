@@ -70,6 +70,8 @@ export type RequestOptions = {
   retries?: number;
   /** Longest Retry-After we are willing to wait inside one call. Default 10 s; longer waits throw instead. */
   maxRetryWaitMs?: number;
+  /** Don't add `Authorization: Bearer <accessToken>` (hosts that take the credential in another header). */
+  noBearer?: boolean;
   /** Injected for tests. */
   sleep?: (ms: number) => Promise<void>;
 };
@@ -164,7 +166,8 @@ export async function requestJson<T>(
   const maxRetryWaitMs = opts.maxRetryWaitMs ?? 10_000;
   const sleep = opts.sleep ?? defaultSleep;
   const headers: Record<string, string> = { accept: "application/json", ...lowerKeys(opts.headers) };
-  if (!("authorization" in headers) && ctx.accessToken) headers.authorization = `Bearer ${ctx.accessToken}`;
+  if (!opts.noBearer && !("authorization" in headers) && ctx.accessToken)
+    headers.authorization = `Bearer ${ctx.accessToken}`;
   if (opts.body !== undefined) headers["content-type"] ??= "application/json";
   const fullUrl = buildUrl(url, opts.query);
 

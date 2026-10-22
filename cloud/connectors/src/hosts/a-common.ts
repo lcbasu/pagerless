@@ -14,6 +14,8 @@ export type ConnectInfo =
       /** Requested scopes, least privilege for undo/restart/scale. Empty when the host has no scope model. */
       scopes: readonly string[];
       scopeSeparator: " " | ",";
+      /** The host requires PKCE (S256) on the authorize + token calls. */
+      pkce?: boolean;
       /** Shape of the `resource` string the connector expects, shown to whoever wires an app. */
       resource: string;
       notes?: string;
