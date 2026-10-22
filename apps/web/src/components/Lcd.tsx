@@ -28,7 +28,7 @@ export function Lcd({ lines, size = "md", live, className }: LcdProps) {
 }
 
 /**
- * The status light in the pager's right key. One meaning everywhere, web and iOS:
+ * The status light in the pager's centre key. One meaning everywhere, web and iOS:
  * red = needs you now (slow pulse), amber = watching / told you, green = all good, off = quiet.
  * Colour is never the only signal: the LCD text always says the state.
  */
@@ -60,8 +60,8 @@ export function Pager({
       <Lcd lines={lines} live={live} />
       <div className="keys" aria-hidden="true">
         <span />
-        <span />
         <span className="led" />
+        <span />
       </div>
     </div>
   );
