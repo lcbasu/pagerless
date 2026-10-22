@@ -1,6 +1,6 @@
 import {
   ALWAYS_NEVER,
-  type Channel,
+  Channel,
   ChannelKind,
   IdPrefix,
   Level,
@@ -12,9 +12,9 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { normalizeEmail } from "../auth/session.js";
 import { pushPasskeys } from "../auth/sync.js";
-import { type AppEnv, personOf, readJson, requireAccount, upstream } from "../context.js";
+import { type AppEnv, type Ctx, personOf, readJson, requireAccount, upstream } from "../context.js";
 import { newId, newSecret } from "../crypto.js";
-import { badRequest, forbidden, notFound } from "../errors.js";
+import { ApiError, badRequest, forbidden, notFound } from "../errors.js";
 import { sendAccountEmail } from "../mail.js";
 import { sealChannelConfig } from "../secrets.js";
 
@@ -29,7 +29,8 @@ rules.get("/", async (c) => {
 
 rules.put("/", async (c) => {
   const a = await requireAccount(c, { ownerOnly: true });
-  const rule = await readJson(c, PolicyRule);
+  // Accepts the rule itself or `{ rule }` (web client).
+  const rule = await readJson(c, z.union([PolicyRule, z.object({ rule: PolicyRule }).transform((x) => x.rule)]));
   if (ALWAYS_NEVER.includes(rule.kind) && rule.mode !== "never") {
     throw badRequest("Changing or deleting saved data is always off. No rule can turn it on.");
   }
@@ -127,16 +128,49 @@ const PersonPatch = z.object({
 });
 
 /** Owners edit anyone; members edit only themselves. */
-people.patch("/:id", async (c) => {
+/** PATCH, and PUT with a whole Person (phones, seed): only name, order and phone change; never role or email. */
+const updatePerson = async (c: Ctx) => {
   const a = await requireAccount(c, { humanOnly: true });
-  const id = c.req.param("id");
+  const id = c.req.param("id") ?? "";
   if (a.role !== "owner" && a.personId !== id) throw forbidden("You can only change your own details.");
   const patch = await readJson(c, PersonPatch);
   const acc = c.var.deps.account(a.accountId);
   const cur = (await upstream(c, "load people", () => acc.listPeople())).find((p) => p.id === id);
   if (!cur) throw notFound("We couldn't find this person.");
   const person = await upstream(c, "save these details", () => acc.upsertPerson({ ...cur, ...patch }));
-  return c.json({ person });
+  return c.json({ ...person, person });
+};
+people.patch("/:id", updatePerson);
+people.put("/:id", updatePerson);
+
+/** Adds someone to the call list without an invite email (seed, and owners adding a phone-only backup). */
+people.post("/", async (c) => {
+  const a = await requireAccount(c, { ownerOnly: true });
+  const deps = c.var.deps;
+  const body = await readJson(c, InviteBody);
+  const email = normalizeEmail(body.email);
+  const acc = deps.account(a.accountId);
+  if ((await upstream(c, "load people", () => acc.listPeople())).some((p) => p.email === email)) {
+    throw new ApiError("conflict", "This person is already on this account.");
+  }
+  const person: Person = {
+    id: newId(IdPrefix.person, deps.now(), deps.random),
+    name: body.name,
+    email,
+    role: "member",
+    order: body.order,
+    phoneE164: body.phoneE164,
+  };
+  await upstream(c, "add this person", () => acc.upsertPerson(person));
+  await deps.directory.createInvite({
+    email,
+    accountId: a.accountId,
+    personId: person.id,
+    role: "member",
+    invitedBy: personOf(a),
+    at: deps.now(),
+  });
+  return c.json({ ...person, person }, 201);
 });
 
 // ------------------------------------------------------------------ channels
@@ -160,7 +194,6 @@ channels.post("/", async (c) => {
   const deps = c.var.deps;
   const body = await readJson(c, ChannelBody);
   if (a.role !== "owner" && body.personId !== a.personId) throw forbidden("You can only add ways to reach yourself.");
-  if (body.kind === "webhook") throw badRequest("Add webhooks with POST /v1/webhooks so you get a signing secret.");
   const id = newId(IdPrefix.channel, deps.now(), deps.random);
   const config = await upstream(c, "save these settings", () =>
     sealChannelConfig(deps, a.accountId, id, body.kind, body.config, a.actor),
@@ -175,7 +208,32 @@ channels.post("/", async (c) => {
     lastTestOk: null,
   };
   const saved = await upstream(c, "save this alert", () => deps.account(a.accountId).upsertChannel(channel));
-  return c.json({ channel: saved }, 201);
+  return c.json({ ...saved, channel: saved }, 201);
+});
+
+/** Web client: upsert a whole channel (`{ channel }`). New secret values are moved into AccountDO. */
+channels.put("/", async (c) => {
+  const a = await requireAccount(c, { humanOnly: true });
+  const deps = c.var.deps;
+  const { channel: input } = await readJson(c, z.object({ channel: Channel }));
+  if (a.role !== "owner" && input.personId !== a.personId)
+    throw forbidden("You can only change ways to reach yourself.");
+  const acc = deps.account(a.accountId);
+  const existing = (await upstream(c, "load alerts", () => acc.listChannels())).find((x) => x.id === input.id);
+  const id = existing?.id ?? newId(IdPrefix.channel, deps.now(), deps.random);
+  const config = await upstream(c, "save these settings", () =>
+    sealChannelConfig(deps, a.accountId, id, input.kind, input.config, a.actor),
+  );
+  const saved = await upstream(c, "save this alert", () =>
+    acc.upsertChannel({
+      ...input,
+      id,
+      config,
+      lastTestAt: existing?.lastTestAt ?? null,
+      lastTestOk: existing?.lastTestOk ?? null,
+    }),
+  );
+  return c.json({ channel: saved }, existing ? 200 : 201);
 });
 
 const PushIosBody = z.object({
@@ -225,11 +283,14 @@ channels.post("/:id/test", async (c) => {
   const people = await upstream(c, "load people", () => acc.listPeople());
   const person = people.find((p) => p.id === (channel.personId ?? a.personId));
   if (!person) throw notFound("This alert isn't linked to a person.");
-  const result = await upstream(c, "send a test", () => deps.deliver.test(channel, person, a.accountId));
+  const result = await upstream(c, "send a test", () =>
+    deps.deliver.testChannel({ channel, person, accountId: a.accountId }),
+  );
   const updated = await upstream(c, "save the test result", () =>
     acc.upsertChannel({ ...channel, lastTestAt: result.at, lastTestOk: result.ok }),
   );
-  return c.json({ result, channel: updated });
+  // DeliveryResult at the top level (phones, web), plus the updated channel.
+  return c.json({ ...result, result, channel: updated });
 });
 
 // ------------------------------------------------------------------ signed outbound webhooks

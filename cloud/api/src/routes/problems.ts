@@ -61,13 +61,55 @@ problems.get("/", async (c) => {
   return c.json({ problems: list });
 });
 
+/** Plain words for an audit entry. Unknown kinds fall back to the kind itself, humanized. */
+export function timelineText(e: AuditEntry): string {
+  const title = typeof e.data.title === "string" ? e.data.title : null;
+  const summary = typeof e.data.summary === "string" ? e.data.summary : null;
+  const words = e.kind.replace(/[._]/g, " ").trim();
+  const base = words.charAt(0).toUpperCase() + words.slice(1);
+  return (summary ?? (title ? `${base}: ${title}` : base)).slice(0, 300);
+}
+
+const HOT = /open|page|call|fail|wake|broke|escalat/i;
+const PAGED = /^(deliver|delivery|escalat|page|call)/i;
+
+/** ProblemView (web) and { problem, actions } (phones): one superset. */
 problems.get("/:id", async (c) => {
   const a = await requireAccount(c);
+  const deps = c.var.deps;
   const id = c.req.param("id");
-  const problem = await upstream(c, "load this problem", () => c.var.deps.account(a.accountId).getProblem(id));
+  const problem = await upstream(c, "load this problem", () => deps.account(a.accountId).getProblem(id));
   if (!problem) throw notFound("We couldn't find this problem.");
   const entries = await problemAudit(c, a.accountId, id);
-  return c.json({ problem, actions: await problemActions(c, a.accountId, entries) });
+  const project = await deps.directory.getProject(a.accountId, problem.projectId);
+  const paged = entries.find((e) => PAGED.test(e.kind));
+  return c.json({
+    problem,
+    actions: await problemActions(c, a.accountId, entries),
+    timeline: entries.map((e) => ({ at: e.at, text: timelineText(e), hot: HOT.test(e.kind) })),
+    appName: project?.name ?? "Your app",
+    pagedAt: paged?.at ?? null,
+  });
+});
+
+/**
+ * "I'll handle it": turns down every fix still waiting for a yes, then marks the problem as yours.
+ * Two AccountDO calls (the contract has no single method); each is idempotent to retry.
+ */
+problems.post("/:id/handle", async (c) => {
+  const a = await requireAccount(c, { humanOnly: true });
+  const id = c.req.param("id");
+  const acc = c.var.deps.account(a.accountId);
+  const problem = await upstream(c, "load this problem", () => acc.getProblem(id));
+  if (!problem) throw notFound("We couldn't find this problem.");
+  const pending = (await problemActions(c, a.accountId, await problemAudit(c, a.accountId, id))).filter(
+    (x) => x.state === "proposed" || x.state === "awaiting_approval",
+  );
+  const rejected = await Promise.all(
+    pending.map((x) => upstream(c, "turn down the fix", () => acc.reject(x.id, personOf(a)))),
+  );
+  const acked = await upstream(c, "mark this as yours", () => acc.ack(id, personOf(a)));
+  return c.json({ problem: acked, actions: rejected });
 });
 
 problems.get("/:id/timeline", async (c) => {
@@ -169,6 +211,8 @@ const ApproveBody = z.union([
   }),
   z.object({ method: z.literal("tap") }),
 ]);
+/** The web client wraps the proof: `{ proof }`. */
+const ApproveRequest = z.union([ApproveBody, z.object({ proof: ApproveBody }).transform((x) => x.proof)]);
 
 /**
  * Step 2: the signed assertion goes to AccountDO unchanged. AccountDO checks it against the
@@ -177,7 +221,7 @@ const ApproveBody = z.union([
 actions.post("/:id/approve", async (c) => {
   const a = await requireAccount(c, { humanOnly: true });
   const p = requireUser(c);
-  const body = await readJson(c, ApproveBody);
+  const body = await readJson(c, ApproveRequest);
   let proof: ApprovalProof;
   if (body.method === "tap") {
     // The session hash, never the session token: proof data ends up in the audit log.

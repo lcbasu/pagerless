@@ -55,7 +55,7 @@ describe("Problem page", () => {
     expect(challenge?.challenge).toMatch(/^mock-challenge-act_undo-/);
 
     const seq = calls(fetchSpy).filter((c) => c.includes("/actions/"));
-    expect(seq).toEqual(["POST /v1/actions/act_undo/approval", "POST /v1/actions/act_undo/approve"]);
+    expect(seq).toEqual(["POST /v1/actions/act_undo/challenge", "POST /v1/actions/act_undo/approve"]);
     const approveCall = fetchSpy.mock.calls.find(([u]) => String(u).endsWith("/approve"));
     expect(JSON.parse(String(approveCall?.[1]?.body))).toEqual({ proof });
 

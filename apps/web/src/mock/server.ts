@@ -171,7 +171,7 @@ export function createMockServer(opts: MockOptions = {}) {
     ],
     [
       "POST",
-      "/v1/actions/:id/approval",
+      "/v1/actions/:id/challenge",
       ({ params }) => {
         const action = actionById(params.id ?? "");
         if (!action) return fail(404, "not_found", "That fix no longer exists.");

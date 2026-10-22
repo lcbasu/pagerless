@@ -153,10 +153,8 @@ describe("passkey-signed approvals", () => {
     const body = { json: { method: "passkey", response: await auth.assert(ch.challenge) } };
     expect((await h.req("POST", "/v1/actions/act_0001/approve", body)).status).toBe(200);
     const again = await h.req("POST", "/v1/actions/act_0001/approve", body);
-    expect(again.status).toBe(403);
-    expect(((await again.json()) as { error: { details: { reason: string } } }).error.details.reason).toBe(
-      "approval_replayed",
-    );
+    expect(again.status).toBe(409);
+    expect(((await again.json()) as { error: { code: string } }).error.code).toBe("challenge_used");
   });
 
   it("rejects a signature made for a different action", async () => {
@@ -170,10 +168,10 @@ describe("passkey-signed approvals", () => {
     const res = await h.req("POST", "/v1/actions/act_0002/approve", {
       json: { method: "passkey", response: await auth.assert(chA.challenge) },
     });
-    expect(res.status).toBe(403);
-    expect(((await res.json()) as { error: { message: string } }).error.message).toBe(
-      "This approval was for a different fix.",
-    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({
+      error: { code: "challenge_mismatch", message: "This approval was for a different fix." },
+    });
     expect(me.acc.approvals).toEqual([]);
   });
 

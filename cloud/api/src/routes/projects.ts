@@ -1,10 +1,19 @@
-import { hashIngestKey, IdPrefix, type IngestKeyRecord } from "@pagerless/schema";
+import {
+  hashIngestKey,
+  IdPrefix,
+  type IngestKeyRecord,
+  type ProjectStatusView,
+  type ProjectView,
+  type WeeklyView,
+} from "@pagerless/schema";
 import { Hono } from "hono";
 import { z } from "zod";
 import { publicPasskey } from "../auth/passkey.js";
 import { endSession } from "../auth/session.js";
 import { removePasskeyEverywhere } from "../auth/sync.js";
 import {
+  ACCOUNT_HEADER,
+  type AccountCtx,
   API_TOKEN_PREFIX,
   type AppEnv,
   type Ctx,
@@ -14,7 +23,7 @@ import {
   upstream,
 } from "../context.js";
 import { hex, newId, newSecret, sha256Hex } from "../crypto.js";
-import type { Plan } from "../directory.js";
+import type { Plan, Project } from "../directory.js";
 import { ApiError, notFound } from "../errors.js";
 
 /** Plan limits from the mock's plan screen. Helper allowance size is still open (task 17). */
@@ -36,9 +45,33 @@ async function planOf(c: Ctx, accountId: string): Promise<Plan> {
 
 export const projects = new Hono<AppEnv>();
 
+/**
+ * The dashboard's app card. Liveness needs a per-project "last event" signal the contract doesn't
+ * carry yet, so a running app shows "waiting" until it does.
+ */
+export function projectView(p: Project): ProjectView {
+  return {
+    id: p.id,
+    name: p.name,
+    host: p.host,
+    state: p.pausedAt !== null ? "paused" : "waiting",
+    since: p.pausedAt ?? p.createdAt,
+  };
+}
+
 projects.get("/", async (c) => {
   const a = await requireAccount(c);
-  return c.json({ projects: await c.var.deps.directory.listProjects(a.accountId) });
+  const list = await c.var.deps.directory.listProjects(a.accountId);
+  return c.json({ projects: list.map((p) => ({ ...p, ...projectView(p) })) });
+});
+
+projects.get("/:id/status", async (c) => {
+  const a = await requireAccount(c);
+  if (!(await c.var.deps.directory.getProject(a.accountId, c.req.param("id")))) {
+    throw notFound("We couldn't find this app.");
+  }
+  const status: ProjectStatusView = { online: false, service: null, found: [] };
+  return c.json(status);
 });
 
 projects.post("/", async (c) => {
@@ -81,17 +114,17 @@ projects.get("/:id/keys", async (c) => {
 });
 
 /** Returns the raw key once. Only sha256(key) is kept: KV for ingest, the directory for listing. */
-projects.post("/:id/keys", async (c) => {
-  const a = await requireAccount(c, { ownerOnly: true });
+/**
+ * Mints an ingest key for a project. KV first: if it fails nothing was shown to anyone, and no
+ * listed key is unusable. Only sha256(key) is kept; the raw key is returned once.
+ */
+export async function mintIngestKey(c: Ctx, a: AccountCtx, projectId: string) {
   const deps = c.var.deps;
-  const projectId = c.req.param("id");
-  if (!(await deps.directory.getProject(a.accountId, projectId))) throw notFound("We couldn't find this app.");
   const at = deps.now();
   const key = `${INGEST_KEY_PREFIX}${hex(deps.random(16))}`;
   const keyId = newId(IdPrefix.key, at, deps.random);
   const hash = await hashIngestKey(key);
   const record: IngestKeyRecord = { accountId: a.accountId, projectId, revoked: false, keyId };
-  // KV first: if it fails nothing was shown to anyone, and no listed key is unusable.
   await upstream(c, "create the key", () => deps.keys.put(hash, JSON.stringify(record)));
   await deps.directory.createIngestKey({
     id: keyId,
@@ -102,7 +135,14 @@ projects.post("/:id/keys", async (c) => {
     createdBy: a.actor,
     at,
   });
-  return c.json({ key, id: keyId, projectId, last4: key.slice(-4), createdAt: at }, 201);
+  return { key, id: keyId, projectId, last4: key.slice(-4), createdAt: at };
+}
+
+projects.post("/:id/keys", async (c) => {
+  const a = await requireAccount(c, { ownerOnly: true });
+  const projectId = c.req.param("id");
+  if (!(await c.var.deps.directory.getProject(a.accountId, projectId))) throw notFound("We couldn't find this app.");
+  return c.json(await mintIngestKey(c, a, projectId), 201);
 });
 
 projects.delete("/:id/keys/:keyId", async (c) => {
@@ -158,6 +198,10 @@ tokens.delete("/:id", async (c) => {
 
 export const plan = new Hono<AppEnv>();
 
+plan.post("/checkout", () => {
+  throw new ApiError("not_implemented", "Upgrades aren't available yet. You're on the free plan for now.");
+});
+
 plan.get("/", async (c) => {
   const a = await requireAccount(c, { humanOnly: true });
   const deps = c.var.deps;
@@ -168,6 +212,8 @@ plan.get("/", async (c) => {
   ]);
   return c.json({
     plan: p,
+    people: people.length,
+    apps: apps.length,
     limits: PLAN_LIMITS[p],
     usage: { people: people.length, apps: apps.length },
     // D-8 / task 17: the monthly helper allowance is not decided yet.
@@ -186,7 +232,8 @@ report.get("/weekly", async (c) => {
   const stats = await upstream(c, "load the weekly report", () =>
     c.var.deps.account(a.accountId).weekStats(to - WEEK_MS, to),
   );
-  return c.json({ report: stats });
+  const view: WeeklyView = { fixed: stats.fixedByHelper, needed: stats.neededYou, secondsSpent: stats.humanSeconds };
+  return c.json({ ...view, report: stats });
 });
 
 // ------------------------------------------------------------------ me
@@ -197,7 +244,22 @@ me.get("/", async (c) => {
   const { user } = requireUser(c);
   const { directory } = c.var.deps;
   const [accounts, passkeys] = await Promise.all([directory.listMemberships(user.id), directory.listPasskeys(user.id)]);
-  return c.json({ user, accounts, passkeys: passkeys.map(publicPasskey) });
+  // The selected account (header or first) gives the web app's `person` and `account`.
+  const wanted = c.req.header(ACCOUNT_HEADER);
+  const m = (wanted ? accounts.find((x) => x.accountId === wanted) : accounts[0]) ?? null;
+  const person = m
+    ? ((await upstream(c, "load your details", () => c.var.deps.account(m.accountId).listPeople())).find(
+        (p) => p.id === m.personId,
+      ) ?? null)
+    : null;
+  return c.json({
+    user,
+    accounts,
+    passkeys: passkeys.map(publicPasskey),
+    person,
+    account: m ? { id: m.accountId, name: m.accountName } : null,
+    hasPasskey: passkeys.length > 0,
+  });
 });
 
 me.delete("/passkeys/:id", async (c) => {
@@ -214,6 +276,6 @@ me.delete("/passkeys/:id", async (c) => {
 export const signOut = async (c: Ctx) => {
   const p = requireUser(c);
   await endSession(c, p.sessionHash);
-  return c.json({ signedOut: true });
+  return c.json({ ok: true, signedOut: true });
 };
 me.post("/logout", signOut);

@@ -16,6 +16,18 @@ export type User = { id: string; email: string; name: string; createdAt: number 
 export type Membership = { accountId: string; accountName: string; personId: string; role: Role; plan: Plan };
 export type Plan = "free" | "team";
 export type Project = { id: string; name: string; host: string | null; createdAt: number; pausedAt: number | null };
+/** A host connection. Secrets live in AccountDO; only their references are kept here. */
+export type Connection = {
+  id: string;
+  accountId: string;
+  projectId: string;
+  hostId: string;
+  resource: string;
+  baseUrl: string | null;
+  tokenRef: string;
+  webhookRef: string;
+  createdAt: number;
+};
 export type PasskeyRecord = {
   id: string;
   userId: string;
@@ -82,6 +94,8 @@ CREATE TABLE IF NOT EXISTS ingest_keys (id TEXT PRIMARY KEY, hash TEXT NOT NULL 
 CREATE INDEX IF NOT EXISTS ingest_keys_account ON ingest_keys (account_id);
 CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, name TEXT NOT NULL, host TEXT, created_at INTEGER NOT NULL, paused_at INTEGER);
 CREATE INDEX IF NOT EXISTS projects_account ON projects (account_id);
+CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, project_id TEXT NOT NULL, host_id TEXT NOT NULL, resource TEXT NOT NULL, base_url TEXT, token_ref TEXT NOT NULL, webhook_ref TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS connections_account ON connections (account_id);
 `;
 
 /** last_seen_at / last_used_at are only rewritten this often, to keep hot reads cheap. */
@@ -553,5 +567,47 @@ export class DirectoryDO extends DurableObject {
       id,
     );
     return this.getProject(accountId, id);
+  }
+
+  // ---------------------------------------------------------------- host connections
+
+  private toConnection(r: Row): Connection {
+    const base = r.base_url;
+    return {
+      id: str(r, "id"),
+      accountId: str(r, "account_id"),
+      projectId: str(r, "project_id"),
+      hostId: str(r, "host_id"),
+      resource: str(r, "resource"),
+      baseUrl: typeof base === "string" ? base : null,
+      tokenRef: str(r, "token_ref"),
+      webhookRef: str(r, "webhook_ref"),
+      createdAt: num(r, "created_at"),
+    };
+  }
+  async createConnection(x: Connection): Promise<void> {
+    this.sql.exec(
+      `INSERT INTO connections (id, account_id, project_id, host_id, resource, base_url, token_ref, webhook_ref, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      x.id,
+      x.accountId,
+      x.projectId,
+      x.hostId,
+      x.resource,
+      x.baseUrl,
+      x.tokenRef,
+      x.webhookRef,
+      x.createdAt,
+    );
+  }
+  /** By id alone: host webhooks arrive unauthenticated and are then verified with the connection's secret. */
+  async getConnection(id: string): Promise<Connection | null> {
+    const r = this.first("SELECT * FROM connections WHERE id = ?", id);
+    return r ? this.toConnection(r) : null;
+  }
+  async listConnections(accountId: string): Promise<Connection[]> {
+    return this.rows("SELECT * FROM connections WHERE account_id = ? ORDER BY created_at", accountId).map((r) =>
+      this.toConnection(r),
+    );
   }
 }

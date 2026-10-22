@@ -8,6 +8,7 @@ import { ACCOUNT_HEADER, API_TOKEN_PREFIX, type AppEnv, loadPrincipal } from "./
 import { b64url, sha256Hex } from "./crypto.js";
 import { type Deps, depsFromEnv, type Env } from "./env.js";
 import { ApiError, errorBody } from "./errors.js";
+import { alerts, connections, home, hostHooks, secrets, setup } from "./routes/dashboard.js";
 import { actions, problems, questions } from "./routes/problems.js";
 import { me, plan, projects, report, signOut, tokens } from "./routes/projects.js";
 import { channels, people, rules, webhooks } from "./routes/settings.js";
@@ -88,6 +89,7 @@ export function createApp(opts: AppOptions = {}) {
   app.route("/v1/auth/oauth", oauthAuth);
   app.route("/v1/auth/passkey", passkeyAuth);
   app.post("/v1/auth/sign-out", signOut);
+  app.post("/v1/auth/logout", signOut);
   app.route("/v1/me", me);
   app.route("/v1/problems", problems);
   app.route("/v1/actions", actions);
@@ -100,6 +102,13 @@ export function createApp(opts: AppOptions = {}) {
   app.route("/v1/tokens", tokens);
   app.route("/v1/plan", plan);
   app.route("/v1/report", report);
+  app.route("/v1/reports", report);
+  app.route("/v1/home", home);
+  app.route("/v1/alerts", alerts);
+  app.route("/v1/setup", setup);
+  app.route("/v1/secrets", secrets);
+  app.route("/v1/connections", connections);
+  app.route("/v1/hooks/hosts", hostHooks);
   app.route("/v1/hooks/twilio", twilio);
 
   // MCP for the customer's own agents. Per-account API tokens (`Bearer plt_…`), rate-limited per token.

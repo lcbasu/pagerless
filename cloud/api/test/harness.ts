@@ -9,12 +9,15 @@ import {
   type DeliverApi,
   type DeliveryRequest,
   type DeliveryResult,
+  type IngestResult,
   type PasskeyCredential,
   type Person,
   type PolicyPreset,
   type PolicyRule,
   PRESETS,
   type Problem,
+  type ProposeActionInput,
+  type QueueMessage,
   type WeekStats,
 } from "@pagerless/schema";
 import { verifyAuthenticationResponse } from "@simplewebauthn/server";
@@ -70,6 +73,26 @@ export class ApiFakeAccount extends FakeAccount {
     if (!p) throw new AccountError("not_found", "no problem");
     this.acks.push({ problemId: p.id, personId: personId ?? "" });
     return { ...p, state: "acked", ackedBy: personId ?? null };
+  }
+  ingested: QueueMessage[] = [];
+  override async ingest(messages?: QueueMessage[]): Promise<IngestResult> {
+    this.ingested.push(...(messages ?? []));
+    return { opened: [], updated: [], ignored: 0 };
+  }
+
+  /** Like AccountDO, every action audit entry carries the problem id. */
+  override async proposeAction(input: ProposeActionInput): Promise<Action> {
+    const a = await super.proposeAction(input);
+    await this.recordAudit(input.actor ?? input.proposedBy, "action.problem", {
+      actionId: a.id,
+      problemId: a.problemId,
+    });
+    return a;
+  }
+  override async reject(actionId: string, personId: string): Promise<Action> {
+    const a = await super.reject(actionId, personId);
+    await this.recordAudit(personId, "action.rejected", { actionId, problemId: a.problemId });
+    return a;
   }
   override async weekStats(): Promise<WeekStats> {
     if (!this.stats) throw new Error("no stats");
@@ -151,9 +174,21 @@ export class FakeDeliver implements DeliverApi {
     this.sent.push(req);
     return { ok: true, providerId: `msg_${this.sent.length}`, at: 1 };
   }
-  async test(channel: Channel, person: Person, accountId?: string): Promise<DeliveryResult> {
+  async testChannel({
+    channel,
+    person,
+    accountId,
+  }: {
+    channel: Channel;
+    person: Person;
+    accountId?: string;
+  }): Promise<DeliveryResult> {
     this.tests.push({ channel, person, accountId });
     return { ok: true, at: 1_234 };
+  }
+  /** Deprecated in the contract; pl-deliver no longer serves it. */
+  async test(): Promise<DeliveryResult> {
+    throw new Error("use testChannel");
   }
   /** The newest sign-in link's token. */
   lastLinkToken(): string {

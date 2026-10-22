@@ -26,7 +26,8 @@ function escapeHtml(s: string): string {
 
 export const emailAuth = new Hono<AppEnv>();
 
-emailAuth.post("/start", async (c) => {
+/** POST /v1/auth/email/start (phones, seed) and POST /v1/auth/email (web) both land here. */
+export const startEmailSignIn = async (c: Ctx) => {
   const { directory, now, random, config } = c.var.deps;
   const body = await readJson(c, StartBody);
   const email = normalizeEmail(body.email);
@@ -56,7 +57,9 @@ emailAuth.post("/start", async (c) => {
   if (!sent.ok) throw new ApiError("upstream", "We couldn't send the email. Please try again in a minute.");
   // Same answer whether or not the address has an account: no account enumeration.
   return c.json({ sent: true, expiresInS: SIGNIN_TTL_MS / 1000 }, 202);
-});
+};
+emailAuth.post("/start", startEmailSignIn);
+emailAuth.post("/", startEmailSignIn);
 
 /**
  * The emailed link lands here. GET never consumes the token (mail scanners prefetch links);

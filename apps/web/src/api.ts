@@ -1,12 +1,24 @@
 import {
   Action,
+  AlertSettingsView,
   type ApprovalChallenge,
   type ApprovalProof,
   Channel,
+  ChannelTestView,
+  FeedItem as FeedItemSchema,
+  HomeView,
+  MeView,
   Person,
+  PlanView,
   PolicyPreset,
   PolicyRule,
   Problem,
+  ProblemView as ProblemViewSchema,
+  ProjectState as ProjectStateSchema,
+  ProjectStatusView,
+  ProjectView,
+  TimelineItem as TimelineItemSchema,
+  WeeklyView,
 } from "@pagerless/schema";
 import { z } from "zod";
 
@@ -31,7 +43,7 @@ import { z } from "zod";
  *   GET  /v1/problems?state=                 → { problems }
  *   GET  /v1/problems/:id                    → ProblemView
  *   POST /v1/problems/:id/ack                → { problem }
- *   POST /v1/actions/:id/approval            → ApprovalChallenge
+ *   POST /v1/actions/:id/challenge           → ApprovalChallenge
  *   POST /v1/actions/:id/approve             { proof } → { action }
  *   POST /v1/actions/:id/reject              → { action }
  *   GET  /v1/rules                           → { rules }
@@ -48,97 +60,31 @@ import { z } from "zod";
  * Errors: non-2xx with { error: { code, message } }; message is plain words safe to show.
  */
 
-export const Me = z.object({
-  person: Person,
-  account: z.object({ id: z.string(), name: z.string().max(100) }),
-  hasPasskey: z.boolean(),
-});
-export type Me = z.infer<typeof Me>;
+// View shapes live in the shared contract (packages/schema/src/views.ts); local names kept for the UI.
+export const Me = MeView;
+export type Me = MeView;
+export const FeedItem = FeedItemSchema;
+export type FeedItem = FeedItemSchema;
+export const Home = HomeView;
+export type Home = HomeView;
+export const Weekly = WeeklyView;
+export type Weekly = WeeklyView;
+export const ProjectState = ProjectStateSchema;
+export const Project = ProjectView;
+export type Project = ProjectView;
+export const ProjectStatus = ProjectStatusView;
+export type ProjectStatus = ProjectStatusView;
+export const TimelineItem = TimelineItemSchema;
+export type TimelineItem = TimelineItemSchema;
+export const ProblemView = ProblemViewSchema;
+export type ProblemView = ProblemViewSchema;
+export const AlertSettings = AlertSettingsView;
+export type AlertSettings = AlertSettingsView;
+export const PlanInfo = PlanView;
+export type PlanInfo = PlanView;
 
-export const FeedItem = z.object({
-  id: z.string(),
-  kind: z.enum(["fixed", "told", "needed"]),
-  title: z.string().max(200),
-  detail: z.string().max(500),
-  at: z.number().int(),
-  problemId: z.string().nullable(),
-});
-export type FeedItem = z.infer<typeof FeedItem>;
-
-export const Home = z.object({
-  stats: z.object({
-    fixed: z.number().int().nonnegative(),
-    told: z.number().int().nonnegative(),
-    needed: z.number().int().nonnegative(),
-  }),
-  fixedToday: z.number().int().nonnegative(),
-  /** Days since the last outage across all apps; null when there is no history yet. */
-  upDays: z.number().int().nonnegative().nullable(),
-  feed: z.array(FeedItem),
-});
-export type Home = z.infer<typeof Home>;
-
-export const Weekly = z.object({
-  fixed: z.number().int().nonnegative(),
-  needed: z.number().int().nonnegative(),
-  /** Total seconds a human spent on alerts this week. */
-  secondsSpent: z.number().int().nonnegative(),
-});
-export type Weekly = z.infer<typeof Weekly>;
-
-export const ProjectState = z.enum(["waiting", "up", "down", "paused"]);
-export const Project = z.object({
-  id: z.string(),
-  name: z.string().max(100),
-  /** Host id from the connectors registry ("vercel", "railway", ...), null when unknown. */
-  host: z.string().max(40).nullable(),
-  state: ProjectState,
-  since: z.number().int().nullable(),
-});
-export type Project = z.infer<typeof Project>;
-
-export const ProjectStatus = z.object({
-  online: z.boolean(),
-  /** Service name from the first event, e.g. "mayas-shop". */
-  service: z.string().max(100).nullable(),
-  /** Plain-words list of what we can see: "checkout", "payments (Stripe)". */
-  found: z.array(z.string().max(100)),
-});
-export type ProjectStatus = z.infer<typeof ProjectStatus>;
-
-export const TimelineItem = z.object({
-  at: z.number().int(),
-  text: z.string().max(300),
-  hot: z.boolean().default(false),
-});
-export type TimelineItem = z.infer<typeof TimelineItem>;
-
-export const ProblemView = z.object({
-  problem: Problem,
-  actions: z.array(Action),
-  timeline: z.array(TimelineItem),
-  /** Display name of the app this problem belongs to. */
-  appName: z.string().max(100),
-});
-export type ProblemView = z.infer<typeof ProblemView>;
-
-export const AlertSettings = z.object({
-  wakeFor: z.array(z.string().max(100)),
-  quietHours: z.object({ from: z.string(), to: z.string() }).nullable(),
-  summary: z.object({ at: z.string(), where: z.string() }).nullable(),
-});
-export type AlertSettings = z.infer<typeof AlertSettings>;
-
-export const PlanInfo = z.object({
-  plan: z.enum(["free", "team"]),
-  people: z.number().int().nonnegative(),
-  apps: z.number().int().nonnegative(),
-  limits: z.object({ people: z.number().int().nullable(), apps: z.number().int().nullable() }),
-});
-export type PlanInfo = z.infer<typeof PlanInfo>;
-
-const TestResult = z.object({ ok: z.boolean(), at: z.number().int(), error: z.string().optional() });
-export type TestResult = z.infer<typeof TestResult>;
+const TestResult = ChannelTestView;
+export type TestResult = ChannelTestView;
 
 const ApprovalChallengeSchema = z.object({
   actionId: z.string(),
@@ -238,7 +184,7 @@ export function createApi({ fetch: doFetch, base = "" }: ApiOptions) {
       call("POST", `/v1/problems/${enc(id)}/ack`, z.object({ problem: Problem }), {}).then((r) => r.problem),
 
     requestApproval: (actionId: string): Promise<ApprovalChallenge> =>
-      call("POST", `/v1/actions/${enc(actionId)}/approval`, ApprovalChallengeSchema, {}),
+      call("POST", `/v1/actions/${enc(actionId)}/challenge`, ApprovalChallengeSchema, {}),
     approve: (actionId: string, proof: ApprovalProof) =>
       call("POST", `/v1/actions/${enc(actionId)}/approve`, z.object({ action: Action }), { proof }).then(
         (r) => r.action,

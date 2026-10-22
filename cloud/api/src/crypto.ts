@@ -51,6 +51,10 @@ export async function hmacSha1B64(key: string, msg: string): Promise<string> {
   return b64(await hmac("SHA-1", key, msg));
 }
 
+export async function hmacSha1Hex(key: string, msg: string): Promise<string> {
+  return hex(await hmac("SHA-1", key, msg));
+}
+
 export async function hmacSha256Hex(key: string, msg: string): Promise<string> {
   return hex(await hmac("SHA-256", key, msg));
 }

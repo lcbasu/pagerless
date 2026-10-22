@@ -1,0 +1,458 @@
+import { createHmac } from "node:crypto";
+import {
+  type Action,
+  type Channel,
+  HomeView,
+  hashIngestKey,
+  IngestKeyRecord,
+  MeView,
+  PlanView,
+  ProblemView,
+  WeeklyView,
+} from "@pagerless/schema";
+import { describe, expect, it } from "vitest";
+import { twilioSignature, verifyTwilioSignature } from "../src/routes/twilio.js";
+import { email, harness, WEB } from "./harness.js";
+
+type H = ReturnType<typeof harness>;
+type Json = Record<string, unknown>;
+const json = async <T = Json>(r: Response) => (await r.json()) as T;
+
+async function project(h: H, name = "Maya's Shop"): Promise<string> {
+  const r = await h.req("POST", "/v1/projects", { json: { name } });
+  expect(r.status).toBe(201);
+  return (await json<{ project: { id: string } }>(r)).project.id;
+}
+
+describe("ingest keys", () => {
+  it("creates a key once, stores only sha256(key) in KV as an IngestKeyRecord, and revokes it", async () => {
+    const h = harness();
+    const me = await h.signIn(email());
+    const prj = await project(h);
+    const r = await h.req("POST", `/v1/projects/${prj}/keys`, { json: { label: "shop" } });
+    expect(r.status).toBe(201);
+    const created = await json<{ key: string; id: string; last4: string }>(r);
+    expect(created.key).toMatch(/^pl_live_[0-9a-f]{32}$/);
+
+    const stored = await h.env.KEYS.get(await hashIngestKey(created.key));
+    expect(IngestKeyRecord.parse(JSON.parse(stored ?? "null"))).toEqual({
+      accountId: me.accountId,
+      projectId: prj,
+      revoked: false,
+      keyId: created.id,
+    });
+    expect(await h.env.KEYS.get(created.key)).toBeNull();
+
+    const list = await json<{ keys: Array<Json> }>(await h.req("GET", `/v1/projects/${prj}/keys`));
+    expect(list.keys).toEqual([expect.objectContaining({ id: created.id, last4: created.last4, revokedAt: null })]);
+    expect(JSON.stringify(list)).not.toContain(created.key);
+
+    const del = await h.req("DELETE", `/v1/projects/${prj}/keys/${created.id}`);
+    expect(await json(del)).toEqual({ revoked: true, stopsWithinS: 60 });
+    const after = JSON.parse((await h.env.KEYS.get(await hashIngestKey(created.key))) ?? "null");
+    expect(after.revoked).toBe(true);
+  });
+
+  it("is owner-only and checks the project belongs to the account", async () => {
+    const h = harness();
+    await h.signIn(email());
+    expect((await h.req("POST", "/v1/projects/prj_nope/keys", { json: {} })).status).toBe(404);
+  });
+
+  it("enforces the free plan's 3 apps", async () => {
+    const h = harness();
+    await h.signIn(email());
+    for (const n of ["a", "b", "c"]) await project(h, n);
+    const r = await h.req("POST", "/v1/projects", { json: { name: "d" } });
+    expect(r.status).toBe(402);
+    expect((await json<{ error: { code: string } }>(r)).error.code).toBe("plan_limit");
+  });
+
+  it("setup/connect makes the first app and a key in one step", async () => {
+    const h = harness();
+    await h.signIn(email());
+    const r = await json<{ project: { id: string; state: string }; key: string }>(
+      await h.req("POST", "/v1/setup/connect", { json: {} }),
+    );
+    expect(r.key).toMatch(/^pl_live_/);
+    expect(r.project.state).toBe("waiting");
+    const again = await json<{ project: { id: string } }>(await h.req("POST", "/v1/setup/connect", { json: {} }));
+    expect(again.project.id).toBe(r.project.id);
+  });
+});
+
+describe("Twilio callbacks", () => {
+  const TOKEN = "fake-twilio-dev-token";
+  const SID = "AC00000000000000000000000000000001";
+
+  it("signs exactly like Twilio's reference algorithm (node:crypto)", async () => {
+    const url = "https://api.example.com/v1/hooks/twilio/gather?a=acc_1&p=prb_1&c=chn_1";
+    const params = new URLSearchParams({ Digits: "1", CallSid: "CA1", AccountSid: SID, From: "+1415", To: "+1416" });
+    let data = url;
+    for (const k of [...params.keys()].sort()) data += k + (params.get(k) ?? "");
+    const want = createHmac("sha1", TOKEN).update(data).digest("base64");
+    expect(await twilioSignature(TOKEN, url, params)).toBe(want);
+    expect(await verifyTwilioSignature(TOKEN, want, url, params)).toBe(true);
+    expect(await verifyTwilioSignature("other-token", want, url, params)).toBe(false);
+  });
+
+  async function callSetup(h: H) {
+    const me = await h.signIn(email());
+    const r = await h.req("POST", "/v1/channels", {
+      json: {
+        kind: "call",
+        personId: me.personId,
+        config: { accountSid: SID, authToken: TOKEN, from: "+14155550100" },
+        levels: ["wake"],
+      },
+    });
+    const channel = (await json<{ channel: Channel }>(r)).channel;
+    me.acc.addProblem({ id: "prb_pay", title: "Payments stopped working" });
+    h.jar.clear(); // Twilio sends no cookies.
+    return { me, channel };
+  }
+
+  async function post(h: H, path: string, params: URLSearchParams, token: string) {
+    const url = `http://localhost:8787${path}`;
+    return h.req("POST", path, {
+      origin: null,
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        "x-twilio-signature": await twilioSignature(token, url, params),
+      },
+      form: Object.fromEntries(params),
+    });
+  }
+
+  it("stores the auth token in AccountDO, keeping only its reference in the channel", async () => {
+    const h = harness();
+    const { me, channel } = await callSetup(h);
+    expect(channel.config.authToken).toBe(`secret:call_auth_token:${channel.id}`);
+    expect(me.acc.secrets.get(channel.config.authToken ?? "")).toBe(TOKEN);
+    expect(JSON.stringify(await json(await h.req("GET", "/v1/channels")))).not.toContain(TOKEN);
+  });
+
+  it("acks on digit 1 when the signature verifies with the customer's token", async () => {
+    const h = harness();
+    const { me, channel } = await callSetup(h);
+    const path = `/v1/hooks/twilio/gather?a=${me.accountId}&p=prb_pay&c=${channel.id}&x=act_1`;
+    const res = await post(h, path, new URLSearchParams({ Digits: "1", AccountSid: SID, CallSid: "CA1" }), TOKEN);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/xml");
+    expect(await res.text()).toContain("<Say>Got it.");
+    expect(me.acc.acks).toEqual([{ problemId: "prb_pay", personId: me.personId }]);
+  });
+
+  it("refuses a wrong signature, another Twilio account, and does not ack other digits", async () => {
+    const h = harness();
+    const { me, channel } = await callSetup(h);
+    const path = `/v1/hooks/twilio/gather?a=${me.accountId}&p=prb_pay&c=${channel.id}`;
+    const p = new URLSearchParams({ Digits: "1", AccountSid: SID });
+    expect((await post(h, path, p, "not-the-token")).status).toBe(403);
+    const other = new URLSearchParams({ Digits: "1", AccountSid: "AC99999999999999999999999999999999" });
+    expect((await post(h, path, other, TOKEN)).status).toBe(403);
+    expect((await post(h, path, new URLSearchParams({ Digits: "2", AccountSid: SID }), TOKEN)).status).toBe(200);
+    expect(me.acc.acks).toEqual([]);
+  });
+
+  it("records call status in the audit log", async () => {
+    const h = harness();
+    const { me, channel } = await callSetup(h);
+    const path = `/v1/hooks/twilio/status?a=${me.accountId}&p=prb_pay&c=${channel.id}`;
+    const p = new URLSearchParams({ CallStatus: "no-answer", AccountSid: SID, CallDuration: "0" });
+    expect((await post(h, path, p, TOKEN)).status).toBe(204);
+    expect(me.acc.auditLog.at(-1)).toMatchObject({
+      actor: "twilio",
+      kind: "call.status",
+      data: { status: "no-answer" },
+    });
+  });
+});
+
+describe("rules, people, channels, webhooks", () => {
+  it("never lets a rule turn on changing saved data", async () => {
+    const h = harness();
+    await h.signIn(email());
+    const r = await h.req("PUT", "/v1/rules", { json: { rule: { kind: "data_change", mode: "alone" } } });
+    expect(r.status).toBe(400);
+    const ok = await h.req("PUT", "/v1/rules", { json: { kind: "restart", mode: "alone" } });
+    expect(ok.status).toBe(200);
+    const preset = await json<{ rules: unknown[] }>(
+      await h.req("POST", "/v1/rules/preset", { json: { preset: "careful" } }),
+    );
+    expect(preset.rules.length).toBeGreaterThan(0);
+  });
+
+  it("invites Sam, who joins Maya's account when he signs in (and brings no account of his own)", async () => {
+    const h = harness();
+    const maya = await h.signIn(email("maya"));
+    const samEmail = email("sam");
+    const r = await h.req("POST", "/v1/people/invite", { json: { name: "Sam", email: samEmail, order: 1 } });
+    expect(r.status).toBe(201);
+    expect(await json(r)).toMatchObject({ invited: true, emailSent: true, person: { role: "member", order: 1 } });
+    expect(h.deliver.sent.at(-1)?.person.email).toBe(samEmail);
+
+    h.jar.clear();
+    const sam = await h.signIn(samEmail);
+    expect(sam.accountId).toBe(maya.accountId);
+    const me = await json<{ accounts: unknown[] }>(await h.req("GET", "/v1/me"));
+    expect(me.accounts).toHaveLength(1);
+    // Members can't change rules.
+    expect((await h.req("POST", "/v1/rules/preset", { json: { preset: "handsoff" } })).status).toBe(403);
+  });
+
+  it("returns a webhook signing secret once and stores only its reference", async () => {
+    const h = harness();
+    const me = await h.signIn(email());
+    const r = await json<{ webhook: Channel; secret: string }>(
+      await h.req("POST", "/v1/webhooks", { json: { url: "https://hooks.example.com/pagerless" } }),
+    );
+    expect(r.secret).toMatch(/^whsec_/);
+    expect(r.webhook.config.secret).toBe(`secret:webhook_secret:${r.webhook.id}`);
+    expect(me.acc.secrets.get(r.webhook.config.secret ?? "")).toBe(r.secret);
+    const list = await h.req("GET", "/v1/webhooks");
+    expect(JSON.stringify(await json(list))).not.toContain(r.secret);
+    expect((await h.req("POST", "/v1/webhooks", { json: { url: "http://example.com/x" } })).status).toBe(400);
+  });
+
+  it("tests a channel through DELIVER with the account id and records the result", async () => {
+    const h = harness();
+    const me = await h.signIn(email());
+    const ch = await json<{ channel: Channel }>(
+      await h.req("POST", "/v1/channels", {
+        json: { kind: "email", personId: me.personId, config: { to: "maya@example.com" }, levels: ["tell"] },
+      }),
+    );
+    const r = await json<{ ok: boolean; at: number; channel: Channel }>(
+      await h.req("POST", `/v1/channels/${ch.channel.id}/test`, { json: {} }),
+    );
+    expect(r).toMatchObject({ ok: true, at: 1_234, channel: { lastTestOk: true, lastTestAt: 1_234 } });
+    expect(h.deliver.tests[0]?.accountId).toBe(me.accountId);
+  });
+
+  it("registers a phone's push channel once per device token", async () => {
+    const h = harness();
+    const me = await h.signIn(email());
+    const body = { token: "ab".repeat(32), apnsEnv: "sandbox", bundleId: "dev.pagerless.app", critical: true };
+    expect((await h.req("POST", "/v1/channels/push-ios", { json: body })).status).toBe(201);
+    expect((await h.req("POST", "/v1/channels/push-ios", { json: body })).status).toBe(200);
+    expect(me.acc.channelList).toEqual([
+      expect.objectContaining({
+        kind: "push_ios",
+        personId: me.personId,
+        config: expect.objectContaining({ criticalAlerts: "true" }),
+      }),
+    ]);
+  });
+
+  it("stores secrets for the seed and returns only the reference", async () => {
+    const h = harness();
+    const me = await h.signIn(email());
+    const r = await h.req("PUT", "/v1/secrets/twilio_auth_token/dev", { json: { value: "tok" } });
+    expect(await json(r)).toEqual({ ref: "secret:twilio_auth_token:dev" });
+    expect(me.acc.secrets.get("secret:twilio_auth_token:dev")).toBe("tok");
+  });
+});
+
+describe("dashboard views (apps/web shapes)", () => {
+  it("serves Me, Plan, Weekly and Home in the shared view shapes", async () => {
+    const h = harness();
+    const me = await h.signIn(email());
+    me.acc.stats = { fromMs: 0, toMs: 1, problems: 3, fixedByHelper: 2, told: 1, neededYou: 1, humanSeconds: 9 };
+    me.acc.addProblem({ id: "prb_1", title: "Order emails stuck", state: "resolved", lastSeenAt: h.clock.t });
+
+    expect(MeView.parse(await json(await h.req("GET", "/v1/me"))).hasPasskey).toBe(false);
+    expect(PlanView.parse(await json(await h.req("GET", "/v1/plan")))).toMatchObject({ plan: "free", people: 1 });
+    expect(WeeklyView.parse(await json(await h.req("GET", "/v1/reports/weekly")))).toEqual({
+      fixed: 2,
+      needed: 1,
+      secondsSpent: 9,
+    });
+    const home = HomeView.parse(await json(await h.req("GET", "/v1/home")));
+    expect(home.stats).toEqual({ fixed: 2, told: 1, needed: 1 });
+    expect(home.feed[0]).toMatchObject({ id: "prb_1", kind: "fixed" });
+    expect((await h.req("POST", "/v1/plan/checkout", { json: {} })).status).toBe(501);
+  });
+
+  it("serves a ProblemView with actions, timeline and pagedAt, and 'I'll handle it' rejects + acks", async () => {
+    const h = harness();
+    const me = await h.signIn(email());
+    me.acc.addProblem({ id: "prb_pay", title: "Payments stopped working" });
+    const proposed = await json<{ action: Action }>(
+      await h.req("POST", "/v1/problems/prb_pay/actions", {
+        json: { kind: "undo_update", title: "Undo the 3:08 update", reversible: true },
+      }),
+    );
+    await me.acc.recordAudit("deliver", "delivery.sent", { problemId: "prb_pay" });
+
+    const view = ProblemView.parse(await json(await h.req("GET", "/v1/problems/prb_pay")));
+    expect(view.actions.map((a) => a.id)).toEqual([proposed.action.id]);
+    expect(view.timeline.length).toBeGreaterThan(0);
+    expect(view.pagedAt).toBe(h.clock.t);
+    expect(view.appName).toBe("Your app");
+
+    const handled = await json<{ actions: Action[] }>(await h.req("POST", "/v1/problems/prb_pay/handle", { json: {} }));
+    if (proposed.action.state === "awaiting_approval" || proposed.action.state === "proposed") {
+      expect(handled.actions.map((a) => a.state)).toEqual(["rejected"]);
+    }
+    expect(me.acc.acks).toEqual([{ problemId: "prb_pay", personId: me.personId }]);
+  });
+});
+
+describe("agent tokens and MCP", () => {
+  async function token(h: H): Promise<{ token: string; id: string }> {
+    const r = await h.req("POST", "/v1/tokens", { json: { name: "Claude Code" } });
+    expect(r.status).toBe(201);
+    return json(r);
+  }
+  const rpc = (method: string, id = 1) => ({ jsonrpc: "2.0", id, method, params: {} });
+  const mcpHeaders = (t?: string) => ({
+    accept: "application/json, text/event-stream",
+    // Workers always set Host; app.request does not.
+    host: "localhost:8787",
+    ...(t ? { authorization: `Bearer ${t}` } : {}),
+  });
+
+  it("lists the MCP tools for a valid token and refuses missing or revoked tokens", async () => {
+    const h = harness();
+    await h.signIn(email());
+    const t = await token(h);
+    h.jar.clear();
+    const ok = await h.req("POST", "/mcp", { json: rpc("tools/list"), headers: mcpHeaders(t.token), origin: null });
+    expect(ok.status, await ok.clone().text()).toBe(200);
+    expect(await ok.text()).toContain("problem_list");
+
+    expect((await h.req("POST", "/mcp", { json: rpc("tools/list"), headers: mcpHeaders(), origin: null })).status).toBe(
+      401,
+    );
+    await h.signIn(email());
+    // A different account's owner can't revoke it.
+    expect((await h.req("DELETE", `/v1/tokens/${t.id}`)).status).toBe(404);
+  });
+
+  it("revokes a token", async () => {
+    const h = harness();
+    await h.signIn(email());
+    const t = await token(h);
+    expect(JSON.stringify(await json(await h.req("GET", "/v1/tokens")))).not.toContain(t.token);
+    expect((await h.req("DELETE", `/v1/tokens/${t.id}`)).status).toBe(200);
+    h.jar.clear();
+    const r = await h.req("POST", "/mcp", { json: rpc("tools/list"), headers: mcpHeaders(t.token), origin: null });
+    expect(r.status).toBe(401);
+  });
+
+  it("rate-limits per token", async () => {
+    const calls: string[] = [];
+    const h = harness({
+      mcpLimiter: {
+        limit: async ({ key }) => {
+          calls.push(key);
+          return { success: calls.length <= 1 };
+        },
+      },
+    });
+    await h.signIn(email());
+    const t = await token(h);
+    h.jar.clear();
+    const send = () => h.req("POST", "/mcp", { json: rpc("tools/list"), headers: mcpHeaders(t.token), origin: null });
+    expect((await send()).status).toBe(200);
+    const limited = await send();
+    expect(limited.status).toBe(429);
+    expect(calls).toEqual([t.id, t.id]);
+  });
+
+  it("lets an agent read problems and propose, but not change rules", async () => {
+    const h = harness();
+    const me = await h.signIn(email());
+    me.acc.addProblem({ id: "prb_pay", title: "Payments stopped working" });
+    const t = await token(h);
+    h.jar.clear();
+    const auth = { authorization: `Bearer ${t.token}` };
+    expect((await h.req("GET", "/v1/problems", { headers: auth })).status).toBe(200);
+    const p = await h.req("POST", "/v1/problems/prb_pay/actions", {
+      headers: auth,
+      origin: null,
+      json: { kind: "restart", title: "Restart the email sender", reversible: true },
+    });
+    expect(p.status).toBe(201);
+    expect((await json<{ action: Action }>(p)).action.proposedBy).toBe("agent");
+    expect(
+      (await h.req("POST", "/v1/rules/preset", { headers: auth, origin: null, json: { preset: "handsoff" } })).status,
+    ).toBe(403);
+  });
+});
+
+describe("questions from agents", () => {
+  it("lets a person answer yes or no", async () => {
+    const h = harness();
+    const me = await h.signIn(email());
+    me.acc.addProblem({ id: "prb_pay", title: "Payments stopped working" });
+    const q = await me.acc.askHuman({
+      problemId: "prb_pay",
+      question: "Email the 37 customers?",
+      actor: "agent:tok_1",
+    });
+    const r = await h.req("POST", `/v1/questions/${q.id}/answer`, { json: { answer: "yes" } });
+    expect(r.status).toBe(200);
+    expect((await json<{ question: { answer: string; answeredBy: string } }>(r)).question).toMatchObject({
+      answer: "yes",
+      answeredBy: me.personId,
+    });
+  });
+});
+
+describe("host connections and deploy webhooks", () => {
+  it("connects a host, returns its webhook once, and turns signed deploy events into deploy events", async () => {
+    const h = harness();
+    const me = await h.signIn(email());
+    const prj = await project(h);
+    const r = await h.req("POST", "/v1/connections", {
+      json: {
+        projectId: prj,
+        hostId: "fake-host",
+        resource: "prj_shop",
+        accessToken: "fh_token",
+        baseUrl: "http://localhost:3200",
+      },
+    });
+    expect(r.status).toBe(201);
+    const conn = await json<{ id: string; webhook: { url: string; secret: string } }>(r);
+    expect(conn.webhook.url).toBe(`http://localhost:8787/v1/hooks/hosts/${conn.id}`);
+    expect(me.acc.secrets.get(`secret:host_access_token:${conn.id}`)).toBe("fh_token");
+
+    const body = JSON.stringify({
+      id: "evt_123456",
+      type: "deployment.succeeded",
+      createdAt: 1_700_000_000_000,
+      region: "dev1",
+      payload: { project: { id: "prj_shop" }, id: "dpl_v2", name: "mayas-shop", meta: { label: "v2" } },
+    });
+    const sig = createHmac("sha1", conn.webhook.secret).update(body).digest("hex");
+    h.jar.clear();
+    const bad = await h.req("POST", `/v1/hooks/hosts/${conn.id}`, {
+      origin: null,
+      headers: { "content-type": "application/json", "x-vercel-signature": "00" },
+      json: JSON.parse(body),
+    });
+    expect(bad.status).toBe(403);
+    const ok = await h.app.request(
+      `http://localhost:8787/v1/hooks/hosts/${conn.id}`,
+      { method: "POST", headers: { "content-type": "application/json", "x-vercel-signature": sig }, body },
+      h.env,
+    );
+    expect(ok.status).toBe(202);
+    expect(me.acc.ingested).toEqual([
+      expect.objectContaining({
+        accountId: me.accountId,
+        projectId: prj,
+        event: expect.objectContaining({ type: "deploy", release: "dpl_v2", service: "mayas-shop" }),
+      }),
+    ]);
+  });
+});
+
+describe("web origin", () => {
+  it("lands sign-in on the web app", () => {
+    expect(WEB).toBe("http://localhost:5180");
+  });
+});

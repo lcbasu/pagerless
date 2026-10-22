@@ -32,14 +32,18 @@ const STATUS: Record<ErrorCode, number> = {
 /** An error whose message is safe to show a user (plain words, no internals). */
 export class ApiError extends Error {
   readonly status: number;
+  /** Machine code clients switch on: an ErrorCode, or a more specific one such as `challenge_expired`. */
+  readonly code: string;
   constructor(
-    readonly code: ErrorCode,
+    code: ErrorCode,
     message: string,
     readonly details?: unknown,
+    specific?: { code: string; status: number },
   ) {
     super(message);
     this.name = "ApiError";
-    this.status = STATUS[code];
+    this.code = specific?.code ?? code;
+    this.status = specific?.status ?? STATUS[code];
   }
 }
 
@@ -52,6 +56,6 @@ export function zodIssues(err: z.ZodError): Array<{ path: string; message: strin
   return err.issues.map((i) => ({ path: i.path.join("."), message: i.message }));
 }
 
-export function errorBody(code: ErrorCode, message: string, requestId: string, details?: unknown) {
+export function errorBody(code: string, message: string, requestId: string, details?: unknown) {
   return { error: { code, message, requestId, ...(details === undefined ? {} : { details }) } };
 }

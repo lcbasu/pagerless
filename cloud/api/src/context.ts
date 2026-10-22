@@ -99,17 +99,20 @@ export function parseQuery<S extends z.ZodType>(c: Ctx, schema: S): z.infer<S> {
   return r.data;
 }
 
-/** Plain-words answers for typed AccountDO errors (AccountError codes travel in the message across RPC). */
-const ACCOUNT_ERRORS: Record<AccountErrorCode, [ErrorCode, string]> = {
-  not_found: ["not_found", "We couldn't find that."],
-  invalid_input: ["bad_request", "Some fields are not valid."],
-  invalid_state: ["conflict", "This has already changed. Refresh to see where it is now."],
-  approval_missing: ["conflict", "Ask for a new approval first, then try again."],
-  approval_expired: ["gone", "This approval request expired. Ask again."],
-  approval_replayed: ["forbidden", "This approval was already used."],
-  approval_mismatch: ["forbidden", "This approval was for a different fix."],
-  passkey_required: ["forbidden", "This fix needs your passkey (Face ID or fingerprint)."],
-  proof_invalid: ["forbidden", "The passkey check failed. Please try again."],
+/**
+ * Plain-words answers for typed AccountDO errors (AccountError codes travel in the message across RPC).
+ * Approval codes use the `challenge_*` names the phone and web clients switch on.
+ */
+const ACCOUNT_ERRORS: Record<AccountErrorCode, [ErrorCode, string, string]> = {
+  not_found: ["not_found", "not_found", "We couldn't find that."],
+  invalid_input: ["bad_request", "bad_request", "Some fields are not valid."],
+  invalid_state: ["conflict", "invalid_state", "This has already changed. Refresh to see where it is now."],
+  approval_missing: ["conflict", "challenge_missing", "Ask for a new approval first, then try again."],
+  approval_expired: ["gone", "challenge_expired", "This approval request expired. Ask again."],
+  approval_replayed: ["conflict", "challenge_used", "This approval was already used."],
+  approval_mismatch: ["bad_request", "challenge_mismatch", "This approval was for a different fix."],
+  passkey_required: ["forbidden", "passkey_required", "This fix needs your passkey (Face ID or fingerprint)."],
+  proof_invalid: ["forbidden", "proof_invalid", "The passkey check failed. Please try again."],
 };
 
 /**
@@ -123,8 +126,9 @@ export async function upstream<T>(c: Ctx, what: string, fn: () => Promise<T>): P
     if (err instanceof ApiError) throw err;
     const code = accountErrorCode(err);
     if (code) {
-      const [status, message] = ACCOUNT_ERRORS[code];
-      throw new ApiError(status, message, { reason: code });
+      const [base, specific, message] = ACCOUNT_ERRORS[code];
+      const status = new ApiError(base, message).status;
+      throw new ApiError(base, message, { reason: code }, { code: specific, status });
     }
     console.error(
       JSON.stringify({
