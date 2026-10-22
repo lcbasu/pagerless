@@ -8,3 +8,6 @@ export const connectors: ReadonlyMap<string, Connector> = new Map([...hostsA, ..
 export function getConnector(hostId: string): Connector | undefined {
   return connectors.get(hostId);
 }
+
+export { type ConnectInfo, connectA, fillAuthorizeUrl } from "./hosts/a.js";
+export { BadResource, HostHttpError, type HttpErrorKind } from "./http.js";
