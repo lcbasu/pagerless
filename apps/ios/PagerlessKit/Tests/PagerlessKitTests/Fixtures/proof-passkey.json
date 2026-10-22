@@ -1,0 +1,7 @@
+{
+  "method": "passkey",
+  "credentialId": "AQID",
+  "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0In0",
+  "authenticatorData": "SZYN5YgO",
+  "signature": "MEUCIQ"
+}

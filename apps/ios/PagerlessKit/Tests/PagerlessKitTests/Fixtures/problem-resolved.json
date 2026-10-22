@@ -1,0 +1,22 @@
+{
+  "id": "prb_01JB2Y3Z4A5B6C7D8E9F0G1H2J",
+  "projectId": "prj_01JB2Y3Z4A5B6C7D8E9F0G1H2K",
+  "key": "http_5xx:POST /api/checkout",
+  "title": "Payments stopped on Maya's Shop",
+  "state": "resolved",
+  "decision": {
+    "level": "wake",
+    "confidence": 0.97,
+    "decidedBy": "floor",
+    "reason": "Payments are failing for 4 in 10 people.",
+    "floor": "payments_failing"
+  },
+  "diagnosis": null,
+  "eventCount": 1912,
+  "openedAt": 1792638540000,
+  "lastSeenAt": 1792638600000,
+  "ackedAt": 1792638600000,
+  "ackedBy": "per_01JB2Y3Z4A5B6C7D8E9F0G1H2M",
+  "resolvedAt": 1792638900000,
+  "summary": "Helper undid the 3:08 update. Payments working again for 5 minutes."
+}

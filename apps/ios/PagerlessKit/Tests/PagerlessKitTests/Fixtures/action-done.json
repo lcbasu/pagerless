@@ -1,0 +1,31 @@
+{
+  "id": "act_01JB2Y3Z4A5B6C7D8E9F0G1H2N",
+  "problemId": "prb_01JB2Y3Z4A5B6C7D8E9F0G1H2J",
+  "kind": "undo_update",
+  "title": "Undo the 3:08 update",
+  "target": null,
+  "proposedBy": "agent",
+  "policy": "ask",
+  "state": "done",
+  "reversible": true,
+  "approval": {
+    "personId": "per_01JB2Y3Z4A5B6C7D8E9F0G1H2M",
+    "at": 1792638609000,
+    "method": "passkey"
+  },
+  "result": {
+    "ok": true,
+    "detail": "Version 141 is live again."
+  },
+  "createdAt": 1792638600000,
+  "updatedAt": 1792638660000,
+  "params": {
+    "toVersionId": "dpl_141",
+    "attempt": 1,
+    "dryRun": false,
+    "notes": null,
+    "tags": [
+      "payments"
+    ]
+  }
+}
