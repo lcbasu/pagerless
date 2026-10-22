@@ -86,6 +86,18 @@ export function createMockServer(opts: MockOptions = {}) {
     ["GET", "/v1/me", () => json(state.me)],
     [
       "POST",
+      "/v1/auth/email/verify",
+      ({ body }) => {
+        const r = z.object({ token: z.string().min(20) }).safeParse(body);
+        if (!r.success) return fail(400, "bad_request", "This sign-in link is not valid.");
+        // A token of one repeated letter stands for a link that was already used.
+        if (/^(.)\1+$/.test(r.data.token))
+          return fail(410, "gone", "This sign-in link was already used. Ask for a new one.");
+        return json({ user: { id: "usr_maya", email: state.me.person.email }, isNew: false, next: "/home" });
+      },
+    ],
+    [
+      "POST",
       "/v1/auth/email",
       ({ body }) => {
         const r = z.object({ email: z.string().email() }).safeParse(body);

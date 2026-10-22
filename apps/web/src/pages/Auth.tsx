@@ -144,3 +144,67 @@ export function Login() {
     </>
   );
 }
+
+const LINK_TOKEN = /^[A-Za-z0-9_-]{20,100}$/;
+
+/**
+ * Where emailed sign-in links land (bugs #10, #16). Opening the page never uses the link (mail
+ * scanners prefetch links); "Continue" POSTs the token, then goes where the api says.
+ */
+export function AuthVerify() {
+  const { api } = useDeps();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const token = new URLSearchParams(location.search).get("token") ?? "";
+  const valid = LINK_TOKEN.test(token);
+  const [state, setState] = useState<{ s: "idle" | "busy" } | { s: "error"; error: Error }>({ s: "idle" });
+
+  async function go() {
+    setState({ s: "busy" });
+    try {
+      const { next } = await api.verifyEmailLink(token);
+      navigate(next, { replace: true });
+    } catch (error) {
+      setState({ s: "error", error: error instanceof Error ? error : new Error(String(error)) });
+    }
+  }
+
+  return (
+    <>
+      <title>Sign in · Pagerless</title>
+      <TopBar minimal />
+      <main id="main" className="center">
+        <div className="win auth">
+          <h1 className="sr-only">Sign in to Pagerless</h1>
+          <Lcd size="sm" lines={["SIGN IN"]} />
+          {valid && state.s !== "error" ? (
+            <button
+              type="button"
+              className="btn wide"
+              style={{ marginTop: 16 }}
+              onClick={go}
+              disabled={state.s === "busy"}
+            >
+              {state.s === "busy" ? "Signing you in…" : "Continue"}
+            </button>
+          ) : (
+            <>
+              <div style={{ marginTop: 16 }}>
+                {state.s === "error" ? (
+                  <ErrorNote error={state.error} />
+                ) : (
+                  <p className="err" role="alert">
+                    This sign-in link is not valid.
+                  </p>
+                )}
+              </div>
+              <p className="note">
+                <Link to="/login">Get a new link</Link>
+              </p>
+            </>
+          )}
+        </div>
+      </main>
+    </>
+  );
+}

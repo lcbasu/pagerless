@@ -109,6 +109,11 @@ export class ApiError extends Error {
 
 const ErrorBody = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
 
+/** Only same-site paths, so a `next` from a reply can never send someone off-site. */
+export function safePath(next: string): string {
+  return next.startsWith("/") && !next.startsWith("//") && !next.includes("\\") ? next : "/home";
+}
+
 export type ApiOptions = { fetch: typeof fetch; base?: string };
 
 export function createApi({ fetch: doFetch, base = "" }: ApiOptions) {
@@ -158,6 +163,11 @@ export function createApi({ fetch: doFetch, base = "" }: ApiOptions) {
     me: () => call("GET", "/v1/me", Me),
     sendEmailLink: (email: string, next?: string) =>
       call("POST", "/v1/auth/email", z.object({ sent: z.boolean() }), next ? { email, next } : { email }),
+    /** Uses an emailed sign-in link's token (single use). The api sets the session cookie. */
+    verifyEmailLink: (token: string) =>
+      call("POST", "/v1/auth/email/verify", z.object({ next: z.string() }), { token }).then((r) => ({
+        next: safePath(r.next),
+      })),
     oauthStartUrl: (provider: "google" | "github") => `${base}/v1/auth/oauth/${provider}/start`,
     passkeyLoginOptions: () => call("POST", "/v1/auth/passkey/login/options", WebAuthnOptions, {}),
     passkeyLoginVerify: (response: unknown) =>

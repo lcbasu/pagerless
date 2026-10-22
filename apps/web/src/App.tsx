@@ -1,6 +1,6 @@
-import { Link, Route, Routes } from "react-router";
+import { Link, Navigate, Route, Routes, useParams } from "react-router";
 import { Shell } from "./components/Shell";
-import { Login, Signup } from "./pages/Auth";
+import { AuthVerify, Login, Signup } from "./pages/Auth";
 import { Alerts, Apps, Home, People, Plan, Problems, Weekly } from "./pages/Dashboard";
 import { Landing } from "./pages/Landing";
 import { ProblemPage } from "./pages/Problem";
@@ -12,6 +12,7 @@ export const ROUTES = [
   "/",
   "/signup",
   "/login",
+  "/auth/verify",
   "/setup",
   "/setup/people",
   "/setup/helper",
@@ -40,12 +41,20 @@ function NotFound() {
   );
 }
 
+/** Alert short links (/p/prb_…) open the app on a phone; in a browser they go to the problem. */
+function ShortProblemLink() {
+  const { id = "" } = useParams();
+  return <Navigate to={`/problems/${encodeURIComponent(id)}`} replace />;
+}
+
 export function App() {
   return (
     <Routes>
       <Route path="/" element={<Landing />} />
       <Route path="/signup" element={<Signup />} />
       <Route path="/login" element={<Login />} />
+      <Route path="/auth/verify" element={<AuthVerify />} />
+      <Route path="/p/:id" element={<ShortProblemLink />} />
       <Route path="/setup" element={<SetupConnect />} />
       <Route path="/setup/people" element={<SetupPeople />} />
       <Route path="/setup/helper" element={<SetupHelper />} />

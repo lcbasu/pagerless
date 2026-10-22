@@ -11,6 +11,7 @@ const HEADINGS: Record<(typeof ROUTES)[number], string | RegExp> = {
   "/": "Your app has a night shift now.",
   "/signup": "Create your account",
   "/login": "Log in",
+  "/auth/verify": "Sign in to Pagerless",
   "/setup": "Connect your app",
   "/setup/people": "Who should we wake?",
   "/setup/helper": "How much can your helper do without asking?",
