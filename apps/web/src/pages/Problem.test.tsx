@@ -46,7 +46,9 @@ describe("Problem page", () => {
     const { fetchSpy } = renderApp("/problems/prb_payments", { deps: { passkey: passkeyWith(approve) } });
     await userEvent.click(await screen.findByRole("button", { name: "Yes, undo it" }));
 
-    expect(await screen.findByText("FIXED IN 6 MIN YOU SPENT 9 SEC", { selector: ".sr-only" })).toBeInTheDocument();
+    expect(
+      await screen.findByText("FIXED IN 6 MIN 29 SEC YOU SPENT 9 SEC", { selector: ".sr-only" }),
+    ).toBeInTheDocument();
     expect(approve).toHaveBeenCalledTimes(1);
     // The sidebar's "needs you" badge clears once the problem is fixed.
     await waitFor(() => expect(screen.getByRole("link", { name: "Problems" })).toBeInTheDocument());

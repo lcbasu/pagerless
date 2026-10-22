@@ -43,7 +43,20 @@ describe("format", () => {
     expect(lcdSlug("Maya's Shop")).toBe("MAYAS-SHOP");
     expect(lcdText("Café “déjà vu” ✓ [YES]")).toBe("CAFE DEJA VU  [YES]");
     expect(lcdDuration(9_000)).toBe("9 SEC");
-    expect(lcdDuration(6.5 * 60_000)).toBe("6 MIN");
+    expect(lcdDuration(6 * 60_000)).toBe("6 MIN");
     expect(lcdDuration(3 * 3_600_000)).toBe("3 HR");
+  });
+
+  it("durations read as minutes and seconds, never raw seconds (bug #15)", () => {
+    // Regression (walkthrough, 22 Oct): the weekly LCD said "> 411 SECONDS".
+    expect(lcdDuration(0)).toBe("0 SEC");
+    expect(lcdDuration(59_000)).toBe("59 SEC");
+    expect(lcdDuration(60_000)).toBe("1 MIN");
+    expect(lcdDuration(411_000)).toBe("6 MIN 51 SEC");
+    expect(lcdDuration(6.5 * 60_000)).toBe("6 MIN 30 SEC");
+    expect(lcdDuration(3_599_000)).toBe("59 MIN 59 SEC");
+    expect(lcdDuration(3_600_000)).toBe("1 HR");
+    expect(lcdDuration(2 * 3_600_000 + 5 * 60_000 + 40_000)).toBe("2 HR 5 MIN");
+    expect(lcdDuration(-5)).toBe("0 SEC");
   });
 });

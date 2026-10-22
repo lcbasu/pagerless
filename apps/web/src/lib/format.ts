@@ -45,13 +45,16 @@ export function homeLine(n: { needsYouNow: number; neededYouThisWeek: number; up
     : "Your apps are up. You haven't been needed.";
 }
 
-/** "6 MIN", "45 SEC", "2 HR" for the LCD. */
+/**
+ * A duration for the LCD, the one formatter every screen uses (bug #15):
+ * "45 SEC", "6 MIN 51 SEC", "2 HR 5 MIN". A zero second part is left off ("6 MIN", "2 HR").
+ */
 export function lcdDuration(ms: number): string {
-  const s = Math.max(0, Math.round(ms / 1000));
-  if (s < 60) return `${s} SEC`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m} MIN`;
-  return `${Math.floor(m / 60)} HR`;
+  const total = Math.max(0, Math.round(ms / 1000));
+  if (total < 60) return `${total} SEC`;
+  const join = (big: string, small: number, unit: string) => (small > 0 ? `${big} ${small} ${unit}` : big);
+  if (total < 3600) return join(`${Math.floor(total / 60)} MIN`, total % 60, "SEC");
+  return join(`${Math.floor(total / 3600)} HR`, Math.floor((total % 3600) / 60), "MIN");
 }
 
 /** Text for the LCD: upper case, ASCII only, so VT323 renders every character. */

@@ -5,7 +5,7 @@ import type { FeedItem, Home as HomeData, Project } from "../api";
 import { Lcd, Pager } from "../components/Lcd";
 import { ErrorNote, Loading } from "../components/Shell";
 import { useDeps, useResource } from "../context";
-import { clock, dayClock, greeting, homeLine } from "../lib/format";
+import { clock, dayClock, greeting, homeLine, lcdDuration } from "../lib/format";
 import { ChannelList, PeopleList } from "./Setup";
 
 const FEED_LABEL: Record<FeedItem["kind"], { text: string; cls: string }> = {
@@ -397,7 +397,7 @@ export function Weekly() {
             "THIS WEEK",
             `HELPER FIXED ${fixedByHelper}`,
             `YOU WERE NEEDED ${neededYou}`,
-            neededYou > 0 ? `> ${w.secondsSpent} SECONDS` : "> 0 WAKE-UPS",
+            neededYou > 0 ? `> ${lcdDuration(w.secondsSpent * 1000)}` : "> 0 WAKE-UPS",
           ]}
         />
       </div>

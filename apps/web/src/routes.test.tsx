@@ -91,7 +91,16 @@ describe("screens with data", () => {
   it("weekly report is one pager", async () => {
     renderApp("/weekly");
     expect(
-      await screen.findByText("THIS WEEK HELPER FIXED 213 YOU WERE NEEDED 1 > 9 SECONDS", { selector: ".sr-only" }),
+      await screen.findByText("THIS WEEK HELPER FIXED 213 YOU WERE NEEDED 1 > 9 SEC", { selector: ".sr-only" }),
+    ).toBeInTheDocument();
+  });
+
+  it("weekly report shows time spent as minutes and seconds (bug #15)", async () => {
+    const state = seed();
+    state.weekly = { ...state.weekly, secondsSpent: 411 };
+    renderApp("/weekly", { mock: { state } });
+    expect(
+      await screen.findByText("THIS WEEK HELPER FIXED 213 YOU WERE NEEDED 1 > 6 MIN 51 SEC", { selector: ".sr-only" }),
     ).toBeInTheDocument();
   });
 
