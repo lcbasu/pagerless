@@ -2,7 +2,7 @@
   "env": "prod",
   "accountId": "4ecbe430a7e41895279602086feb6fce",
   "workersSubdomain": "lokesh-4ec",
-  "emailFrom": "Pagerless <onboarding@resend.dev>",
+  "emailFrom": "Pagerless <pagerless@updates.kovoslabs.com>",
   "apnsBundleId": "dev.pagerless.app",
   "ingestQueueRetentionSeconds": 345600,
   "dlqRetentionSeconds": 1209600,
