@@ -363,11 +363,27 @@ export function ecsSecret(text: string, task: EcsTask): string | null {
   if (objClose < 0) return null;
   const obj = text.slice(objOpen, objClose);
   const entry = `{ name = "PAGERLESS_KEY", valueFrom = ${SSM_DATA}.arn },`;
-  const secrets = /\bsecrets\s*=\s*\[/.exec(obj);
-  if (secrets) {
-    const at = objOpen + (secrets.index ?? 0) + secrets[0].length;
-    const ind = `${indentAt(text, at)}  `;
-    return `${text.slice(0, at)}\n${ind}${entry}${text.slice(at)}`;
+  // The container's own `secrets` key (depth 0 in its object), whatever its value. Regression: proofsource's
+  // worker and api wrote `secrets = concat([...], local.x)`; connect only knew `secrets = [`, added a second
+  // `secrets` key, and Terraform kept the later one: both lost every secret but PAGERLESS_KEY in production.
+  const key = topLevelKey(obj, "secrets");
+  if (key !== null) {
+    const rest = obj.slice(key);
+    const list = /^\s*(concat\s*\(\s*)?\[/.exec(rest);
+    if (list) {
+      const at = objOpen + key + list[0].length;
+      const ind = `${indentAt(text, at)}  `;
+      return `${text.slice(0, at)}\n${ind}${entry}${text.slice(at)}`;
+    }
+    // A plain reference (local.x, var.x, module.m.x): keep it and add ours after it.
+    const ref = /^(\s*)([A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)+)(?=\s*(\n|,|#|\/\/|$))/.exec(rest);
+    if (ref?.[2]) {
+      const at = objOpen + key + (ref[1]?.length ?? 0);
+      const end = at + ref[2].length;
+      return `${text.slice(0, at)}concat(${ref[2]}, [${entry.slice(0, -1)}])${text.slice(end)}`;
+    }
+    // Anything else: a by-hand step, never a second `secrets` key.
+    return null;
   }
   // Last in the container, before its closing brace.
   const ind = /\n([ \t]+)\S/.exec(obj)?.[1] ?? "      ";
@@ -375,6 +391,24 @@ export function ecsSecret(text: string, task: EcsTask): string | null {
   const tail = text.slice(lineStart, objClose).trim() === "" ? lineStart : objClose;
   const lead = tail === lineStart ? "" : "\n";
   return `${text.slice(0, tail)}${lead}${ind}secrets = [\n${ind}  ${entry}\n${ind}]\n${text.slice(tail)}`;
+}
+
+/**
+ * Offset just after `<name> =` for a key at depth 0 of an HCL object body (not inside a nested object,
+ * list or call), or null. Brackets inside strings are balanced in practice ("${local.x}") and counted as is.
+ */
+export function topLevelKey(obj: string, name: string): number | null {
+  const re = new RegExp(`\\b${name}\\s*=(?!=)`, "g");
+  for (const m of obj.matchAll(re)) {
+    let depth = 0;
+    for (const ch of obj.slice(0, m.index ?? 0)) {
+      if (ch === "{" || ch === "[" || ch === "(") depth++;
+      else if (ch === "}" || ch === "]" || ch === ")") depth--;
+    }
+    // The body may start with its own opening brace.
+    if (depth === (obj.trimStart().startsWith("{") ? 1 : 0)) return (m.index ?? 0) + m[0].length;
+  }
+  return null;
 }
 
 /** Everything connect adds to AWS, in one file the person reviews and applies with their usual Terraform. */
