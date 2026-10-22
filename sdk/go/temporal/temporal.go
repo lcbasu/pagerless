@@ -3,13 +3,20 @@
 // /v1/checkins/<schedule-id> when it ends (ok, or failed with the reason), so a schedule that
 // stops firing or keeps failing pages you once.
 //
-//	c, _ := client.Dial(client.Options{})
-//	w := worker.New(c, "proofs", worker.Options{
+// Install it on the worker, passing the client so each schedule's timing can be read:
+//
+//	w := worker.New(c, "orders", worker.Options{
 //		Interceptors: []interceptor.WorkerInterceptor{pagerlesstemporal.New(c)},
 //	})
 //
-// With the client passed in, each schedule's timing is read once (Describe) and sent with its
-// check-ins, so Pagerless knows when the next run is due. Pass nil to skip that.
+// or on the client, which covers every worker made from it and learns the timing of each
+// schedule this process creates (CreateSchedule):
+//
+//	c, err := client.Dial(client.Options{
+//		Interceptors: []interceptor.ClientInterceptor{pagerlesstemporal.New(nil)},
+//	})
+//
+// Not both: Temporal would run it twice.
 package pagerlesstemporal
 
 import (
@@ -48,9 +55,9 @@ func SkipSchedules(prefixes ...string) Option {
 // NoCheckIns turns schedule check-ins off; failures are still reported.
 func NoCheckIns() Option { return func(i *Interceptor) { i.checkIns = false } }
 
-// Interceptor is the worker interceptor New returns.
+// Interceptor is the worker (and client) interceptor New returns.
 type Interceptor struct {
-	interceptor.WorkerInterceptorBase
+	interceptor.InterceptorBase
 	client   func() *pagerless.Client
 	describe func(ctx context.Context, id string) (*client.ScheduleSpec, error)
 	skip     []string
@@ -64,7 +71,7 @@ type Interceptor struct {
 type cachedSchedule struct {
 	s       pagerless.Schedule
 	ok      bool
-	expires time.Time
+	expires time.Time // zero: learned from CreateSchedule, kept
 }
 
 // How long a schedule's timing is trusted before it is read again (a schedule can be edited).
@@ -74,7 +81,8 @@ const (
 	checkInTimeout  = 30 * time.Second
 )
 
-// New returns the worker interceptor. c reads each schedule's timing; nil is fine.
+// New returns the interceptor. c reads each schedule's timing (Describe); nil is fine, and as a
+// client interceptor it learns the timing of schedules created through that client instead.
 func New(c client.Client, opts ...Option) *Interceptor {
 	i := &Interceptor{client: pagerless.Default, checkIns: true, schedules: map[string]cachedSchedule{}}
 	if c != nil {
@@ -92,6 +100,28 @@ func New(c client.Client, opts ...Option) *Interceptor {
 		}
 	}
 	return i
+}
+
+// InterceptClient implements interceptor.ClientInterceptor: it notes the spec of every schedule
+// created through the client, so check-ins carry its timing without a Describe call.
+func (i *Interceptor) InterceptClient(next interceptor.ClientOutboundInterceptor) interceptor.ClientOutboundInterceptor {
+	return &clientOutbound{ClientOutboundInterceptorBase: interceptor.ClientOutboundInterceptorBase{Next: next}, root: i}
+}
+
+type clientOutbound struct {
+	interceptor.ClientOutboundInterceptorBase
+	root *Interceptor
+}
+
+func (o *clientOutbound) CreateSchedule(ctx context.Context, in *interceptor.ScheduleClientCreateInput) (client.ScheduleHandle, error) {
+	if in != nil && in.Options != nil && in.Options.ID != "" {
+		// Learned even when the schedule already exists: the code's spec is what runs.
+		s, ok := ScheduleOf(in.Options.Spec)
+		o.root.mu.Lock()
+		o.root.schedules[in.Options.ID] = cachedSchedule{s: s, ok: ok}
+		o.root.mu.Unlock()
+	}
+	return o.Next.CreateSchedule(ctx, in)
 }
 
 // InterceptActivity implements interceptor.WorkerInterceptor.
@@ -200,15 +230,15 @@ func (i *Interceptor) checkIn(pc *pagerless.Client, scheduleID, runID string, to
 
 // schedule is the schedule's timing as a check-in schedule, read once an hour at most.
 func (i *Interceptor) schedule(ctx context.Context, id string) (pagerless.Schedule, bool) {
-	if i.describe == nil {
-		return pagerless.Schedule{}, false
-	}
 	now := time.Now()
 	i.mu.Lock()
 	c, hit := i.schedules[id]
 	i.mu.Unlock()
-	if hit && now.Before(c.expires) {
+	if hit && (c.expires.IsZero() || now.Before(c.expires)) {
 		return c.s, c.ok
+	}
+	if i.describe == nil {
+		return pagerless.Schedule{}, false
 	}
 	spec, err := i.describe(ctx, id)
 	c = cachedSchedule{expires: now.Add(scheduleMissTTL)}

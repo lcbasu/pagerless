@@ -55,7 +55,7 @@ default one.
 | chi | `github.com/lcbasu/pagerless-go/chi` | `r.Use(pagerlesschi.Middleware)` after `middleware.Recoverer` |
 | gorilla/mux | `github.com/lcbasu/pagerless-go/gorillamux` | `r.Use(pagerlessmux.Middleware)` |
 | gRPC | `github.com/lcbasu/pagerless-go/grpc` | `grpc.NewServer(pagerlessgrpc.ServerOptions()...)`, clients: `pagerlessgrpc.DialOptions()...` |
-| Temporal | `github.com/lcbasu/pagerless-go/temporal` | `worker.Options{Interceptors: []interceptor.WorkerInterceptor{pagerlesstemporal.New(c)}}` |
+| Temporal | `github.com/lcbasu/pagerless-go/temporal` | `worker.Options{Interceptors: []interceptor.WorkerInterceptor{pagerlesstemporal.New(c)}}`, or on the client |
 
 ```bash
 go get github.com/lcbasu/pagerless-go/gin@v0.2.0
@@ -89,6 +89,15 @@ Skip schedules your app creates per customer with `pagerlesstemporal.SkipSchedul
 c, _ := client.Dial(client.Options{})
 w := worker.New(c, "orders", worker.Options{
 	Interceptors: []interceptor.WorkerInterceptor{pagerlesstemporal.New(c)},
+})
+```
+
+Or install it once on the client: it then covers every worker made from that client, and learns
+each schedule's timing from the `CreateSchedule` calls the process makes. Use one place, not both.
+
+```go
+c, err := client.Dial(client.Options{
+	Interceptors: []interceptor.ClientInterceptor{pagerlesstemporal.New(nil)},
 })
 ```
 

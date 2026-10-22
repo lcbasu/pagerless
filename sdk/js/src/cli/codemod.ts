@@ -13,6 +13,7 @@ import {
   wireGrpcServer,
   wireRouter,
   wireSlog,
+  wireTemporalClient,
   wireTemporalWorker,
 } from "./golang.js";
 import { joinPath, type Repo } from "./repo.js";
@@ -554,7 +555,11 @@ function goChanges(
   const files = goUnitFiles(repo, u.dir);
   const adapters = u.adapters ?? [];
   const routers = adapters.filter(isRouter);
-  const plainHttp = routers.length === 0 && files.some((f) => goImports(repo.read(f) ?? "").includes("net/http"));
+  // A plain net/http server (no router, gRPC or Temporal adapter) gets the handler wrapped.
+  const plainHttp =
+    adapters.length === 0 &&
+    u.framework === "net/http" &&
+    files.some((f) => goImports(repo.read(f) ?? "").includes("net/http"));
   const mark = (path: string) => {
     touched[u.name] = [...new Set([...(touched[u.name] ?? []), path])];
   };
@@ -603,13 +608,7 @@ function goChanges(
     wire(wireGrpcServer, ["google.golang.org/grpc", g], "report gRPC server failures and per-method health");
     wire(wireGrpcClients, ["google.golang.org/grpc", g], "report failed outbound gRPC calls");
   }
-  if (adapters.includes("temporal")) {
-    wire(
-      (t) => wireTemporalWorker(t, d.temporalDynamic),
-      ["go.temporal.io/sdk/interceptor", GO_ADAPTERS.temporal.path],
-      "report Temporal failures; each scheduled run checks in",
-    );
-  }
+  if (adapters.includes("temporal")) temporalChanges(repo, u, d, files, save, out);
   // One logger is the default: wrap it once.
   wire(wireSlog, [GO_MODULE], "capture Error logs", true);
 }
@@ -650,4 +649,47 @@ export function gitIgnores(repo: Repo, path: string): boolean {
     }
   }
   return false;
+}
+
+/**
+ * Temporal: the interceptor goes where the client is in reach, best first: the worker's options
+ * next to worker.New(c, …) (it can then read each schedule's timing), else the client's options
+ * at client.Dial (it learns timing from the schedules the process creates), else options a
+ * helper function returns. Exactly one place: Temporal would run it twice otherwise.
+ */
+function temporalChanges(
+  repo: Repo,
+  u: Unit,
+  d: Detection,
+  files: string[],
+  save: (path: string, before: string, after: string, why: string) => void,
+  out: Change,
+): void {
+  if (files.some((f) => (repo.read(f) ?? "").includes("pagerlesstemporal.New("))) return;
+  const imports = ["go.temporal.io/sdk/interceptor", GO_ADAPTERS.temporal.path];
+  const why = "report Temporal failures; each scheduled run checks in";
+  const tries: Array<(t: string) => GoWire | null> = [
+    (t) => wireTemporalWorker(t, d.temporalDynamic),
+    (t) => wireTemporalClient(t, d.temporalDynamic),
+    (t) => wireTemporalWorker(t, d.temporalDynamic, true),
+  ];
+  let manual: string | null = null;
+  for (const attempt of tries) {
+    for (const f of files) {
+      const before = repo.read(f);
+      if (before === null) continue;
+      const r = attempt(before);
+      if (r === null) continue;
+      if ("manual" in r) {
+        manual ??= r.manual;
+        continue;
+      }
+      save(f, before, addGoImports(r.text, imports), why);
+      return;
+    }
+  }
+  out.manual.push({
+    unit: u.name,
+    what: manual ?? "add pagerlesstemporal.New(c) to your Temporal worker's (or client's) Interceptors",
+  });
 }

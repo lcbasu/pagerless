@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   goCode,
   goEvery,
+  goPkgName,
   goRequires,
   goUnit,
   temporalSchedules,
@@ -9,6 +10,7 @@ import {
   wireGrpcServer,
   wireRouter,
   wireSlog,
+  wireTemporalClient,
   wireTemporalWorker,
 } from "./golang.js";
 import { memoryRepo } from "./repo.js";
@@ -137,6 +139,60 @@ describe("Temporal workers", () => {
     );
   });
 
+  it("an aliased package, options from a helper (no client there), an existing Interceptors slice", () => {
+    const src = `package o
+
+import (
+	temporalworker "go.temporal.io/sdk/worker"
+)
+
+func NewWorker(c client.Client) temporalworker.Worker {
+	return temporalworker.New(c, "q", workerOptions(time.Minute))
+}
+
+func workerOptions(t time.Duration) temporalworker.Options {
+	return temporalworker.Options{
+		WorkerStopTimeout: t,
+	}
+}
+`;
+    // Not without asking for helpers: the client can't be passed there.
+    expect(wireTemporalWorker(src, [])).toMatchObject({ manual: expect.any(String) });
+    expect(text(wireTemporalWorker(src, [], true))).toContain(
+      "\treturn temporalworker.Options{\n\t\tInterceptors: []interceptor.WorkerInterceptor{pagerlesstemporal.New(nil)},\n\n\t\tWorkerStopTimeout: t,",
+    );
+    expect(
+      text(
+        wireTemporalWorker(
+          '\tw := worker.New(c, "q", worker.Options{Interceptors: []interceptor.WorkerInterceptor{tracing}})\n',
+          [],
+        ),
+      ),
+    ).toContain("Interceptors: []interceptor.WorkerInterceptor{pagerlesstemporal.New(c), tracing}");
+  });
+
+  it("clients: into client.Dial's options, learning schedules from CreateSchedule", () => {
+    const src =
+      'package o\n\nimport "go.temporal.io/sdk/client"\n\nfunc Dial() (client.Client, error) {\n\treturn client.Dial(client.Options{\n\t\tHostPort: addr,\n\t})\n}\n';
+    const out = text(wireTemporalClient(src, ["agent-"]));
+    expect(delta(src, out)).toEqual({
+      added: [
+        '\t\tInterceptors: []interceptor.ClientInterceptor{pagerlesstemporal.New(nil, pagerlesstemporal.SkipSchedules("agent-"))},',
+      ],
+      removed: [],
+    });
+    expect(wireTemporalClient(out, [])).toEqual({ text: out });
+    expect(
+      wireTemporalClient(
+        'package o\n\nimport "go.temporal.io/sdk/client"\n\nvar o = client.Options{}\nfunc f() { client.Dial(o) }\n',
+        [],
+      ),
+    ).toMatchObject({
+      manual: expect.any(String),
+    });
+    expect(wireTemporalClient("package o\n\nfunc f() {}\n", [])).toBeNull();
+  });
+
   it("asks a person when it can't be sure; leaves a wired worker alone", () => {
     expect(wireTemporalWorker('\tw := worker.New(c, "q", worker.Options{Interceptors: mine})\n', [])).toMatchObject({
       manual: expect.any(String),
@@ -170,6 +226,15 @@ describe("reading Go", () => {
     expect(code).toContain('"// not a comment"');
     expect(code).not.toContain("a comment\n");
     expect(code.split("\n").length).toBe(3);
+  });
+
+  it("package names: alias, last element, the one before /vN; none for _ or not imported", () => {
+    const src =
+      'import (\n\ttemporalworker "go.temporal.io/sdk/worker"\n\t"github.com/go-chi/chi/v5"\n\t_ "github.com/lib/pq"\n)\n';
+    expect(goPkgName(src, "go.temporal.io/sdk/worker")).toBe("temporalworker");
+    expect(goPkgName(src, "github.com/go-chi/chi/v5")).toBe("chi");
+    expect(goPkgName(src, "github.com/lib/pq")).toBeNull();
+    expect(goPkgName(src, "google.golang.org/grpc")).toBeNull();
   });
 
   it("go.mod requires, single and in blocks", () => {
@@ -251,6 +316,33 @@ func ensure(c client.Client, ss []Spec) {
       ["rollup", "every 15 minutes"],
     ]);
     expect(t.dynamic).toEqual(["tenant-"]);
+  });
+
+  it("only tables of a type the schedule code names; elements may start with a comment", () => {
+    const repo = memoryRepo({
+      "go.mod": "module example.com/w\n",
+      "sched.go": `package w
+
+type Spec struct {
+\tID string
+}
+
+var specs = []Spec{
+\t{
+\t\t// nightly: it's the {big} one, see the runbook
+\t\tID: "nightly",
+\t},
+}
+
+func ensure(c client.Client, ss []Spec) {
+\tfor _, s := range ss {
+\t\t_, _ = c.ScheduleClient().Create(ctx, client.ScheduleOptions{ID: s.ID})
+\t}
+}
+`,
+      "eval.go": 'package w\n\ntype Case struct {\n\tID string\n}\n\nvar cases = []Case{{ID: "correct_exact"}}\n',
+    });
+    expect(temporalSchedules(repo).schedules.map((s) => s.id)).toEqual(["nightly"]);
   });
 
   it("a runtime prefix that a fixed schedule starts with is dropped (it would hide that schedule)", () => {

@@ -187,3 +187,30 @@ func TestScheduleOf(t *testing.T) {
 		}
 	}
 }
+
+// created stands in for the Temporal service behind the client: it accepts any schedule.
+type created struct {
+	interceptor.ClientOutboundInterceptorBase
+}
+
+func (*created) CreateSchedule(context.Context, *interceptor.ScheduleClientCreateInput) (client.ScheduleHandle, error) {
+	return nil, nil
+}
+
+func TestAsAClientInterceptorItLearnsEachSchedulesTiming(t *testing.T) {
+	h := newHarness(t, "Hourly-Rollup")
+	h.ic.describe = nil // installed on the client: no Describe, only what CreateSchedule saw
+	out := h.ic.InterceptClient(&created{})
+	_, _ = out.CreateSchedule(context.Background(), &interceptor.ScheduleClientCreateInput{Options: &client.ScheduleOptions{
+		ID:   "Hourly-Rollup",
+		Spec: client.ScheduleSpec{Intervals: []client.ScheduleIntervalSpec{{Every: time.Hour}}},
+	}})
+	if err := h.run(t, "ok"); err != nil {
+		t.Fatal(err)
+	}
+	cis := h.ingest.CheckIns()
+	if len(cis) != 1 || cis[0].Slug != "hourly-rollup" || cis[0].Schedule == nil || cis[0].Schedule.ExpectEverySeconds != 3600 {
+		t.Fatalf("check-in with the learned timing: %+v", cis)
+	}
+	var _ interceptor.Interceptor = h.ic // both a client and a worker interceptor
+}

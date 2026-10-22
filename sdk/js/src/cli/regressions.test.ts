@@ -236,16 +236,35 @@ describe("5. Gin with its own Recovery + a Temporal worker with 24 schedules", (
     expect(edit("cmd/api/main.go")?.after).toContain("Handler:           newRouter(),");
   });
 
-  it("gives the worker the interceptor (per-agent schedules skipped) and wraps its slog default", () => {
+  it("puts the Temporal interceptor on the client the worker is made from (its options come from a helper)", () => {
+    // worker.New(c, q, workerOptions(t)): no client in that helper, so the interceptor goes on the
+    // client at client.Dial, which covers the worker and learns each schedule from CreateSchedule.
+    const c = edit("internal/orchestration/client.go");
+    const diff = unifiedDiff(c?.path ?? "", c?.before ?? "", c?.after ?? "").split("\n");
+    expect(diff.filter((l) => /^[+-][^+-]/.test(l))).toEqual([
+      '+\tpagerlesstemporal "github.com/lcbasu/pagerless-go/temporal"',
+      '+\t"go.temporal.io/sdk/interceptor"',
+      '+\t\tInterceptors: []interceptor.ClientInterceptor{pagerlesstemporal.New(nil, pagerlesstemporal.SkipSchedules("agent-scheduled-run-"))},',
+    ]);
+    expect(edit("internal/orchestration/worker.go")).toBeUndefined();
     const w = edit("cmd/worker/main.go")?.after ?? "";
-    expect(w).toContain(
-      'Interceptors: []interceptor.WorkerInterceptor{pagerlesstemporal.New(c, pagerlesstemporal.SkipSchedules("agent-scheduled-run-"))},',
-    );
     expect(w).toContain("slog.SetDefault(slog.New(pagerless.SlogHandler(slog.Default().Handler())))");
-    // The person's option lines are untouched (gofmt alignment included).
-    expect(w).toContain(
-      "\t\tMaxConcurrentActivityExecutionSize: 20,\n\t\tWorkerStopTimeout:                  30 * time.Second,",
+  });
+
+  it("puts it on the worker when its options are right there, so each schedule's timing can be read", () => {
+    const files: Record<string, string> = {};
+    for (const f of repo.files) files[f] = repo.read(f) ?? "";
+    files["internal/orchestration/worker.go"] = (files["internal/orchestration/worker.go"] ?? "").replace(
+      "workerOptions(stopTimeout))",
+      "temporalworker.Options{\n\t\tWorkerStopTimeout:                  stopTimeout,\n\t\tMaxConcurrentActivityExecutionSize: maxConcurrentActivities,\n\t})",
     );
+    const r = memoryRepo(files);
+    const after = changes(r, detect(r, "shopapi"), { projectSlug: "shopapi" }).edits;
+    const w = after.find((e) => e.path === "internal/orchestration/worker.go")?.after ?? "";
+    expect(w).toContain(
+      'temporalworker.Options{\n\t\tInterceptors: []interceptor.WorkerInterceptor{pagerlesstemporal.New(c, pagerlesstemporal.SkipSchedules("agent-scheduled-run-"))},\n\n\t\tWorkerStopTimeout:                  stopTimeout,',
+    );
+    expect(after.some((e) => e.path === "internal/orchestration/client.go")).toBe(false);
   });
 
   it("only inserts, nothing by hand, and a second run changes nothing", () => {

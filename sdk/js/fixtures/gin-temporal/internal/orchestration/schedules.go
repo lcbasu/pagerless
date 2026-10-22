@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"go.temporal.io/sdk/client"
-	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 )
 
@@ -43,6 +42,8 @@ func SystemSchedules(sweepInterval, freshnessInterval time.Duration) []ScheduleS
 			Interval:     sweepInterval,
 		},
 		{
+			// The knowledge base's re-sync reuses freshnessInterval: it's the same
+			// "check what's due, act on it" {shape} as the freshness sweep.
 			ID:           ScheduleIDKbResyncSweep,
 			WorkflowType: "KbResyncSweep",
 			Interval:     freshnessInterval,
@@ -172,11 +173,6 @@ func EnsureSystemSchedules(ctx context.Context, c client.Client, taskQueue strin
 		},
 	})
 	return errors.Join(append(errs, err)...)
-}
-
-// Register adds the workflows to the worker.
-func Register(w worker.Worker) {
-	w.RegisterWorkflowWithOptions(Sweep, workflow.RegisterOptions{Name: "SamplingSweep"})
 }
 
 // Sweep is a placeholder sweep workflow.

@@ -1,4 +1,4 @@
-import { baseName, dirOf, filesIn, joinPath, type Repo } from "./repo.js";
+import { baseName, dirOf, joinPath, type Repo } from "./repo.js";
 import { indentAt, matchBracket } from "./scan.js";
 
 /**
@@ -61,30 +61,48 @@ export function goAlias(path: string): string | null {
 
 // ------------------------------------------------------------------ reading Go
 
+const codeCache = new Map<string, string>();
+
 /** The text with comments blanked to spaces (newlines kept), so offsets still line up. */
 export function goCode(text: string): string {
-  const out = text.split("");
-  let i = 0;
-  while (i < text.length) {
-    const ch = text[i];
-    const next = text[i + 1];
-    if (ch === "/" && next === "/") {
-      while (i < text.length && text[i] !== "\n") out[i++] = " ";
-    } else if (ch === "/" && next === "*") {
+  const hit = codeCache.get(text);
+  if (hit !== undefined) return hit;
+  const parts: string[] = [];
+  const token = /\/\/|\/\*|["'`]/g;
+  let from = 0;
+  for (;;) {
+    token.lastIndex = from;
+    const m = token.exec(text);
+    if (!m) break;
+    const i = m.index;
+    if (m[0] === "//") {
+      const end = text.indexOf("\n", i);
+      const stop = end < 0 ? text.length : end;
+      parts.push(text.slice(from, i), " ".repeat(stop - i));
+      from = stop;
+    } else if (m[0] === "/*") {
       const end = text.indexOf("*/", i + 2);
       const stop = end < 0 ? text.length : end + 2;
-      for (; i < stop; i++) if (text[i] !== "\n") out[i] = " ";
-    } else if (ch === '"' || ch === "'" || ch === "`") {
+      parts.push(text.slice(from, i), text.slice(i, stop).replace(/[^\n]/g, " "));
+      from = stop;
+    } else {
+      // A string or rune: kept as is, skipped so a // inside it isn't a comment.
+      const q = m[0];
       let j = i + 1;
-      while (j < text.length && text[j] !== ch) {
-        if (ch !== "`" && text[j] === "\\") j++;
-        if (ch !== "`" && text[j] === "\n") break;
+      while (j < text.length && text[j] !== q) {
+        if (q !== "`" && text[j] === "\\") j++;
+        else if (q !== "`" && text[j] === "\n") break;
         j++;
       }
-      i = j + 1;
-    } else i++;
+      parts.push(text.slice(from, Math.min(j + 1, text.length)));
+      from = Math.min(j + 1, text.length);
+    }
   }
-  return out.join("");
+  parts.push(text.slice(from));
+  const out = parts.join("");
+  if (codeCache.size > 20_000) codeCache.clear();
+  codeCache.set(text, out);
+  return out;
 }
 
 /** Import paths of a Go file. */
@@ -94,6 +112,21 @@ export function goImports(text: string): string[] {
   for (const b of text.matchAll(/^import\s*\(([\s\S]*?)^\)/gm))
     for (const m of (b[1] ?? "").matchAll(/^\s*(?:[\w.]+\s+)?"([^"]+)"/gm)) out.push(m[1] ?? "");
   return out;
+}
+
+/**
+ * The name a file uses for an imported package: its alias, else the last path element (the one
+ * before a /vN suffix). Null when the file doesn't import it (or imports it as _ or .).
+ */
+export function goPkgName(text: string, path: string): string | null {
+  const q = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const m = new RegExp(`^\\s*(?:import\\s+)?(?:([\\w.]+)\\s+)?"${q}"`, "m").exec(text);
+  if (!m) return null;
+  if (m[1] === "_" || m[1] === ".") return null;
+  if (m[1]) return m[1];
+  const parts = path.split("/");
+  const last = parts.at(-1) ?? "";
+  return (/^v\d+$/.test(last) ? parts.at(-2) : last) ?? null;
 }
 
 /** Module paths a go.mod requires. */
@@ -120,6 +153,19 @@ export function goModDir(repo: Repo, dir: string): string {
 
 const goSource = (f: string) => f.endsWith(".go") && !f.endsWith("_test.go");
 
+/** A repo's Go source files by folder, built once per repo (a repo can hold 100 mains). */
+const goDirs = new WeakMap<Repo, Map<string, string[]>>();
+
+function goFilesIn(repo: Repo, dir: string): string[] {
+  let byDir = goDirs.get(repo);
+  if (!byDir) {
+    byDir = new Map();
+    for (const f of repo.files.filter(goSource)) byDir.set(dirOf(f), [...(byDir.get(dirOf(f)) ?? []), f]);
+    goDirs.set(repo, byDir);
+  }
+  return byDir.get(dir) ?? [];
+}
+
 /**
  * A unit's own Go files: its main package plus every package of the same module it imports,
  * transitively (the router built in internal/server, the worker set up in internal/temporal).
@@ -132,7 +178,7 @@ export function goUnitFiles(repo: Repo, unitDir: string): string[] {
   const out: string[] = [];
   while (queue.length > 0 && seen.size < 400) {
     const dir = queue.shift() ?? "";
-    for (const f of filesIn(repo, dir).filter(goSource)) {
+    for (const f of goFilesIn(repo, dir)) {
       out.push(f);
       if (!modName) continue;
       for (const imp of goImports(repo.read(f) ?? "")) {
@@ -160,16 +206,21 @@ const imports = (imps: Set<string>, mod: string) => [...imps].some((i) => i === 
 /** What a Go unit runs on: frameworks its files import (and its go.mod requires) and use. */
 export function goUnit(repo: Repo, unitDir: string): GoUnit {
   const files = goUnitFiles(repo, unitDir);
-  const texts = files.map((f) => goCode(repo.read(f) ?? ""));
-  const imps = new Set(files.flatMap((f) => goImports(repo.read(f) ?? "")));
+  const texts = files.map((f) => repo.read(f) ?? "");
+  const imps = new Set(texts.flatMap(goImports));
   const req = goRequires(repo.read(joinPath(goModDir(repo, unitDir), "go.mod")) ?? "");
   const uses = (mod: string) => imports(imps, mod) && (req.size === 0 || [...req].some((r) => r === mod));
-  const code = texts.join("\n");
+  /** Some file calls <pkg>.<fn>( under whatever name it imports pkg as. */
+  const calls = (pkg: string, fns: string) =>
+    texts.some((t) => {
+      const name = goPkgName(t, pkg);
+      return name !== null && new RegExp(`\\b${name}\\.(?:${fns})\\(`).test(goCode(t));
+    });
   const adapters = (Object.keys(GO_ADAPTERS) as GoAdapter[]).filter((a) => {
     if (!uses(GO_ADAPTERS[a].module)) return false;
-    if (a === "grpc") return /\bgrpc\.(NewServer|NewClient|Dial|DialContext)\(/.test(code);
+    if (a === "grpc") return calls("google.golang.org/grpc", "NewServer|NewClient|Dial|DialContext");
     // A Temporal client alone (an API that starts workflows) has nothing to intercept.
-    if (a === "temporal") return /\bworker\.New\(/.test(code);
+    if (a === "temporal") return calls("go.temporal.io/sdk/worker", "New");
     return true;
   });
   const order: GoAdapter[] = ["gin", "echo", "echov5", "fiber", "fiberv3", "chi", "gorillamux", "grpc", "temporal"];
@@ -192,9 +243,9 @@ function splitArgs(text: string, open: number, close: number): Array<[number, nu
   const out: Array<[number, number]> = [];
   let start = open + 1;
   let i = open + 1;
-  const code = goCode(text.slice(0, close + 1));
+  const seg = goCode(text.slice(open, close + 1));
   while (i < close) {
-    const ch = code[i] ?? "";
+    const ch = seg[i - open] ?? "";
     if (ch === "(" || ch === "[" || ch === "{") {
       const end = matchBracket(text, i, "go");
       if (end < 0 || end > close) return out;
@@ -218,16 +269,21 @@ function splitArgs(text: string, open: number, close: number): Array<[number, nu
 
 type Router = Exclude<GoAdapter, "grpc" | "temporal">;
 
-/** How each router is built, and the call that adds our middleware. */
-const ROUTERS: Record<Router, { ctor: RegExp; call: string; pkg: string }> = {
-  gin: { ctor: /([A-Za-z_][\w.]*)\s*:?=\s*gin\.(?:New|Default)\(/g, call: "Middleware()", pkg: "gin" },
-  echo: { ctor: /([A-Za-z_][\w.]*)\s*:?=\s*echo\.New\(/g, call: "Middleware()", pkg: "echo" },
-  echov5: { ctor: /([A-Za-z_][\w.]*)\s*:?=\s*echo\.New\(/g, call: "Middleware()", pkg: "echo" },
-  fiber: { ctor: /([A-Za-z_][\w.]*)\s*:?=\s*fiber\.New\(/g, call: "Middleware()", pkg: "fiber" },
-  fiberv3: { ctor: /([A-Za-z_][\w.]*)\s*:?=\s*fiber\.New\(/g, call: "Middleware()", pkg: "fiber" },
-  chi: { ctor: /([A-Za-z_][\w.]*)\s*:?=\s*chi\.(?:NewRouter|NewMux)\(/g, call: "Middleware", pkg: "chi" },
-  gorillamux: { ctor: /([A-Za-z_][\w.]*)\s*:?=\s*mux\.NewRouter\(/g, call: "Middleware", pkg: "mux" },
+/** How each router is built (package and constructors), and the call that adds our middleware. */
+const ROUTERS: Record<Router, { pkg: string; ctors: string; call: string }> = {
+  gin: { pkg: "github.com/gin-gonic/gin", ctors: "New|Default", call: "Middleware()" },
+  echo: { pkg: "github.com/labstack/echo/v4", ctors: "New", call: "Middleware()" },
+  echov5: { pkg: "github.com/labstack/echo/v5", ctors: "New", call: "Middleware()" },
+  fiber: { pkg: "github.com/gofiber/fiber/v2", ctors: "New", call: "Middleware()" },
+  fiberv3: { pkg: "github.com/gofiber/fiber/v3", ctors: "New", call: "Middleware()" },
+  chi: { pkg: "github.com/go-chi/chi/v5", ctors: "NewRouter|NewMux", call: "Middleware" },
+  gorillamux: { pkg: "github.com/gorilla/mux", ctors: "NewRouter", call: "Middleware" },
 };
+
+/** The name `text` uses for `pkg`; the usual one when it doesn't import it (a fragment, in tests). */
+function pkgIn(text: string, pkg: string): string {
+  return goPkgName(text, pkg) ?? goPkgName(`import "${pkg}"`, pkg) ?? "";
+}
 
 export function isRouter(a: GoAdapter): a is Router {
   return a in ROUTERS;
@@ -270,7 +326,9 @@ export function wireRouter(text: string, a: Router): GoWire | null {
   const alias = GO_ADAPTERS[a].alias;
   if (text.includes(`${alias}.Middleware`)) return { text };
   const code = goCode(text);
-  const found = [...code.matchAll(ROUTERS[a].ctor)];
+  const r = ROUTERS[a];
+  const ctor = new RegExp(`([A-Za-z_][\\w.]*)\\s*:?=\\s*${pkgIn(text, r.pkg)}\\.(?:${r.ctors})\\(`, "g");
+  const found = [...code.matchAll(ctor)];
   if (found.length === 0) return null;
   const v = found[0]?.[1] ?? "r";
   if (found.length > 1) return { manual: `add ${useLine(a, "r")} to each ${GO_ADAPTERS[a].label} router` };
@@ -309,7 +367,8 @@ export function wireRouter(text: string, a: Router): GoWire | null {
 /** gRPC servers: our interceptors first in the chain, before the server's own options. */
 export function wireGrpcServer(text: string): GoWire | null {
   const code = goCode(text);
-  const calls = [...code.matchAll(/\bgrpc\.NewServer\(/g)];
+  const g = pkgIn(text, "google.golang.org/grpc");
+  const calls = [...code.matchAll(new RegExp(`\\b${g}\\.NewServer\\(`, "g"))];
   if (calls.length === 0) return null;
   let out = text;
   for (const m of calls.reverse()) {
@@ -325,8 +384,8 @@ export function wireGrpcServer(text: string): GoWire | null {
     if (/\.\.\.\s*,?\s*$/.test(args)) {
       return { manual: "add pagerlessgrpc.ServerOptions()... to the options you pass grpc.NewServer" };
     }
-    const unary = "grpc.ChainUnaryInterceptor(pagerlessgrpc.UnaryServerInterceptor())";
-    const stream = "grpc.ChainStreamInterceptor(pagerlessgrpc.StreamServerInterceptor())";
+    const unary = `${g}.ChainUnaryInterceptor(pagerlessgrpc.UnaryServerInterceptor())`;
+    const stream = `${g}.ChainStreamInterceptor(pagerlessgrpc.StreamServerInterceptor())`;
     const multi = /^[ \t]*\n/.exec(args);
     const ins = multi
       ? `\n${indentAt(out, open + 1 + multi[0].length)}${unary},\n${indentAt(out, open + 1 + multi[0].length)}${stream},`
@@ -339,11 +398,12 @@ export function wireGrpcServer(text: string): GoWire | null {
 /** gRPC clients: our interceptors last among the dial options. */
 export function wireGrpcClients(text: string): GoWire | null {
   const code = goCode(text);
-  const calls = [...code.matchAll(/\bgrpc\.(?:NewClient|Dial|DialContext)\(/g)];
+  const g = pkgIn(text, "google.golang.org/grpc");
+  const calls = [...code.matchAll(new RegExp(`\\b${g}\\.(?:NewClient|Dial|DialContext)\\(`, "g"))];
   if (calls.length === 0) return null;
   let out = text;
-  const unary = "grpc.WithChainUnaryInterceptor(pagerlessgrpc.UnaryClientInterceptor())";
-  const stream = "grpc.WithChainStreamInterceptor(pagerlessgrpc.StreamClientInterceptor())";
+  const unary = `${g}.WithChainUnaryInterceptor(pagerlessgrpc.UnaryClientInterceptor())`;
+  const stream = `${g}.WithChainStreamInterceptor(pagerlessgrpc.StreamClientInterceptor())`;
   for (const m of calls.reverse()) {
     const open = (m.index ?? 0) + m[0].length - 1;
     const close = matchBracket(out, open, "go");
@@ -363,56 +423,110 @@ export function wireGrpcClients(text: string): GoWire | null {
   return { text: out };
 }
 
-/**
- * Temporal workers: `Interceptors: []interceptor.WorkerInterceptor{pagerlesstemporal.New(c)}` in
- * worker.Options, so failures are reported and every scheduled run checks in. `skip` names the
- * schedule ID prefixes the app creates at run time (per customer), which shouldn't be watched.
- */
-export function wireTemporalWorker(text: string, skip: readonly string[]): GoWire | null {
-  if (text.includes("pagerlesstemporal.New(")) return { text };
-  const code = goCode(text);
-  const calls = [...code.matchAll(/\bworker\.New\(/g)];
-  if (calls.length === 0) return null;
-  if (calls.length > 1) return { manual: "add pagerlesstemporal.New(c) to each worker's Interceptors" };
-  const m = calls[0];
-  if (!m) return null;
-  const open = (m.index ?? 0) + m[0].length - 1;
-  const close = matchBracket(text, open, "go");
-  const args = close < 0 ? [] : splitArgs(text, open, close);
-  const manual = { manual: "add pagerlesstemporal.New(c) to worker.Options Interceptors" };
-  if (args.length < 3) return manual;
-  const [c0, c1] = args[0] ?? [0, 0];
-  const clientArg = text.slice(c0, c1).trim();
-  const client = /^[A-Za-z_][\w.]*$/.test(clientArg) ? clientArg : "nil";
+/** `pagerlesstemporal.New(client, SkipSchedules(…))` as the codemod writes it. */
+function temporalNew(client: string, skip: readonly string[]): string {
   const opt =
     skip.length > 0 ? `, pagerlesstemporal.SkipSchedules(${skip.map((p) => JSON.stringify(p)).join(", ")})` : "";
-  const value = `[]interceptor.WorkerInterceptor{pagerlesstemporal.New(${client}${opt})}`;
-  const [o0, o1] = args[2] ?? [0, 0];
-  const optText = text.slice(o0, o1).trim();
-  // The options literal: inline in the call, or a variable built in this file.
+  return `pagerlesstemporal.New(${client}${opt})`;
+}
+
+/**
+ * Puts `Interceptors: []interceptor.<kind>{elem}` into the options literal whose `{` is at `lit`:
+ * as the first element of an existing Interceptors slice, else as the first field. Multi-line:
+ * its own line plus a blank one, since gofmt aligns consecutive fields and a blank line ends the
+ * run, so the person's lines stay exactly as they were.
+ */
+function addInterceptor(text: string, lit: number, kind: string, elem: string): GoWire {
+  const close = matchBracket(text, lit, "go");
+  if (close < 0) return { manual: `add ${elem} to your Temporal Interceptors` };
+  const body = text.slice(lit + 1, close);
+  const existing = new RegExp(`\\bInterceptors\\s*:\\s*\\[\\]interceptor\\.${kind}\\{`).exec(goCode(body));
+  if (existing) {
+    const at = lit + 1 + (existing.index ?? 0) + existing[0].length;
+    const empty = text.slice(at).trimStart().startsWith("}");
+    return { text: `${text.slice(0, at)}${elem}${empty ? "" : ", "}${text.slice(at)}` };
+  }
+  if (/\bInterceptors\s*:/.test(goCode(body))) return { manual: `add ${elem} to your Temporal Interceptors` };
+  const field = `Interceptors: []interceptor.${kind}{${elem}}`;
+  let ins: string;
+  if (body.trim() === "") ins = field;
+  else if (!body.includes("\n")) ins = `${field}, `;
+  else ins = `\n${/^[ \t]*\n([ \t]*)/.exec(body)?.[1] ?? "\t\t"}${field},\n`;
+  return { text: `${text.slice(0, lit + 1)}${ins}${text.slice(lit + 1)}` };
+}
+
+/**
+ * Temporal workers: `Interceptors: []interceptor.WorkerInterceptor{pagerlesstemporal.New(c)}` in
+ * the options of `worker.New(c, queue, options)`, when they are a literal there or a variable built
+ * in the same file: the client is in scope, so each schedule's timing can be read. `helpers` also
+ * accepts options returned by a function in the file (`workerOptions(…)`), with no client there.
+ * `skip` names schedule ID prefixes the app makes at run time, which shouldn't be watched.
+ */
+export function wireTemporalWorker(text: string, skip: readonly string[], helpers = false): GoWire | null {
+  if (text.includes("pagerlesstemporal.New(")) return { text };
+  const w = goPkgName(text, "go.temporal.io/sdk/worker") ?? (text.includes("import") ? null : "worker");
+  if (!w) return null;
+  const code = goCode(text);
+  const calls = [...code.matchAll(new RegExp(`\\b${w}\\.New\\(`, "g"))];
+  if (calls.length === 0) return null;
+  const manual = { manual: `add ${temporalNew("c", skip)} to your worker's Interceptors` };
+  if (calls.length > 1) return manual;
+  const open = (calls[0]?.index ?? 0) + (calls[0]?.[0].length ?? 0) - 1;
+  const close = matchBracket(text, open, "go");
+  const args = close < 0 ? [] : splitArgs(text, open, close);
+  if (args.length < 3) return manual;
+  const arg = (i: number) => text.slice(args[i]?.[0] ?? 0, args[i]?.[1] ?? 0).trim();
+  const client = /^[A-Za-z_][\w.]*$/.test(arg(0)) ? arg(0) : "nil";
+  const opts = arg(2);
+  const optsLit = new RegExp(`^&?${w}\\.Options\\{`);
   let lit = -1;
-  if (/^&?worker\.Options\{/.test(optText)) lit = text.indexOf("{", o0);
-  else if (/^[A-Za-z_]\w*$/.test(optText)) {
-    const decl = new RegExp(`\\b${optText}\\s*(?::=|=)\\s*&?worker\\.Options\\{`).exec(code);
+  let inScope = true;
+  if (optsLit.test(opts)) lit = text.indexOf("{", args[2]?.[0] ?? 0);
+  else if (/^[A-Za-z_]\w*$/.test(opts)) {
+    const decl = new RegExp(`\\b${opts}\\s*(?::=|=)\\s*&?${w}\\.Options\\{`).exec(code);
     if (decl) lit = (decl.index ?? 0) + decl[0].length - 1;
+  } else if (helpers) {
+    // `workerOptions(timeout)` → `func workerOptions(…) worker.Options { return worker.Options{…} }`
+    const fn = /^([A-Za-z_]\w*)\(/.exec(opts)?.[1];
+    const def = fn ? new RegExp(`\\bfunc\\s+${fn}\\s*\\([^)]*\\)\\s*\\*?${w}\\.Options\\s*\\{`).exec(code) : null;
+    if (def) {
+      const bodyOpen = (def.index ?? 0) + def[0].length - 1;
+      const ret = new RegExp(`\\breturn\\s+&?${w}\\.Options\\{`).exec(
+        code.slice(bodyOpen, matchBracket(text, bodyOpen, "go")),
+      );
+      if (ret) lit = bodyOpen + (ret.index ?? 0) + ret[0].length - 1;
+      inScope = false;
+    }
   }
   if (lit < 0) return manual;
-  const litClose = matchBracket(text, lit, "go");
-  if (litClose < 0) return manual;
-  const body = text.slice(lit + 1, litClose);
-  if (/\bInterceptors\s*:/.test(goCode(body))) {
-    return { manual: "add pagerlesstemporal.New(c) to your worker's Interceptors" };
-  }
-  let ins: string;
-  if (body.trim() === "") ins = `Interceptors: ${value}`;
-  else if (!body.includes("\n")) ins = `Interceptors: ${value}, `;
-  else {
-    // First field, then a blank line: gofmt aligns consecutive fields, a blank line ends the run,
-    // so the person's own lines stay exactly as they were.
-    const first = /^[ \t]*\n([ \t]*)/.exec(body);
-    ins = `\n${first?.[1] ?? "\t\t"}Interceptors: ${value},\n`;
-  }
-  return { text: `${text.slice(0, lit + 1)}${ins}${text.slice(lit + 1)}` };
+  return addInterceptor(text, lit, "WorkerInterceptor", temporalNew(inScope ? client : "nil", skip));
+}
+
+/**
+ * Temporal clients: `Interceptors: []interceptor.ClientInterceptor{pagerlesstemporal.New(nil)}` in
+ * the options of `client.Dial(client.Options{…})`. It reaches every worker made from that client
+ * and learns each schedule's timing from the CreateSchedule calls the process makes.
+ */
+export function wireTemporalClient(text: string, skip: readonly string[]): GoWire | null {
+  if (text.includes("pagerlesstemporal.New(")) return { text };
+  const c = goPkgName(text, "go.temporal.io/sdk/client");
+  if (!c) return null;
+  const code = goCode(text);
+  const calls = [...code.matchAll(new RegExp(`\\b${c}\\.(?:Dial|DialContext|NewLazyClient|NewClient)\\(`, "g"))];
+  if (calls.length !== 1)
+    return calls.length === 0
+      ? null
+      : { manual: `add ${temporalNew("nil", skip)} to your Temporal client's Interceptors` };
+  const open = (calls[0]?.index ?? 0) + (calls[0]?.[0].length ?? 0) - 1;
+  const close = matchBracket(text, open, "go");
+  const lit = new RegExp(`\\b${c}\\.Options\\{`).exec(code.slice(open, close));
+  if (!lit) return { manual: `add ${temporalNew("nil", skip)} to your Temporal client's Interceptors` };
+  return addInterceptor(
+    text,
+    open + (lit.index ?? 0) + lit[0].length - 1,
+    "ClientInterceptor",
+    temporalNew("nil", skip),
+  );
 }
 
 /**
@@ -511,7 +625,8 @@ function resolveSchedule(expr: string, consts: Consts, depth = 0): string | null
 function literalFields(text: string, open: number, close: number): Map<string, string> {
   const out = new Map<string, string>();
   for (const [a, b] of splitArgs(text, open, close)) {
-    const m = /^\s*([A-Za-z_]\w*)\s*:\s*([\s\S]*)$/.exec(text.slice(a, b));
+    // Comments blanked: an element often starts with one ("// nightly: see the runbook").
+    const m = /^\s*([A-Za-z_]\w*)\s*:\s*([\s\S]*)$/.exec(goCode(text.slice(a, b)));
     if (m) out.set(m[1] ?? "", (m[2] ?? "").trim());
   }
   return out;
@@ -549,8 +664,10 @@ export function temporalSchedules(repo: Repo): { schedules: TemporalSchedule[]; 
   for (const files of byMod.values()) {
     const texts = new Map(files.map((f) => [f, repo.read(f) ?? ""]));
     const consts = moduleConsts([...texts.values()]);
-    const tables: Array<{ idField: string; schedField: string | null }> = [];
+    // A table read in a loop (`ID: spec.ID`): its field names, and the file that reads it.
+    const tables: Array<{ idField: string; schedField: string | null; file: string }> = [];
     for (const [f, text] of texts) {
+      if (!text.includes("Schedule")) continue;
       const code = goCode(text);
       for (const m of code.matchAll(/\bScheduleOptions\{/g)) {
         const open = (m.index ?? 0) + m[0].length - 1;
@@ -572,7 +689,7 @@ export function temporalSchedules(repo: Repo): { schedules: TemporalSchedule[]; 
         const sch = specSchedule(specText, consts);
         if ("str" in idv) add(idv.str, sch.schedule, f);
         else if ("prefix" in idv) dynamic.add(idv.prefix);
-        else tables.push({ idField: idv.field, schedField: sch.field });
+        else tables.push({ idField: idv.field, schedField: sch.field, file: f });
       }
       // IDs built at run time elsewhere in schedule code: `ID: "agent-run-" + id`, or a helper
       // `func scheduleID(id string) string { return "agent-run-" + id }`.
@@ -592,14 +709,19 @@ export function temporalSchedules(repo: Repo): { schedules: TemporalSchedule[]; 
     for (const t of tables) {
       const types = new Set<string>();
       for (const text of texts.values()) {
+        if (!text.includes(`${t.idField} `)) continue;
         const code = goCode(text);
         for (const m of code.matchAll(/\btype\s+(\w+)\s+struct\s*\{/g)) {
           const o = (m.index ?? 0) + m[0].length - 1;
           const body = text.slice(o, matchBracket(text, o, "go"));
-          if (new RegExp(`^\\s*${t.idField}\\s+string\\b`, "m").test(body)) types.add(m[1] ?? "");
+          // Only a type the schedule-creating code names (its `specs []ScheduleSpec` parameter):
+          // other structs with an ID field (test cases, fixtures) are not schedules.
+          const used = new RegExp(`\\b${m[1] ?? ""}\\b`).test(goCode(texts.get(t.file) ?? ""));
+          if (used && new RegExp(`^\\s*${t.idField}\\s+string\\b`, "m").test(body)) types.add(m[1] ?? "");
         }
       }
       for (const [f, text] of texts) {
+        if (![...types].some((typ) => text.includes(`${typ}{`))) continue;
         const code = goCode(text);
         for (const typ of types) {
           for (const lm of code.matchAll(new RegExp(`(\\[\\]\\*?)?&?\\b${typ}\\{`, "g"))) {
