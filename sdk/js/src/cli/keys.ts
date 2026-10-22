@@ -166,20 +166,25 @@ export async function placeKey(t: KeyTarget, key: string, run: Runner, files: Fi
           state: "failed",
           detail: `SNS topic ${t.topic}: not found in your AWS account (aws sns list-topics)`,
         };
-      // The key rides in the subscription URL as basic auth (SNS can't send headers), so it goes in on stdin.
+      // The key rides in the subscription URL as basic auth (SNS can't send headers), so the endpoint goes
+      // in on stdin like SSM's value. (--cli-input-json from stdin failed: "Permission denied: /dev/stdin".)
       const u = new URL(t.endpoint);
       u.username = "pagerless";
       u.password = key;
-      const input = JSON.stringify({
-        TopicArn: arn,
-        Protocol: "https",
-        Endpoint: u.toString(),
-        ReturnSubscriptionArn: true,
-      });
       const r = await run.run(
         "aws",
-        aws(env, t.region, ["sns", "subscribe", "--cli-input-json", "file:///dev/stdin"]),
-        { input },
+        aws(env, t.region, [
+          "sns",
+          "subscribe",
+          "--topic-arn",
+          arn,
+          "--protocol",
+          "https",
+          "--notification-endpoint",
+          "file:///dev/stdin",
+          "--return-subscription-arn",
+        ]),
+        { input: u.toString() },
       );
       if (r.code !== 0) return fail(`aws sns subscribe (${t.topic})`, r.stderr);
       return { target: t, state: "placed", detail: `alarms on ${t.topic} → Pagerless` };
