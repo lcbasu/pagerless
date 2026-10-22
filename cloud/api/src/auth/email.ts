@@ -20,10 +20,6 @@ function originAllowed(c: Ctx, origin: string | undefined): boolean {
   return origin !== undefined && (origin === config.apiOrigin || config.webOrigins.includes(origin));
 }
 
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
-}
-
 export const emailAuth = new Hono<AppEnv>();
 
 /** POST /v1/auth/email/start (phones, seed) and POST /v1/auth/email (web) both land here. */
@@ -46,7 +42,8 @@ export const startEmailSignIn = async (c: Ctx) => {
     at,
     expiresAt: at + SIGNIN_TTL_MS,
   });
-  const link = `${config.apiOrigin}/v1/auth/email/verify?token=${token}`;
+  // The web app's page (bugs #10, #16); on a phone with the app installed it opens as a universal link.
+  const link = `${config.webOrigin}/auth/verify?token=${token}`;
   const sent = await sendAccountEmail(c.var.deps, {
     to: email,
     name: email,
@@ -62,13 +59,13 @@ emailAuth.post("/start", startEmailSignIn);
 emailAuth.post("/", startEmailSignIn);
 
 /**
- * The emailed link lands here. GET never consumes the token (mail scanners prefetch links);
- * it shows one button that POSTs back.
+ * Links emailed before bug #10 land here. GET never consumes the token (mail scanners prefetch
+ * links); it sends the browser to the web app's sign-in page, which POSTs the token back.
  */
 emailAuth.get("/verify", (c) => {
   const token = c.req.query("token") ?? "";
-  if (!TOKEN_RE.test(token)) return c.html(page("This sign-in link is not valid.", null), 400);
-  return c.html(page("Sign in to Pagerless", token));
+  const base = `${c.var.deps.config.webOrigin}/auth/verify`;
+  return c.redirect(TOKEN_RE.test(token) ? `${base}?token=${token}` : base, 302);
 });
 
 emailAuth.post("/verify", async (c) => {
@@ -111,10 +108,3 @@ emailAuth.post("/verify", async (c) => {
     ...(await nativeSession(c, res.sessionToken, res.user.id)),
   });
 });
-
-function page(title: string, token: string | null): string {
-  const form = token
-    ? `<form method="post" action="/v1/auth/email/verify"><input type="hidden" name="token" value="${escapeHtml(token)}"><button type="submit">Continue</button></form>`
-    : `<p>Ask for a new link from the sign-in page.</p>`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><title>${escapeHtml(title)}</title><style>body{font-family:system-ui,sans-serif;max-width:420px;margin:15vh auto;padding:0 16px;text-align:center}button{font-size:1rem;padding:.75rem 1.5rem;border:1px solid #111;border-radius:8px;background:#111;color:#fff;cursor:pointer}</style></head><body><h1>${escapeHtml(title)}</h1>${form}</body></html>`;
-}

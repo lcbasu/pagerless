@@ -15,7 +15,8 @@ describe("email sign-in link", () => {
     expect(sent?.accountId).not.toBe("");
     expect(sent?.problemId).not.toBe("");
     expect(sent?.person.email).toBe(addr);
-    expect(sent?.deepLink).toMatch(new RegExp(`^${API}/v1/auth/email/verify\\?token=`));
+    // Bugs #10, #16: the link opens the web app (and, as a universal link, the phone app).
+    expect(sent?.deepLink).toMatch(new RegExp(`^${WEB}/auth/verify\\?token=[A-Za-z0-9_-]{43}$`));
 
     const res = await h.req("POST", "/v1/auth/email/verify", { json: { token: h.deliver.lastLinkToken() } });
     expect(res.status).toBe(200);
@@ -63,19 +64,18 @@ describe("email sign-in link", () => {
     expect(((await res.json()) as { error: { message: string } }).error.message).toMatch(/expired/);
   });
 
-  it("GET shows a button and does not consume the link (mail scanners prefetch)", async () => {
+  it("old links: GET redirects to the web sign-in page and does not consume the link (bugs #10, #16)", async () => {
+    // Regression (walkthrough, 22 Oct): old emails linked to the api's own unstyled page.
     const h = harness();
     await h.req("POST", "/v1/auth/email/start", { json: { email: email() } });
     const token = h.deliver.lastLinkToken();
     const page = await h.req("GET", `/v1/auth/email/verify?token=${token}`);
-    expect(page.status).toBe(200);
-    const html = await page.text();
-    expect(html).toContain('method="post"');
-    // Regression (walkthrough, 22 Oct): "no-referrer" makes Chrome send `Origin: null` on the form POST,
-    // which our own CSRF check refuses, so nobody could sign in by email in a browser. "strict-origin"
-    // still never sends the token (path and query are dropped) but keeps a real Origin.
-    expect(html).not.toContain('content="no-referrer"');
-    expect(html).toContain('<meta name="referrer" content="strict-origin">');
+    expect(page.status).toBe(302);
+    expect(page.headers.get("location")).toBe(`${WEB}/auth/verify?token=${token}`);
+    const bad = await h.req("GET", "/v1/auth/email/verify?token=%3Cscript%3E");
+    expect(bad.status).toBe(302);
+    expect(bad.headers.get("location")).toBe(`${WEB}/auth/verify`);
+    // Still unused: the form POST (kept for pages already open) signs in.
     const form = await h.req("POST", "/v1/auth/email/verify", { form: { token }, origin: API });
     expect(form.status).toBe(303);
     expect(form.headers.get("location")).toBe(`${WEB}/setup`);
