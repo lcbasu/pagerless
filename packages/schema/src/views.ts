@@ -23,13 +23,36 @@ export const FeedItem = z.object({
 });
 export type FeedItem = z.infer<typeof FeedItem>;
 
+/**
+ * The outcome counts every client shows, with one meaning everywhere (decided 22 Oct 2026, bug #18):
+ * - `resolved`: problems resolved in the window, whoever fixed them (the total).
+ * - `fixedByHelper`: resolved with no human ack or approval.
+ * - `neededYou`: a person acked or approved (resolved or not).
+ * Problems are counted by when they opened, like WeekStats.
+ */
+export const OutcomeCounts = z.object({
+  resolved: z.number().int().nonnegative(),
+  fixedByHelper: z.number().int().nonnegative(),
+  neededYou: z.number().int().nonnegative(),
+});
+export type OutcomeCounts = z.infer<typeof OutcomeCounts>;
+
 export const HomeView = z.object({
   stats: z.object({
+    /** Same as `fixedByHelper`. Kept for older clients. */
     fixed: z.number().int().nonnegative(),
     told: z.number().int().nonnegative(),
+    /** Same as `neededYou`. Kept for older clients. */
     needed: z.number().int().nonnegative(),
+    /** Additive (see OutcomeCounts). Optional so replies from older servers still parse. */
+    resolved: z.number().int().nonnegative().optional(),
+    fixedByHelper: z.number().int().nonnegative().optional(),
+    neededYou: z.number().int().nonnegative().optional(),
   }),
+  /** Fixed by the helper alone today. Same as `today.fixedByHelper`. */
   fixedToday: z.number().int().nonnegative(),
+  /** Additive: today's counts (since UTC midnight), same meanings as `stats`. */
+  today: OutcomeCounts.optional(),
   /** Days since the last outage across all apps; null when there is no history yet. */
   upDays: z.number().int().nonnegative().nullable(),
   feed: z.array(FeedItem),
@@ -37,8 +60,14 @@ export const HomeView = z.object({
 export type HomeView = z.infer<typeof HomeView>;
 
 export const WeeklyView = z.object({
+  /** Same as `fixedByHelper`. Kept for older clients. */
   fixed: z.number().int().nonnegative(),
+  /** Same as `neededYou`. Kept for older clients. */
   needed: z.number().int().nonnegative(),
+  /** Additive (see OutcomeCounts). Optional so replies from older servers still parse. */
+  resolved: z.number().int().nonnegative().optional(),
+  fixedByHelper: z.number().int().nonnegative().optional(),
+  neededYou: z.number().int().nonnegative().optional(),
   /** Total seconds a human spent on alerts this week. */
   secondsSpent: z.number().int().nonnegative(),
 });
