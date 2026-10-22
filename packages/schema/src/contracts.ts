@@ -218,6 +218,33 @@ export interface AccountStatusApi {
 }
 
 /**
+ * Errors and traffic for one problem over the trailing `windowS` seconds. Fix's verify needs both:
+ * zero errors with zero traffic is "nobody tried", not "fixed".
+ */
+export type ProblemTraffic = {
+  problemId: string;
+  windowS: number;
+  /** Events counted into this problem in the window (same as getProblemRate's count). */
+  errors: number;
+  /**
+   * Successful requests (SDK request metrics, status < 500) in the window, from the problem's
+   * project. For a payments problem, only requests on payment routes count.
+   */
+  requests: number;
+  /** Heartbeats from the problem's project in the window. */
+  heartbeats: number;
+  /** The project has sent request metrics before. When false, heartbeats are the only traffic signal. */
+  requestMetrics: boolean;
+  /** Epoch ms when measured. */
+  at: number;
+};
+
+/** Beside AccountApi so existing fakes still compile. AccountDO implements it. */
+export interface AccountTrafficApi {
+  getProblemTraffic(problemId: string, windowS: number): Promise<ProblemTraffic>;
+}
+
+/**
  * Typed AccountDO errors. Errors lose their class across RPC, so the message starts with `[code]`;
  * use `accountErrorCode(err)` to read it back.
  */
@@ -401,6 +428,15 @@ export const Timing = {
   verifyWindowS: 300,
   /** Polls of the problem's event rate during the verify window. */
   verifyPolls: 3,
+  /**
+   * With no errors but too little traffic to tell, verify keeps watching up to this many windows
+   * before it reports "couldn't confirm".
+   */
+  verifyMaxWindows: 4,
+  /** Successful requests since the fix needed to call it recovered (when the app sends request metrics). */
+  verifyMinRequests: 5,
+  /** Heartbeats since the fix needed when the app sends no request metrics. */
+  verifyMinHeartbeats: 2,
   sampleTtlDays: 30,
   maxSamplesPerPattern: 5,
 } as const;
