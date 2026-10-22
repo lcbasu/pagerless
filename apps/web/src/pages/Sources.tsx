@@ -1,4 +1,4 @@
-import { type HookSource, type HookSourceInfo, HookSources, hookUrl, Ingest } from "@pagerless/schema";
+import { HookPayloads, type HookSource, type HookSourceInfo, HookSources, hookUrl, Ingest } from "@pagerless/schema";
 import { type FormEvent, useState } from "react";
 import { Link, useParams } from "react-router";
 import { ScreenHead } from "../components/ScreenHead";
@@ -18,8 +18,6 @@ export function hookBase(origin: string): string {
   return ingestEndpoint(origin) ? `${origin}/ingest` : Ingest.baseUrl;
 }
 
-const DATADOG_PAYLOAD = `{"id":"$ID","alert_id":"$ALERT_ID","scope":"$ALERT_SCOPE","transition":"$ALERT_TRANSITION","priority":"$ALERT_PRIORITY","title":"$EVENT_TITLE","body":"$EVENT_MSG","date":"$DATE","link":"$LINK","tags":"$TAGS","host":"$HOSTNAME"}`;
-const UPTIMEROBOT_PAYLOAD = `{"monitorID":"*monitorID*","monitorURL":"*monitorURL*","monitorFriendlyName":"*monitorFriendlyName*","alertType":"*alertType*","alertTypeFriendlyName":"*alertTypeFriendlyName*","alertDetails":"*alertDetails*","alertDateTime":"*alertDateTime*"}`;
 const GENERIC_PAYLOAD = `{"id": "disk-db1", "status": "firing", "title": "Disk almost full on db-1", "severity": "critical"}
 {"id": "disk-db1", "status": "resolved"}`;
 
@@ -34,7 +32,7 @@ export function hookSteps(source: HookSource, url: string): { note: string; snip
     case "grafana":
       return { note: "Optional HMAC secret: paste the same key." };
     case "datadog":
-      return { note: "Use this payload. Then add @webhook-pagerless to each monitor.", snippet: DATADOG_PAYLOAD };
+      return { note: "Use this payload. Then add @webhook-pagerless to each monitor.", snippet: HookPayloads.datadog };
     case "newrelic":
       return { note: "Keep the default payload template." };
     case "gcp":
@@ -47,7 +45,7 @@ export function hookSteps(source: HookSource, url: string): { note: string; snip
     case "pingdom":
       return { note: "Nothing else to set." };
     case "uptimerobot":
-      return { note: "POST, send as JSON, with this value.", snippet: UPTIMEROBOT_PAYLOAD };
+      return { note: "POST, send as JSON, with this value.", snippet: HookPayloads.uptimerobot };
     case "checkly":
       return { note: "Keep the default template. Optional secret: paste the same key." };
     case "stripe":
