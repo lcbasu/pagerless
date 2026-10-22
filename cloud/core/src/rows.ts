@@ -38,6 +38,7 @@ export function toProblem(r: ProblemRow): Problem {
     ackedBy: r.acked_by,
     resolvedAt: r.resolved_at,
     summary: r.summary,
+    firstHumanAt: r.first_human_at,
   };
 }
 

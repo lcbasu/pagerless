@@ -327,6 +327,42 @@ describe("ack, resolve, reopen, stats", () => {
     expect(stats).toMatchObject({ problems: 1, neededYou: 1, humanSeconds: 60 });
   });
 
+  it("a fix resolved after a Face ID yes, with no ack, counts as needed you and exposes firstHumanAt (#18)", async () => {
+    const acc = uid("acc");
+    const clock = { t: T0 };
+    const auth = await makeAuthenticator();
+    const out = await inDO(
+      acc,
+      async (o) => {
+        const pid = await setup(o, acc);
+        await o.addPasskey({
+          id: auth.credentialId,
+          personId: "per_maya",
+          publicKey: auth.publicKey,
+          counter: 0,
+          createdAt: T0,
+        });
+        const a = await propose(o, pid, "undo_update");
+        clock.t = T0 + 30_000;
+        const ch = await o.requestApproval(a.id, "per_maya");
+        await o.approve(a.id, "per_maya", await auth.assert(ch.challenge));
+        await o.setActionState(a.id, "running");
+        await o.setActionState(a.id, "done", { ok: true, detail: "Undid it" });
+        await o.resolve(pid, "helper", "Undid the update");
+        return {
+          stats: await o.weekStats(T0 - 1000, T0 + 7 * 86_400_000),
+          problem: await o.getProblem(pid),
+          listed: (await o.listProblems({ state: "resolved" }))[0],
+        };
+      },
+      { clock },
+    );
+    expect(out.problem?.ackedAt).toBeNull();
+    expect(out.stats).toMatchObject({ neededYou: 1, fixedByHelper: 0 });
+    expect(out.problem?.firstHumanAt).toBe(T0 + 30_000);
+    expect(out.listed?.firstHumanAt).toBe(T0 + 30_000);
+  });
+
   it("a human who acts without being paged counts as needed, with no alert-to-answer time", async () => {
     const acc = uid("acc");
     const clock = { t: T0 };
