@@ -94,3 +94,18 @@ describe("a browser app's client key file", () => {
     expect(adds).toContainEqual(["add", "--force", "--", "apps/dashboard/.env.production"]);
   });
 });
+
+describe("a rerun", () => {
+  it("keeps using connect's own branch, and counts an earlier run's files as its own", async () => {
+    const g = fakeGit({ dirty: ["api/main.go", "notes.md"] });
+    const sym = g.run.run;
+    g.run.run = async (cmd, args, o) =>
+      cmd === "git" && args[0] === "symbolic-ref" ? { code: 0, stdout: `${BRANCH}\n`, stderr: "" } : sym(cmd, args, o);
+    const start = await startBranch(g.run, ["infra/pagerless.tf"], ["api/main.go"]);
+    if ("skip" in start) throw new Error(start.skip);
+    expect(start.branch).toBe(BRANCH);
+    expect(g.calls.some((c) => c.args[0] === "switch")).toBe(false);
+    expect(start.dirty.has("api/main.go")).toBe(false);
+    expect(start.dirty.has("notes.md")).toBe(true);
+  });
+});

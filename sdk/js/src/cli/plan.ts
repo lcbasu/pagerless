@@ -46,6 +46,8 @@ export type Plan = {
   /** null = not known yet (dry run without signing in). */
   caps: CliCapabilities | null;
   projectSlug: string;
+  /** Where SNS delivers alarms (pagerless.tf subscriptions use it too). */
+  snsEndpoint: string;
   /** A Temporal worker has (or gets) the Pagerless interceptor: its schedules check in on their own. */
   temporalWired: boolean;
   /** How to send each monitoring tool's alerts here. */
@@ -172,7 +174,18 @@ export function buildPlan(
     change.edits.some((e) => wired(e.after)) || repo.files.some((f) => f.endsWith(".go") && wired(repo.read(f)));
   const ingestBase = (o.caps?.eventsUrl ?? `${DEFAULT_EVENTS}/v1/events`).replace(/\/v1\/events$/, "");
   const tools = hookups(d.tools, { ingestBase, toolsPage: o.toolsPage ?? "https://app.pagerless.dev/apps" });
-  return { detection: d, change, keys, alarms, installs, caps: o.caps, projectSlug, temporalWired, tools };
+  return {
+    detection: d,
+    change,
+    keys,
+    alarms,
+    installs,
+    caps: o.caps,
+    projectSlug,
+    snsEndpoint: endpoint,
+    temporalWired,
+    tools,
+  };
 }
 
 // ------------------------------------------------------------------ rendering

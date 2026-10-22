@@ -2,8 +2,10 @@ import { join } from "node:path";
 import { type CliCapabilities, type CliReport, connectedLine } from "@pagerless/schema/cli";
 import { SDK_VERSION } from "../version.js";
 import { type CliApi, CliApiError, cliApi, DEFAULT_API } from "./api.js";
+import { awsTarget, pickAwsAuth } from "./awsauth.js";
+import { changes } from "./codemod.js";
 import { alarmCount, detect } from "./detect.js";
-import { commitAndOpenPr, type PrResult, startBranch } from "./git.js";
+import { commitAndOpenPr, dirtyPaths, headVersion, isGitRepo, type PrResult, startBranch } from "./git.js";
 import { type Files, type Runner, redacting, type Term } from "./io.js";
 import { hasKey, type KeyEnv, type Placement, placeKey, targetId } from "./keys.js";
 import { isDevice } from "./langs/index.js";
@@ -160,8 +162,21 @@ export async function connect(args: ConnectArgs, deps: ConnectDeps): Promise<num
     }
 
     const env: KeyEnv = { endpoint: caps?.eventsUrl ?? null, awsProfile: args.awsProfile };
+    // No --aws-profile: find the profile that reaches the account the Terraform deploys to.
+    const needsAws = [...plan.keys.map((k) => k.target), ...plan.alarms].some(
+      (t) => t.kind === "ssm" || t.kind === "sns",
+    );
+    if (needsAws && !args.awsProfile && (await run.has("aws"))) {
+      const auth = await pickAwsAuth(run, awsTarget(deps.repo, d.tfDir));
+      if (auth.state === "profile") {
+        env.awsProfile = auth.profile;
+        say(`${s.green("✓")} AWS: profile ${auth.profile} (account ${auth.account})`);
+      } else if (auth.state === "none") say(`${s.amber("!")} AWS: ${auth.why}`);
+    }
     const missing = await missingKeys(plan, run, deps.files, env);
-    if (plan.change.edits.length === 0 && missing.length === 0) {
+    // An earlier run's edits still uncommitted (one without the PR step, or one that stopped) go in this PR.
+    const owned = args.pr ? await ownedByConnect(run, deps.repo, plan) : [];
+    if (plan.change.edits.length === 0 && missing.length === 0 && owned.length === 0) {
       say(`${s.green("✓")} Already connected. Nothing to change.`);
       await report(api, plan, project);
       return 0;
@@ -178,7 +193,8 @@ export async function connect(args: ConnectArgs, deps: ConnectDeps): Promise<num
     }
 
     const editPaths = plan.change.edits.map((e) => e.path);
-    const branch = args.pr && editPaths.length > 0 ? await startBranch(run, editPaths) : null;
+    const branch =
+      args.pr && (editPaths.length > 0 || owned.length > 0) ? await startBranch(run, editPaths, owned) : null;
     if (branch && !("skip" in branch)) say(`${s.green("✓")} On a new branch: ${branch.branch}`);
 
     for (const e of plan.change.edits) deps.files.write(e.path, e.after);
@@ -207,7 +223,7 @@ export async function connect(args: ConnectArgs, deps: ConnectDeps): Promise<num
         "skip" in branch
           ? { state: "skipped", why: branch.skip }
           : await commitAndOpenPr(run, branch, {
-              editPaths,
+              editPaths: [...new Set([...editPaths, ...owned])],
               secretPaths: plan.keys.flatMap((k) => (k.target.kind === "env-file" ? [k.target.path] : [])),
               publicPaths: plan.keys.flatMap((k) =>
                 k.target.kind === "build-env" && onlyClientKeys(deps.files.read(k.target.path)) ? [k.target.path] : [],
@@ -239,6 +255,44 @@ export async function connect(args: ConnectArgs, deps: ConnectDeps): Promise<num
     }
     throw e;
   }
+}
+
+/** An earlier connect pinned an earlier version ("pagerless": "^0.2.0"): still connect's own change. */
+function sameIgnoringVersion(a: string | null, b: string): boolean {
+  const norm = (t: string) => t.replace(/("pagerless"\s*:\s*")[~^]?\d+\.\d+\.\d+(")/g, "$1*$2");
+  return a !== null && norm(a) === norm(b);
+}
+
+const LOCKFILE = /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|go\.mod|go\.sum)$/;
+const dirOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : ".");
+
+/**
+ * Uncommitted files whose every change is connect's own: running connect on the last commit gives
+ * exactly what's on disk (after this run's edits). Plus the lockfiles its installs changed next to them.
+ * Anything with a change of the person's own fails the comparison and stays out.
+ */
+export async function ownedByConnect(run: Runner, repo: Repo, plan: Plan): Promise<string[]> {
+  if (!(await isGitRepo(run))) return [];
+  const dirty = [...(await dirtyPaths(run))];
+  if (dirty.length === 0) return [];
+  const head = new Map<string, string | null>();
+  for (const p of dirty) head.set(p, await headVersion(run, p));
+  const base: Repo = {
+    files: repo.files.filter((f) => !(head.has(f) && head.get(f) === null)),
+    read: (p) => (head.has(p) ? (head.get(p) ?? null) : repo.read(p)),
+  };
+  const fromHead = changes(base, detect(base, plan.detection.repoName), {
+    projectSlug: plan.projectSlug,
+    snsEndpoint: plan.snsEndpoint,
+  }).edits;
+  const planned = new Map(plan.change.edits.map((e) => [e.path, e.after]));
+  const owned = fromHead
+    .filter((e) => dirty.includes(e.path) || planned.has(e.path))
+    .filter((e) => sameIgnoringVersion(planned.get(e.path) ?? repo.read(e.path), e.after))
+    .map((e) => e.path);
+  if (owned.length === 0) return [];
+  const dirs = new Set([".", ...owned.map(dirOf)]);
+  return [...new Set([...owned, ...dirty.filter((p) => LOCKFILE.test(p) && dirs.has(dirOf(p)))])];
 }
 
 /** Every line is NAME=pl_pub_…: safe to commit even where .gitignore says .env.* (it ships in the app). */

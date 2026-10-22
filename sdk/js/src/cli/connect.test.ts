@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { type ConnectArgs, type ConnectDeps, cloudflareTokenUrl, connect, parseArgs } from "./connect.js";
+import { changes } from "./codemod.js";
+import {
+  type ConnectArgs,
+  type ConnectDeps,
+  cloudflareTokenUrl,
+  connect,
+  ownedByConnect,
+  parseArgs,
+} from "./connect.js";
 import { detect } from "./detect.js";
 import type { Files, Runner, Term } from "./io.js";
+import { buildPlan } from "./plan.js";
 import { diskRepo, memoryRepo, type Repo } from "./repo.js";
 import { FIXTURE, MONO } from "./testing.js";
 
@@ -396,5 +405,46 @@ describe("a rerun asks only for what's missing", () => {
       }),
     );
     expect(again.text()).not.toMatch(ask);
+  });
+});
+
+describe("an earlier run's uncommitted edits", () => {
+  it("are connect's own and go in the PR; a file with the person's change stays out (proofsource: no PR in 0.2.2)", async () => {
+    const head = diskRepo(MONO);
+    const d0 = detect(head, "proofsource");
+    const earlier = changes(head, d0, { projectSlug: "proofsource" }).edits;
+    expect(earlier.length).toBeGreaterThan(2);
+    const files: Record<string, string> = {};
+    for (const f of head.files) files[f] = head.read(f) ?? "";
+    for (const e of earlier) files[e.path] = e.after;
+    // The person also edited one of connect's files, and a file of their own.
+    const [mixed] = earlier.filter((e) => e.before !== null);
+    if (!mixed) throw new Error("fixture has no edited file");
+    files[mixed.path] = `${files[mixed.path]}\n// mine\n`;
+    files["notes.md"] = "mine";
+    const working = memoryRepo(files);
+    const dirty = [...earlier.map((e) => e.path), "notes.md"];
+    const git: Runner = {
+      run: async (_c, args) => {
+        if (args[0] === "rev-parse") return { code: 0, stdout: "true\n", stderr: "" };
+        if (args[0] === "status") return { code: 0, stdout: dirty.map((p) => ` M ${p}\0`).join(""), stderr: "" };
+        if (args[0] === "show") {
+          const t = head.read(String(args[1]).replace(/^HEAD:/, ""));
+          return t === null ? { code: 128, stdout: "", stderr: "" } : { code: 0, stdout: t, stderr: "" };
+        }
+        return { code: 0, stdout: "", stderr: "" };
+      },
+      has: async () => true,
+    };
+    const plan = buildPlan(working, detect(working, "proofsource"), {
+      caps: null,
+      projectName: "proofsource",
+      hasVercel: false,
+      install: true,
+    });
+    const owned = await ownedByConnect(git, working, plan);
+    for (const e of earlier) if (e.path !== mixed.path) expect(owned).toContain(e.path);
+    expect(owned).not.toContain(mixed.path);
+    expect(owned).not.toContain("notes.md");
   });
 });
