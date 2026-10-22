@@ -5,14 +5,17 @@ import type { Deps } from "./env.js";
  * Account emails (sign-in links, invites) go through the DELIVER email adapter as a one-off
  * DeliveryRequest: an email channel with no stored id, addressed to `to`. Locally that lands in Mailpit.
  */
+const ACCOUNT_EMAIL_ID = "account-email";
+
 export async function sendAccountEmail(
   deps: Deps,
   msg: { to: string; name: string; subject: string; body: string; link: string; accountId?: string },
 ): Promise<{ ok: boolean; error?: string }> {
   const at = deps.now();
   const req: DeliveryRequest = {
-    accountId: msg.accountId ?? "",
-    problemId: "",
+    // pl-deliver requires both ids; account emails have no problem (and sign-in links no account yet).
+    accountId: msg.accountId ?? ACCOUNT_EMAIL_ID,
+    problemId: ACCOUNT_EMAIL_ID,
     level: "tell",
     person: { id: "", name: msg.name, email: msg.to, role: "member", order: 0, phoneE164: null },
     channel: {

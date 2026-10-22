@@ -11,6 +11,9 @@ describe("email sign-in link", () => {
     expect(start.status).toBe(202);
     const sent = h.deliver.sent.at(-1);
     expect(sent?.channel.kind).toBe("email");
+    // pl-deliver refuses empty ids (regression: sign-in mail was rejected as deliver.invalid).
+    expect(sent?.accountId).not.toBe("");
+    expect(sent?.problemId).not.toBe("");
     expect(sent?.person.email).toBe(addr);
     expect(sent?.deepLink).toMatch(new RegExp(`^${API}/v1/auth/email/verify\\?token=`));
 
