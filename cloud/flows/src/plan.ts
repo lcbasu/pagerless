@@ -21,6 +21,8 @@ export type ProblemView = {
   what: string | null;
   /** The floor signal (payments etc.), if any: never played down in alert copy. */
   floor: FloorKind | null;
+  /** The app's name ("Maya's Shop"), when known. Optional: older runs cached views without it. */
+  app?: string | null;
 };
 
 /** Escalation stops as soon as a human or the helper owns the problem. */
@@ -139,43 +141,143 @@ const whatOf = (p: ProblemView): string => p.what ?? (p.floor ? FLOOR_WHAT[p.flo
 
 export type Message = { title: string; body: string };
 
+/** A fix waiting for a yes. `kind` is missing on runs that cached the older { id, title } shape. */
+export type PendingFix = { kind?: ActionKind; title: string };
+
+/**
+ * Glance limits: a push or email line reads in 2-3 seconds; a call says what broke and what to do
+ * in about ten seconds. The tests hold every builder to these.
+ */
+export const GLANCE = { pushBody: 80, callWords: 30, titlePart: 60, appPart: 40 } as const;
+
+/** Clips by code point, ending with an ellipsis when clipped. */
+export function clipText(text: string, max: number): string {
+  const chars = Array.from(text);
+  if (chars.length <= max) return text;
+  return `${chars
+    .slice(0, Math.max(0, max - 1))
+    .join("")
+    .trimEnd()}…`;
+}
+
+const len = (s: string) => Array.from(s).length;
+const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+
+/** "Payments are failing" → "Payments failing", for a title that has to read at a glance. */
+export function shortTitle(title: string): string {
+  const t = oneLine(title);
+  const m = /^((?:[\w'’-]+ ){0,2}[\w'’-]+) (?:are|is) ([a-z]+ing\b.*)$/i.exec(t);
+  if (!m?.[1] || !m[2] || /^(it|this|that|there|what)$/i.test(m[1])) return t;
+  return `${m[1]} ${m[2]}`;
+}
+
+/** Push / email / chat title: "Payments failing · Maya's Shop". */
+export function alertTitle(p: ProblemView): string {
+  const t = clipText(shortTitle(p.title), GLANCE.titlePart);
+  return p.app ? `${t} · ${clipText(oneLine(p.app), GLANCE.appPart)}` : t;
+}
+
+/**
+ * The update's clock time from a fix title ("Undo the 10:17 update" → "10:17"). Only digits, AM/PM
+ * and UTC can come out, so a model-written title can't put words into a call this way.
+ */
+export function updateTime(fixTitle: string): string | null {
+  const m = /\b((?:[01]?\d|2[0-3]):[0-5]\d(?:\s?[AaPp]\.?[Mm]\.?)?(?:\s?UTC)?)\s+update\b/.exec(fixTitle);
+  return m?.[1] ? m[1].replace(/\s+/g, " ").replace(/\./g, "").toUpperCase() : null;
+}
+
+/** "Maya hasn't answered." / "Maya and Sam haven't answered." */
+function missedLead(missed: Person[]): string {
+  if (missed.length === 0) return "";
+  const names = missed.map((m) => oneLine(m.name)).join(" and ");
+  return `${clipText(names, 40)} ${missed.length === 1 ? "hasn't" : "haven't"} answered.`;
+}
+
+/**
+ * One glanceable line: the optional `lead` and `ask` always stay; the first sentence of `what` is
+ * added in front of the ask only if the whole line still fits.
+ */
+function line(parts: { lead?: string; what?: string; ask: string }): string {
+  const lead = parts.lead ?? "";
+  const ask = parts.ask;
+  const what = parts.what ? (oneLine(parts.what).split(/(?<=[.!?])\s/)[0] ?? "") : "";
+  const join = (xs: string[]) => xs.filter(Boolean).join(" ");
+  const full = join([lead, what, ask]);
+  return clipText(len(full) <= GLANCE.pushBody ? full : join([lead, ask]), GLANCE.pushBody);
+}
+
+/** "Since the 10:17 update. Undo it?" or the fix's own title as a question. */
+function fixQuestion(fix: PendingFix): string {
+  const at = updateTime(fix.title);
+  if (fix.kind === "undo_update" && at) return `Since the ${at} update. Undo it?`;
+  const t = oneLine(fix.title).replace(/[.?!]+$/, "");
+  return t ? `${clipText(`${t.charAt(0).toUpperCase()}${t.slice(1)}`, 50)}?` : "Your helper has a fix. Approve it?";
+}
+
+/**
+ * What the call says about a waiting fix. Built from the fix's kind only: model text never reaches a
+ * call (a call can't be read back or questioned, and the words would be spoken as ours).
+ */
+function fixSpoken(fix: PendingFix | null): string {
+  if (!fix) return "";
+  const can: Partial<Record<ActionKind, string>> = {
+    undo_update: updateTime(fix.title) ? "undo it" : "undo the update",
+    restart: "restart the app",
+    add_capacity: "add capacity",
+  };
+  const verb = fix.kind ? can[fix.kind] : undefined;
+  return verb ? `Your helper can ${verb}. Open the app to approve.` : "A fix is waiting for your yes in the app.";
+}
+
+/** Spoken title: "Payments are failing on Maya's Shop since the 10:17 update". */
+function spokenTitle(p: ProblemView, fix: PendingFix | null): string {
+  const t = clipText(oneLine(p.title).replace(/[.!?]+$/, ""), GLANCE.titlePart);
+  const on = p.app ? ` on ${clipText(oneLine(p.app), GLANCE.appPart)}` : "";
+  const at = fix?.kind === "undo_update" ? updateTime(fix.title) : null;
+  return `${t}${on}${at ? ` since the ${at} update` : ""}`;
+}
+
 export const messages = {
   wakePush(p: ProblemView, nextCallS: number): Message {
     return {
-      title: p.title,
-      body: `${whatOf(p)} Tap "I'm on it" to stop the alerts. We'll call you in ${plainDuration(nextCallS)} if no one does.`,
+      title: alertTitle(p),
+      body: line({ what: whatOf(p), ask: `Tap "I'm on it", or we'll call you in ${plainDuration(nextCallS)}.` }),
     };
-  },
-  /** Call bodies are only the message: deliver speaks the intro, the title and "Press 1" itself (#8). */
-  wakeCall(p: ProblemView): Message {
-    return { title: p.title, body: whatOf(p) };
-  },
-  backupPush(p: ProblemView, missed: Person[]): Message {
-    const names = missed.map((m) => m.name).join(" and ");
-    return {
-      title: p.title,
-      body: `${names || "The first person"} hasn't answered. ${whatOf(p)} Tap "I'm on it" to take over.`,
-    };
-  },
-  backupCall(p: ProblemView, missed: Person[]): Message {
-    const names = missed.map((m) => m.name).join(" and ");
-    return { title: p.title, body: `${names || "The first person"} hasn't answered. ${whatOf(p)}` };
   },
   /**
-   * A push that carries Approve / Take over: the body names the fix and the two choices, never
-   * 'Tap "I'm on it"' (#21). `missed`: people who didn't answer before this one.
+   * Call copy: deliver speaks "Pagerless.", the title, the body, then "Press 1 ..." itself (#8).
+   * Only the problem title, the app name and fixed words: the helper's diagnosis is never spoken.
    */
-  pendingFix(p: ProblemView, actionTitle: string, missed: Person[]): Message {
-    const names = missed.map((m) => m.name).join(" and ");
-    const lead = names ? `${names} hasn't answered. ` : "";
-    const t = actionTitle.trim().replace(/\.+$/, "");
-    const fix = t ? `${t.charAt(0).toLowerCase()}${t.slice(1)}` : "make a fix";
-    return { title: p.title, body: `${lead}${whatOf(p)} Your helper wants to ${fix}. Approve it, or take over.` };
+  wakeCall(p: ProblemView, fix: PendingFix | null = null): Message {
+    return { title: spokenTitle(p, fix), body: fixSpoken(fix) };
+  },
+  backupPush(p: ProblemView, missed: Person[]): Message {
+    return {
+      title: alertTitle(p),
+      body: line({ lead: missedLead(missed) || "No one has answered.", ask: 'Tap "I\'m on it" to take over.' }),
+    };
+  },
+  /** The person who didn't answer comes first; with more than one, a short "Nobody has answered." */
+  backupCall(p: ProblemView, missed: Person[], fix: PendingFix | null = null): Message {
+    const lead = missed.length === 1 ? missedLead(missed) : "Nobody has answered.";
+    return { title: `${lead} ${spokenTitle(p, fix)}`, body: fixSpoken(fix) };
+  },
+  /**
+   * A push that carries Approve / Take over: the body asks about the fix, never 'Tap "I'm on it"'
+   * (#21). `missed`: people who didn't answer before this one.
+   */
+  pendingFix(p: ProblemView, fix: PendingFix | string, missed: Person[]): Message {
+    const f = typeof fix === "string" ? { title: fix } : fix;
+    return { title: alertTitle(p), body: line({ lead: missedLead(missed), ask: fixQuestion(f) }) };
   },
   tell(p: ProblemView): Message {
     // A floor signal (payments etc.) is never played down, even at tell level (#19).
-    if (p.floor) return { title: p.title, body: `${whatOf(p)} Take a look as soon as you can.` };
-    return { title: p.title, body: `${whatOf(p)} No need to drop everything; take a look when you can.` };
+    const ask = p.floor ? "Look as soon as you can." : "No rush; look when you can.";
+    return { title: alertTitle(p), body: line({ what: whatOf(p), ask }) };
+  },
+  /** A note from Fix (e.g. a fix it couldn't confirm), sent at tell level. */
+  tellNote(p: ProblemView, note: string): Message {
+    return { title: alertTitle(p), body: clipText(oneLine(note), GLANCE.pushBody) };
   },
   digest(s: WeekStats): Message {
     const lines = [

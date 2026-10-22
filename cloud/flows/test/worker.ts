@@ -58,6 +58,8 @@ export type Seed = {
   script?: Script;
   /** Account alert settings returned by getAlertSettings (default: none). */
   alerts?: AlertSettings;
+  /** projectName for the problem's project (default: unknown). "throw" = the read fails. */
+  app?: string | "throw";
 };
 
 export type State = Seed & {
@@ -201,6 +203,12 @@ export class FakeAccount extends DurableObject {
   async weekStats(fromMs: number, toMs: number): Promise<WeekStats> {
     const s = await this.load();
     return s.script?.stats ?? { fromMs, toMs, problems: 0, fixedByHelper: 0, told: 0, neededYou: 0, humanSeconds: 0 };
+  }
+
+  async projectName(projectId: string): Promise<string | null> {
+    const s = await this.load();
+    if (s.app === "throw") throw new Error("account unavailable");
+    return projectId === s.problem.projectId ? (s.app ?? null) : null;
   }
 
   async getAlertSettings(): Promise<AlertSettings> {

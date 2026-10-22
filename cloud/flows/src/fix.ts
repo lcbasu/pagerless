@@ -352,7 +352,10 @@ export async function runFix(
     const watched = plainDuration(sliceS * rates.length);
     const detail = `${exec.detail} ${NO_TRAFFIC} No errors, but nothing reached your app in ${watched}, so we can't tell yet whether it worked.`;
     await setState("done", { ok: false, detail });
-    await escalate(detail, { level: "tell", note: `${action.title}: done. ${NO_TRAFFIC} Check that your app works.` });
+    await escalate(detail, {
+      level: "tell",
+      note: `${action.title}: done. No traffic yet to confirm. Check your app.`,
+    });
     return { outcome: "unconfirmed", detail, rates };
   }
   if (lastCount === 0) {

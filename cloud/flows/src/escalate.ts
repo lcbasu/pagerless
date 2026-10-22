@@ -7,6 +7,7 @@ import {
   isHandled,
   type Message,
   messages,
+  type PendingFix,
   type ProblemView,
   quietConfig,
   quietUntil,
@@ -66,7 +67,7 @@ export function failureReason(e: unknown): string {
   return text.replace(/^DeliveryFailed:\s*/, "");
 }
 
-export function viewOf(p: Problem): ProblemView {
+export function viewOf(p: Problem, app: string | null = null): ProblemView {
   return {
     id: p.id,
     state: p.state,
@@ -75,6 +76,7 @@ export function viewOf(p: Problem): ProblemView {
     // The helper's "couldn't diagnose" placeholder (model "none") is never alert copy (#19).
     what: p.diagnosis && p.diagnosis.model !== "none" ? p.diagnosis.what : null,
     floor: p.decision.floor,
+    app,
   };
 }
 
@@ -92,7 +94,9 @@ export async function runEscalate(
   const loaded = await step.do<Loaded>("load", READ, async () => {
     const a = account();
     const [p, people, channels] = await Promise.all([a.getProblem(problemId), a.listPeople(), a.listChannels()]);
-    return { problem: p ? viewOf(p) : null, people, channels };
+    // The app's name only makes the alert clearer: if it can't be read, page without it.
+    const app = p ? await a.projectName(p.projectId).catch(() => null) : null;
+    return { problem: p ? viewOf(p, app) : null, people, channels };
   });
   if (isHandled(loaded.problem)) return { outcome: "handled", sends };
   // Safe: isHandled(null) is true, so problem is non-null here.
@@ -109,37 +113,31 @@ export async function runEscalate(
   const check = (name: string) =>
     step.do<ProblemView | null>(`check:${name}`, READ, async () => {
       const p = await account().getProblem(problemId);
-      return p ? viewOf(p) : null;
+      return p ? viewOf(p, loadedProblem.app ?? null) : null;
     });
 
   /**
    * The fix waiting for a yes, if any. Looked up per send (its own step), because the helper usually
    * proposes the fix seconds after the problem opens, between escalation steps.
    */
-  const pendingAction = async (name: string): Promise<{ id: string; title: string } | null> => {
-    // Older runs cached just the id (a string) for this step; read both shapes.
-    const r = await step.do<{ id: string; title: string } | string | null>(`pending:${name}`, READ, async () => {
+  const pendingAction = async (name: string): Promise<(PendingFix & { id: string }) | null> => {
+    // Older runs cached just the id (a string), or { id, title }, for this step; read every shape.
+    const r = await step.do<(PendingFix & { id: string }) | string | null>(`pending:${name}`, READ, async () => {
       const actions = await account().listActions(problemId);
       const a = actions.find((x) => x.state === "awaiting_approval");
-      return a ? { id: a.id, title: a.title } : null;
+      return a ? { id: a.id, title: a.title, kind: a.kind } : null;
     });
     return typeof r === "string" ? { id: r, title: "" } : r;
   };
 
-  const sendOne = async (
-    name: string,
-    person: Person,
-    channel: Channel,
-    msg: Message,
-    level: Level,
-    missed: Person[],
-  ) => {
+  const sendOne = async (name: string, person: Person, channel: Channel, msg: Compose, level: Level) => {
     // Regression (walkthrough, 22 Oct): pushes never offered Approve, so a fix could only be approved by
-    // opening the dashboard. A pending fix now rides on every non-call alert as Approve / Take over.
-    const pending = channel.kind === "call" ? null : await pendingAction(`${name}:${channel.id}`);
-    const actionId = pending?.id ?? null;
-    // The body must match the buttons (#21): with a pending fix, name it and the two choices.
-    const copy = pending ? messages.pendingFix(problem, pending.title, missed) : msg;
+    // opening the dashboard. A pending fix now rides on every non-call alert as Approve / Take over,
+    // and a call says a yes is waiting (it can't carry the buttons, so no action id).
+    const pending = await pendingAction(`${name}:${channel.id}`);
+    const actionId = channel.kind === "call" ? null : (pending?.id ?? null);
+    // The body must match the buttons (#21): with a pending fix, it asks about the fix.
+    const copy = msg(pending);
     const req: DeliveryRequest = {
       accountId,
       problemId,
@@ -191,17 +189,10 @@ export async function runEscalate(
   };
 
   /** Sends on every channel; true if at least one delivered. */
-  const sendAll = async (
-    name: string,
-    person: Person,
-    chans: Channel[],
-    msg: Message,
-    level: Level,
-    missed: Person[] = [],
-  ) => {
+  const sendAll = async (name: string, person: Person, chans: Channel[], msg: Compose, level: Level) => {
     let any = false;
     for (const c of chans) {
-      if (await sendOne(name, person, c, msg, level, missed)) any = true;
+      if (await sendOne(name, person, c, msg, level)) any = true;
     }
     return any;
   };
@@ -214,7 +205,8 @@ export async function runEscalate(
     } catch (e) {
       console.error(JSON.stringify({ msg: "alert settings unavailable; no quiet hours", error: errorText(e) }));
     }
-    const msg = note ? { title: problem.title, body: note } : messages.tell(problem);
+    const told = note ? messages.tellNote(problem, note) : messages.tell(problem);
+    const msg: Compose = (fix) => (fix ? messages.pendingFix(problem, fix, []) : told);
     return runTell(msg, people, loaded.channels, quiet, step, deps, check, sendAll, sends);
   }
 
@@ -223,16 +215,23 @@ export async function runEscalate(
   for (const [i, person] of people.entries()) {
     const first = i === 0;
     if (!first && isHandled(await check(`${i}:push`))) return { outcome: "handled", sends };
-    const pushMsg = first ? messages.wakePush(problem, stepS) : messages.backupPush(problem, missed);
+    const before = [...missed];
+    const pushMsg: Compose = (fix) =>
+      fix
+        ? messages.pendingFix(problem, fix, before)
+        : first
+          ? messages.wakePush(problem, stepS)
+          : messages.backupPush(problem, before);
     const pushChans = channelsFor(loaded.channels, person, "wake", { includeShared: first, calls: false });
-    const pushed = await sendAll(`${i}:push`, person, pushChans, pushMsg, "wake", [...missed]);
+    const pushed = await sendAll(`${i}:push`, person, pushChans, pushMsg, "wake");
 
     // Louder, never quieter: if the push reached nobody, call now instead of waiting.
     if (pushed) {
       await step.sleep(`wait:${i}:push`, stepS * 1000);
       if (isHandled(await check(`${i}:call`))) return { outcome: "handled", sends };
     }
-    const callMsg = first ? messages.wakeCall(problem) : messages.backupCall(problem, missed);
+    const callMsg: Compose = (fix) =>
+      first ? messages.wakeCall(problem, fix) : messages.backupCall(problem, before, fix);
     const callChans = channelsFor(loaded.channels, person, "wake", { includeShared: false, calls: true });
     const called = await sendAll(`${i}:call`, person, callChans, callMsg, "wake");
     missed.push(person);
@@ -246,15 +245,18 @@ export async function runEscalate(
   return { outcome: isHandled(await check("final")) ? "handled" : "exhausted", sends };
 }
 
+/** The copy for one send, given the fix waiting for a yes (if any). */
+type Compose = (fix: PendingFix | null) => Message;
+
 async function runTell(
-  msg: Message,
+  msg: Compose,
   people: Person[],
   channels: Channel[],
   quiet: QuietHours | null,
   step: WorkflowStep,
   deps: FlowDeps,
   check: (name: string) => Promise<ProblemView | null>,
-  sendAll: (name: string, person: Person, chans: Channel[], msg: Message, level: Level) => Promise<boolean>,
+  sendAll: (name: string, person: Person, chans: Channel[], msg: Compose, level: Level) => Promise<boolean>,
   sends: SendRecord[],
 ): Promise<EscalateResult> {
   for (const [i, person] of people.entries()) {

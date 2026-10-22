@@ -15,8 +15,8 @@ describe("TwiML", () => {
     );
     expect(twiml).toBe(
       '<Response><Gather input="dtmf" numDigits="1" timeout="8" method="POST" action="https://a/b">' +
-        "<Say>This is Pagerless. Payments are failing. 4 in 10 people who try to pay see an error. Press 1 if you are on it.</Say>" +
-        '<Pause length="2"/><Say>Press 1 if you are on it.</Say>' +
+        "<Say>Pagerless. Payments are failing. 4 in 10 people who try to pay see an error. Press 1 if you&apos;re on it.</Say>" +
+        '<Pause length="2"/><Say>Press 1 if you&apos;re on it.</Say>' +
         "</Gather><Say>We did not hear a key. Goodbye.</Say></Response>",
     );
   });
@@ -30,10 +30,38 @@ describe("TwiML", () => {
       "https://a/b",
     );
     const count = (s: string) => twiml.split(s).length - 1;
-    expect(count("This is Pagerless")).toBe(1);
+    expect(count("Pagerless.")).toBe(1);
+    expect(count("This is")).toBe(0);
     expect(count("Payments are failing")).toBe(1);
     expect(count("4 in 10 people")).toBe(1);
     expect(count("Press 1")).toBe(2);
+  });
+
+  // Demo (22 Oct): the call never said a yes was waiting, and read the whole diagnosis. Glance rule:
+  // the first <Say> is at most 30 words, and names what broke, where, since when and what to do.
+  it("Maya's call: what broke, where, since when, that a yes is waiting; at most 30 words", () => {
+    const twiml = buildTwiml(
+      request(call(), {
+        title: "Payments are failing on Maya's Shop since the 10:17 update",
+        body: "Your helper can undo it. Open the app to approve.",
+      }),
+      "https://a/b",
+    );
+    const said = /<Say>([^<]*)<\/Say>/.exec(twiml)?.[1]?.replace(/&apos;/g, "'") ?? "";
+    expect(said).toBe(
+      "Pagerless. Payments are failing on Maya's Shop since the 10:17 update. Your helper can undo it. Open the app to approve. Press 1 if you're on it.",
+    );
+    expect(said.split(/\s+/).length).toBeLessThanOrEqual(30);
+  });
+
+  it("a title-only call (no body) reads cleanly", () => {
+    const twiml = buildTwiml(
+      request(call(), { title: "Payments are failing on Maya's Shop", body: "" }),
+      "https://a/b",
+    );
+    expect(twiml).toContain(
+      "<Say>Pagerless. Payments are failing on Maya&apos;s Shop. Press 1 if you&apos;re on it.</Say>",
+    );
   });
 
   it("says the problem once inside a 1-digit gather pointing at the api", () => {

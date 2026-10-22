@@ -3,6 +3,7 @@ import {
   type AccountAlertsApi,
   type AccountApi,
   type AccountProblemsApi,
+  type AccountProjectNamesApi,
   type AccountTrafficApi,
   type Connector,
   type DeliverApi,
@@ -36,7 +37,8 @@ export interface FlowsEnv {
 export type FlowAccount = AccountApi &
   AccountTrafficApi &
   Pick<AccountProblemsApi, "recordDelivery" | "listActions"> &
-  Pick<AccountAlertsApi, "getAlertSettings">;
+  Pick<AccountAlertsApi, "getAlertSettings"> &
+  Pick<AccountProjectNamesApi, "projectName">;
 
 /** Everything with a side effect, injectable so tests are deterministic. */
 export type FlowDeps = {

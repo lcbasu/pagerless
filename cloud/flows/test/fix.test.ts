@@ -75,7 +75,7 @@ describe("FixWorkflow", () => {
     const sent = (await account(acc).state()).deliveries;
     expect(sent.length).toBeGreaterThan(0);
     expect(sent.every((d) => d.level === "tell" && d.kind !== "call")).toBe(true);
-    expect(sent[0]?.body).toContain("Couldn't confirm: no traffic since the fix.");
+    expect(sent[0]?.body).toContain("No traffic yet to confirm. Check your app.");
   });
 
   it("#11: traffic with no errors: resolved, even when the traffic only comes after the first window", async () => {

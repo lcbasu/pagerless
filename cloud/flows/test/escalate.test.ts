@@ -28,16 +28,17 @@ describe("EscalateWorkflow", () => {
     expect(await sendsOf(acc)).toEqual(["per_maya:push_ios:ok"]);
   });
 
-  it("a fix waiting for a yes rides on the push as Approve / Take over; calls stay plain", async () => {
+  it("a fix waiting for a yes rides on the push as Approve / Take over; the call says a yes is waiting", async () => {
     // Regression (walkthrough, 22 Oct): every push went out as a plain alert, so nobody could approve from the lock screen.
     const acc = uid("acc");
     const prb = uid("prb");
     const act = uid("act");
     await seed(acc, {
-      problem: problem(prb),
+      problem: { ...problem(prb), title: "Payments are failing" },
       ...team(),
       action: action(act, prb, { state: "awaiting_approval", policy: "ask" }),
       script: { ackAfterSends: 2 },
+      app: "Maya's Shop",
     });
     const run = await start(acc, prb);
     await using wf = await introspectWorkflowInstance(env.ESCALATE, run.id);
@@ -51,13 +52,34 @@ describe("EscalateWorkflow", () => {
     const push = sent.find((d) => d.kind === "push_ios");
     expect(push?.buttons).toEqual(["approve", "take_over"]);
     expect(push?.actionId).toBe(act);
-    // #21: the body matches the buttons.
-    expect(push?.body).toContain("Your helper wants to undo the 3:08 update. Approve it, or take over.");
-    expect(push?.body).not.toContain("I'm on it");
-    for (const call of sent.filter((d) => d.kind === "call")) {
+    // #21: the body matches the buttons. Demo (22 Oct): one glanceable line, the app in the title.
+    expect(push?.title).toBe("Payments failing · Maya's Shop");
+    expect(push?.body).toBe("Since the 3:08 update. Undo it?");
+    const calls = sent.filter((d) => d.kind === "call");
+    expect(calls).not.toHaveLength(0);
+    for (const call of calls) {
       expect(call.buttons).toEqual([]);
       expect(call.actionId).toBeNull();
+      // Demo (22 Oct): the call never said a yes was waiting.
+      expect(call.title).toMatch(/Payments are failing on Maya's Shop since the 3:08 update$/);
+      expect(call.body).toBe("Your helper can undo it. Open the app to approve.");
     }
+  });
+
+  it("the app's name can't be read: still pages, the title just leaves it out", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    await seed(acc, { problem: problem(prb), ...team(), script: { ackAfterSends: 1 }, app: "throw" });
+    const run = await start(acc, prb);
+    await using wf = await introspectWorkflowInstance(env.ESCALATE, run.id);
+    await wf.modify(async (m) => {
+      await m.disableSleeps();
+    });
+    await run.create();
+    await wf.waitForStatus("complete");
+    const sent = (await account(acc).state()).deliveries;
+    expect(sent[0]?.title).toBe("Payments stopped on Maya's Shop");
+    expect(sent[0]?.ok).toBe(true);
   });
 
   it("#7: a web channel (no deliver adapter) is skipped, not recorded as a failed delivery", async () => {
@@ -140,7 +162,7 @@ describe("EscalateWorkflow", () => {
     expect(calls.map((c) => c.personId)).toEqual([maya.id, sam.id]);
 
     const st = await account(acc).state();
-    expect(st.deliveries[0]?.body).toContain("We'll call you in 5 min");
+    expect(st.deliveries[0]?.body).toContain("we'll call you in 5 min");
     expect(st.deliveries[2]?.body).toContain("Maya hasn't answered");
   });
 

@@ -14,6 +14,21 @@ describe("email content", () => {
     expect(c.html).not.toContain("<script>");
   });
 
+  // Demo (22 Oct): the email repeated the long push text and ended "Needs you now". Glance rule: the
+  // subject is the push title, the body one line, then the buttons; nothing after them.
+  it("is the subject, one line and the buttons", () => {
+    const c = buildEmailContent(
+      request(email, { title: "Payments failing · Maya's Shop", body: "Since the 10:17 update. Undo it?" }),
+    );
+    expect(c.subject).toBe("Payments failing · Maya's Shop");
+    expect(c.text).toBe(
+      "Since the 10:17 update. Undo it?\n\n" +
+        "Approve: https://app.pagerless.dev/p/prb_1?do=approve\n" +
+        "Take over: https://app.pagerless.dev/p/prb_1?do=take_over",
+    );
+    expect(c.html).not.toContain("Needs you now");
+  });
+
   it("keeps the subject on one line", () => {
     expect(buildEmailContent(request(email, { title: "a\r\nBcc: x@y.z" })).subject).toBe("a Bcc: x@y.z");
   });
