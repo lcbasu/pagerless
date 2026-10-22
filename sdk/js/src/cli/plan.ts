@@ -1,7 +1,7 @@
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CliCapabilities } from "@pagerless/schema/cli";
-import { type Change, changes, GO_MODULE, gitIgnores, ssmName } from "./codemod.js";
+import { type Change, changes, GO_MODULE, gitIgnores, ssmName, watchedRules } from "./codemod.js";
 import { alarmCount, type Detection, type Job, type Unit } from "./detect.js";
 import { unifiedDiff } from "./diff.js";
 import { goImports, goModDir } from "./golang.js";
@@ -404,11 +404,17 @@ export function renderPlan(p: Plan, s: Style): string {
   for (const j of d.jobs.slice(0, 12))
     out.push(`  ${pad(j.name, jw)}${pad(j.schedule, 22)}${s.dim(SOURCE[j.source] ?? j.source)}`);
   if (d.jobs.length > 12) out.push(s.dim(`  … and ${d.jobs.length - 12} more`));
-  if (d.jobs.length > 0) {
-    out.push("  → each is watched from its first ping (then a missed or failed run pages you). Add to each job:");
+  const watched = new Set(watchedRules(d).map((r) => r.job));
+  if (watched.size > 0)
+    out.push(
+      `  → ${watched.size} EventBridge rule${watched.size === 1 ? "" : "s"}: pagerless.tf adds alarms that page on a failed or missed run (no code change)`,
+    );
+  const rest = d.jobs.filter((j) => !watched.has(j));
+  if (rest.length > 0) {
+    out.push("  → the others are watched from their first ping (then a missed or failed run pages you):");
     const base = (p.caps?.eventsUrl ?? `${DEFAULT_EVENTS}/v1/events`).replace(/\/v1\/events$/, "");
     const kinds = new Map<string, Job>();
-    for (const j of d.jobs) {
+    for (const j of rest) {
       const k = j.source === "wrangler" ? "Workers cron" : j.source === "temporal" ? "Temporal" : "AWS schedule";
       if (!kinds.has(k)) kinds.set(k, j);
     }

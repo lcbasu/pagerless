@@ -27,3 +27,51 @@ describe("job schedules for check-in pings", () => {
     expect(pingLine(j, "https://events.pagerless.dev")).toContain('pagerless.CheckIn(ctx, "nightly-export"');
   });
 });
+
+describe("missed-run windows for EventBridge rules", () => {
+  it("are twice the rate (at least 5 minutes) up to 6 hours, and none for daily or cron schedules", async () => {
+    const { rateSeconds, watchedRules } = await import("./codemod.js");
+    expect(rateSeconds("rate(1 minute)")).toBe(60);
+    expect(rateSeconds("rate(6 hours)")).toBe(21600);
+    expect(rateSeconds("cron(30 3 * * ? *)")).toBeNull();
+    const d = {
+      jobs: [
+        {
+          name: "probe",
+          schedule: "rate(1 minute)",
+          source: "eventbridge",
+          file: "a.tf",
+          resource: "aws_cloudwatch_event_rule.probe",
+        },
+        {
+          name: "status",
+          schedule: "rate(5 minutes)",
+          source: "eventbridge",
+          file: "a.tf",
+          resource: "aws_cloudwatch_event_rule.status",
+        },
+        {
+          name: "check",
+          schedule: "rate(6 hours)",
+          source: "eventbridge",
+          file: "a.tf",
+          resource: "aws_cloudwatch_event_rule.check",
+        },
+        {
+          name: "digest",
+          schedule: "cron(30 3 * * ? *)",
+          source: "eventbridge",
+          file: "a.tf",
+          resource: "aws_cloudwatch_event_rule.digest",
+        },
+        { name: "sched", schedule: "rate(1 hour)", source: "aws-scheduler", file: "a.tf" },
+      ],
+    } as unknown as Parameters<typeof watchedRules>[0];
+    expect(watchedRules(d).map((r) => [r.job.name, r.missedPeriod])).toEqual([
+      ["probe", 300],
+      ["status", 600],
+      ["check", 43200],
+      ["digest", null],
+    ]);
+  });
+});

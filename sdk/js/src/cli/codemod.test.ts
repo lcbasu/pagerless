@@ -62,10 +62,19 @@ describe("connect's edits on the fixture", () => {
     expect(ecs).toContain('{ name = "TEMPORAL_API_KEY"');
   });
 
-  it("never puts SNS subscriptions in Terraform (their URL carries the key)", () => {
+  it("never writes the key into Terraform: subscriptions read it from SSM at apply time", () => {
     const tf = first.edits.find((e) => e.path === "infra/pagerless.tf")?.after ?? "";
-    expect(tf).not.toContain("aws_sns_topic_subscription");
     expect(tf).toContain('data "aws_ssm_parameter" "pagerless_key"');
+    expect(tf).not.toMatch(/pl_(live|pub)_/);
+    for (const m of tf.matchAll(/endpoint\s*=\s*"([^"]*)"/g))
+      expect(m[1]).toContain("data.aws_ssm_parameter.pagerless_key.value");
+  });
+
+  it("watches each scheduled EventBridge rule with alarms: failed runs, and missed runs for frequent ones", () => {
+    const tf = first.edits.find((e) => e.path === "infra/pagerless.tf")?.after ?? "";
+    expect(tf).toContain('resource "aws_sns_topic" "pagerless"');
+    expect(tf).toMatch(/metric_name\s+= "FailedInvocations"/);
+    expect(tf).toMatch(/dimensions\s+= \{ RuleName = aws_cloudwatch_event_rule\.[\w-]+\.name \}/);
   });
 
   it("writes Go that gofmt leaves alone (when Go is installed)", (ctx) => {

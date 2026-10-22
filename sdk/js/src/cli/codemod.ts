@@ -382,7 +382,8 @@ export function pagerlessTf(d: Detection, o: PlanOptions): string | null {
   const parts: string[] = [];
   const ecs = keyedTasks(d);
   const topics = tfSubscribed(d).filter((t) => /^aws_sns_topic\.[\w-]+$/.test(t.resource));
-  if (ecs.length > 0 || topics.length > 0) {
+  const rules = watchedRules(d);
+  if (ecs.length > 0 || topics.length > 0 || rules.length > 0) {
     parts.push(`# The Pagerless key, stored by \`npx pagerless connect\` as an SSM SecureString (never in this repo).
 data "aws_ssm_parameter" "pagerless_key" {
   name = "${ssmName(o.projectSlug)}"
@@ -420,13 +421,64 @@ resource "aws_iam_role_policy" "pagerless_key_exec${arns.length === 1 ? "" : `_$
 }`);
     });
     const endpoint = new URL(o.snsEndpoint ?? "https://events.pagerless.dev/v1/aws/sns");
+    const url = `"https://pagerless:\${${SSM_DATA}.value}@${endpoint.host}${endpoint.pathname}"`;
+    if (rules.length > 0) {
+      parts.push(`# Where the scheduled-job alarms below go: one topic, sent to Pagerless.
+resource "aws_sns_topic" "pagerless" {
+  name = "pagerless-${o.projectSlug}"
+}
+
+resource "aws_sns_topic_subscription" "pagerless" {
+  topic_arn              = aws_sns_topic.pagerless.arn
+  protocol               = "https"
+  endpoint               = ${url}
+  endpoint_auto_confirms = true
+}`);
+      for (const { job, missedPeriod } of rules) {
+        const id = (job.resource ?? "").split(".")[1] ?? "job";
+        const rule = `${job.resource}.name`;
+        parts.push(`# ${job.name} (${job.schedule}): a failed run pages you.
+resource "aws_cloudwatch_metric_alarm" "pagerless_${id}_failed" {
+  alarm_name          = "pagerless-\${${rule}}-failed"
+  alarm_description   = "\${${rule}} failed to run its target"
+  namespace           = "AWS/Events"
+  metric_name         = "FailedInvocations"
+  dimensions          = { RuleName = ${rule} }
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 0
+  comparison_operator = "GreaterThanThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.pagerless.arn]
+  ok_actions          = [aws_sns_topic.pagerless.arn]
+}`);
+        if (missedPeriod !== null)
+          parts.push(`# ${job.name}: no run in ${missedPeriod / 60} minutes (twice its schedule) pages you.
+resource "aws_cloudwatch_metric_alarm" "pagerless_${id}_missed" {
+  alarm_name          = "pagerless-\${${rule}}-missed"
+  alarm_description   = "\${${rule}} didn't run on schedule"
+  namespace           = "AWS/Events"
+  metric_name         = "Invocations"
+  dimensions          = { RuleName = ${rule} }
+  statistic           = "Sum"
+  period              = ${missedPeriod}
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "LessThanThreshold"
+  treat_missing_data  = "breaching"
+  alarm_actions       = [aws_sns_topic.pagerless.arn]
+  ok_actions          = [aws_sns_topic.pagerless.arn]
+}`);
+      }
+    }
     for (const t of topics) {
       const name = t.resource.split(".")[1] ?? "topic";
       parts.push(`# Sends ${t.resource}'s alarms to Pagerless. The key comes from SSM at apply time; it's never in this file.
 resource "aws_sns_topic_subscription" "pagerless_${name}" {
   topic_arn              = ${t.resource}.arn
   protocol               = "https"
-  endpoint               = "https://pagerless:\${${SSM_DATA}.value}@${endpoint.host}${endpoint.pathname}"
+  endpoint               = ${url}
   endpoint_auto_confirms = true
 }`);
     }
@@ -456,6 +508,27 @@ export type PlanOptions = {
   /** Where SNS delivers alarms; Terraform subscribes the topics the CLI can't name. */
   snsEndpoint?: string;
 };
+
+/** Seconds between runs for rate(…) schedules; null for cron and anything else. */
+export function rateSeconds(schedule: string): number | null {
+  const m = /^rate\(\s*(\d+)\s+(minute|minutes|hour|hours|day|days)\s*\)$/.exec(schedule.trim());
+  if (!m) return null;
+  const unit = m[2]?.startsWith("minute") ? 60 : m[2]?.startsWith("hour") ? 3600 : 86400;
+  return Number(m[1]) * unit;
+}
+
+/** EventBridge rules that run on a schedule: watched by CloudWatch alarms in pagerless.tf, no code change. */
+export function watchedRules(d: Detection): Array<{ job: Detection["jobs"][number]; missedPeriod: number | null }> {
+  return d.jobs
+    .filter((j) => j.source === "eventbridge" && j.resource && /^aws_cloudwatch_event_rule\.[\w-]+$/.test(j.resource))
+    .map((job) => {
+      const every = rateSeconds(job.schedule);
+      // A missed run is only judged on schedules up to every 6 hours: two intervals (at least 5 minutes) with
+      // no run. Longer ones would need a window CloudWatch can't hold without false alarms; failures still page.
+      const missedPeriod = every !== null && every <= 6 * 3600 ? Math.max(300, Math.ceil((2 * every) / 60) * 60) : null;
+      return { job, missedPeriod };
+    });
+}
 
 /** A topic named only at apply time ("${local.prefix}alerts") or not for sure: Terraform subscribes it. */
 export function tfSubscribed(d: Detection): Detection["topics"] {
@@ -674,7 +747,7 @@ export function changes(base: Repo, d: Detection, o: PlanOptions): Change {
     const after = pagerlessTf(d, o);
     const before = repo.read(path);
     if (after !== null && after !== before)
-      record({ path, before, after, why: "let ECS read the key and send every alarm topic to Pagerless" });
+      record({ path, before, after, why: "let ECS read the key; send alarm topics and scheduled jobs to Pagerless" });
   }
   // One edit per file: later edits to the same file build on earlier ones.
   return { edits: mergeEdits(out.edits), manual: out.manual, unitFiles: touched };
