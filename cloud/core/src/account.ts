@@ -906,6 +906,7 @@ export class AccountDO
       at,
       row.id,
     );
+    if (!isNew) this.maybeRediagnose(row);
     const grouped = groupedMilestone(row.event_count, row.event_count + n);
     if (grouped !== null) this.event_(row.id, "grouped", groupedText(grouped), { at });
     const minute = Math.floor(at / 60_000) * 60_000;
@@ -996,7 +997,7 @@ export class AccountDO
       case "question":
         return this.deliverQuestion(row.ref);
       case "diagnose":
-        return this.runDiagnose(row.ref);
+        return this.runDiagnose(row.ref, typeof payload.redo === "string" ? payload.redo : null);
       case "digest":
         return this.startWorkflow("DIGEST", row.workflow_id ?? row.ref, {
           accountId: this.accountId(),
@@ -1041,11 +1042,39 @@ export class AccountDO
     });
   }
 
-  /** Helper diagnosis for an escalated problem. The helper never throws; it returns "unavailable". */
-  private async runDiagnose(problemId: string): Promise<void> {
+  /**
+   * B4 (walkthrough, 22 Oct): a new update went out while a problem was still open after its fix
+   * failed; its errors joined the problem but nobody looked again, so Maya had nothing to tap. When
+   * errors arrive for an open problem whose fixes are all over (failed or done) and an update came
+   * after the last fix, diagnose once more for that update. Once per update. Call inside a transaction.
+   */
+  private maybeRediagnose(row: ProblemRow): void {
+    if (row.state !== "open" || row.diagnosis === null || isPlaceholderDiagnosis(row.diagnosis)) return;
+    const deploy = this.first<{ release: string; at: number }>(
+      "SELECT release, at FROM deploys WHERE project_id = ? ORDER BY at DESC LIMIT 1",
+      row.project_id,
+    );
+    if (!deploy) return;
+    const acts = this.rows<{ state: string; created_at: number }>(
+      "SELECT state, created_at FROM actions WHERE problem_id = ?",
+      row.id,
+    );
+    if (acts.length === 0 || acts.some((a) => a.state !== "failed" && a.state !== "done")) return;
+    if (deploy.at <= Math.max(...acts.map((a) => a.created_at))) return;
+    const key = `rediagnosed:${row.id}:${deploy.release}`;
+    if (this.meta(key) !== null) return;
+    this.setMeta(key, String(this.now()));
+    this.enqueue("diagnose", row.id, null, { problemId: row.id, redo: deploy.release });
+  }
+
+  /**
+   * Helper diagnosis for an escalated problem. The helper never throws; it returns "unavailable".
+   * `redo`: a new update came after the last fix failed (maybeRediagnose); replace the old diagnosis.
+   */
+  private async runDiagnose(problemId: string, redo: string | null = null): Promise<void> {
     const row = this.first<ProblemRow>("SELECT * FROM problems WHERE id = ?", problemId);
     if (!row || row.state === "resolved") return;
-    if (row.diagnosis !== null && !isPlaceholderDiagnosis(row.diagnosis)) return;
+    if (!redo && row.diagnosis !== null && !isPlaceholderDiagnosis(row.diagnosis)) return;
     const helper = this.ai().helper;
     if (!helper) return;
     const p = toProblem(row);
@@ -1062,8 +1091,9 @@ export class AccountDO
     if (!parsed.success) throw new Error("helper returned an invalid diagnosis");
     this.tx(() => {
       const current = this.problemRow(problemId);
-      if (current.diagnosis !== null && !isPlaceholderDiagnosis(current.diagnosis)) return;
-      // A second placeholder never overwrites the first: nothing new to show.
+      if (current.state === "resolved") return;
+      if (!redo && current.diagnosis !== null && !isPlaceholderDiagnosis(current.diagnosis)) return;
+      // A placeholder never overwrites a diagnosis: nothing new to show.
       if (current.diagnosis !== null && parsed.data.model === "none") return;
       this.landDiagnosis(current, parsed.data, "helper");
     });

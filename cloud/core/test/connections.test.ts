@@ -38,6 +38,53 @@ async function payingFails(o: AccountDO, acc: string) {
   return r.opened[0] ?? "";
 }
 
+describe("a new update while a failed fix's problem is still open (B4)", () => {
+  it("diagnoses again for the new update and proposes a fresh undo, once per update", async () => {
+    // Walkthrough, 22 Oct: errors from a second bad update joined the problem, but the helper never
+    // looked again, so Maya had nothing to tap.
+    const acc = uid("acc");
+    const second: Diagnosis = {
+      ...MAYA_DIAGNOSIS,
+      why: "The 3:20 update broke checkout again.",
+      plan: [{ kind: "undo_update", title: "Undo the 3:20 update", params: { toVersionId: "dpl_v1" } }],
+    };
+    let calls = 0;
+    const twice: Helper = { diagnose: async () => (++calls === 1 ? MAYA_DIAGNOSIS : second) };
+    const out = await inDO(
+      acc,
+      async (o, { clock }) => {
+        const ref = await o.putSecret("host_token", "con_fakehost", "tok-fake", "per_maya");
+        await o.upsertConnection(conn({ secretRef: ref }), "per_maya");
+        const pid = await payingFails(o, acc);
+        const [first] = await o.listActions(pid);
+        if (!first) throw new Error("no first undo");
+        await o.setActionState(first.id, "approved");
+        await o.setActionState(first.id, "running");
+        await o.setActionState(first.id, "failed", { ok: false, detail: "There is no earlier update to go back to." });
+        await o.reopen(pid, "helper", "There is no earlier update to go back to.");
+
+        clock.t += 60_000;
+        await o.ingest([
+          msg(acc, event({ type: "deploy", release: "v3", error: undefined, route: undefined }), clock.t),
+        ]);
+        clock.t += 1_000;
+        const more = () => o.ingest([msg(acc, event({ route: "/api/checkout", ts: clock.t }), clock.t)]);
+        const grouped = await more();
+        await more(); // same update: no third look
+        return { pid, grouped, actions: await o.listActions(pid), problem: await o.getProblem(pid) };
+      },
+      { helper: twice },
+    );
+    expect(out.grouped.opened).toEqual([]); // joined the open problem
+    expect(calls).toBe(2);
+    expect(out.problem?.diagnosis?.why).toBe("The 3:20 update broke checkout again.");
+    expect(out.actions.map((a) => [a.title, a.state])).toEqual([
+      ["Undo the 3:08 update", "failed"],
+      ["Undo the 3:20 update", "awaiting_approval"],
+    ]);
+  });
+});
+
 describe("host connections", () => {
   it("Maya: the helper's undo becomes one undo_update on the fake host, awaiting approval", async () => {
     const acc = uid("acc");
