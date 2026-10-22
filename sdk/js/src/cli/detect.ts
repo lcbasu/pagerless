@@ -60,6 +60,8 @@ export type Detection = {
   tfDir: string | null;
   awsRegion: string | null;
   packageManager: "pnpm" | "yarn" | "npm" | "bun" | null;
+  /** Programs found but not deployed anywhere we can see (one-off tools, backfills, seeds): left alone. */
+  skipped: string[];
 };
 
 // ------------------------------------------------------------------ helpers
@@ -156,6 +158,54 @@ export function readWrangler(repo: Repo, path: string): Wrangler | null {
   return { ...j, crons: j.triggers?.crons ?? [] };
 }
 
+/**
+ * `wrangler pages deploy … --project-name X` in a Makefile or package.json script: Pages projects
+ * deployed without a wrangler config. The folder is the line's `cd <dir>`, else the package's own.
+ */
+function pagesDeploys(repo: Repo): Array<{ dir: string; project: string }> {
+  const out: Array<{ dir: string; project: string }> = [];
+  for (const f of repo.files.filter((x) => /(^|\/)(Makefile|[^/]*\.mk|package\.json)$/.test(x))) {
+    const base = dirOf(f);
+    for (const line of (repo.read(f) ?? "").split("\n")) {
+      const m = /wrangler\s+pages\s+deploy\b.*?--project-name[= ]["']?([\w-]+)/.exec(line);
+      if (!m) continue;
+      const cd = /\bcd\s+([\w./-]+)\s*&&[^&]*wrangler\s+pages\s+deploy/.exec(line)?.[1];
+      out.push({ dir: cd ? joinPath(base, cd) : base, project: m[1] ?? "" });
+    }
+  }
+  return out;
+}
+
+function hasFunctions(repo: Repo, dir: string): boolean {
+  return filesUnder(repo, joinPath(dir, "functions")).some((f) => /\.(ts|js)$/.test(f));
+}
+
+function pagesUnit(repo: Repo, dir: string, project: string): Unit {
+  if (!hasFunctions(repo, dir)) {
+    // A static build: its errors come from the browser code it ships (see the SPA unit), no server here.
+    return {
+      name: project,
+      dir,
+      runtime: "cloudflare",
+      framework: "pages (static)",
+      entry: null,
+      deploy: { kind: "cloudflare-pages", project },
+    };
+  }
+  const ts =
+    filesUnder(repo, joinPath(dir, "functions")).some((f) => f.endsWith(".ts")) ||
+    !!repo.read(joinPath(dir, "tsconfig.json"));
+  const existing = firstExisting(repo, dir, ["functions/_middleware.ts", "functions/_middleware.js"]);
+  return {
+    name: project,
+    dir,
+    runtime: "cloudflare",
+    framework: "pages",
+    entry: existing ?? joinPath(dir, `functions/_middleware.${ts ? "ts" : "js"}`),
+    deploy: { kind: "cloudflare-pages", project },
+  };
+}
+
 function cloudflareUnits(repo: Repo, jobs: Job[]): Unit[] {
   const out: Unit[] = [];
   for (const path of repo.files.filter((f) => /(^|\/)wrangler\.(toml|json|jsonc)$/.test(f))) {
@@ -176,20 +226,14 @@ function cloudflareUnits(repo: Repo, jobs: Job[]): Unit[] {
         entry: joinPath(dir, w.main),
         deploy: { kind: "cloudflare-worker", name },
       });
-    } else if (w.pages_build_output_dir !== undefined || filesUnder(repo, joinPath(dir, "functions")).length > 0) {
-      const ts =
-        filesUnder(repo, joinPath(dir, "functions")).some((f) => f.endsWith(".ts")) ||
-        !!repo.read(joinPath(dir, "tsconfig.json"));
-      const existing = firstExisting(repo, dir, ["functions/_middleware.ts", "functions/_middleware.js"]);
-      out.push({
-        name: unitName(dir, name),
-        dir,
-        runtime: "cloudflare",
-        framework: "pages",
-        entry: existing ?? joinPath(dir, `functions/_middleware.${ts ? "ts" : "js"}`),
-        deploy: { kind: "cloudflare-pages", project: name },
-      });
+    } else if (w.pages_build_output_dir !== undefined || hasFunctions(repo, dir)) {
+      out.push(pagesUnit(repo, dir, name));
     }
+  }
+  for (const p of pagesDeploys(repo)) {
+    if (out.some((u) => u.deploy.kind === "cloudflare-pages" && u.deploy.project === p.project)) continue;
+    // Only a folder with Pages Functions is a service; a static deploy of some folder is just files.
+    if (hasFunctions(repo, p.dir)) out.push(pagesUnit(repo, p.dir, p.project));
   }
   return out;
 }
@@ -210,7 +254,24 @@ function scriptEntry(script: string | undefined): string | null {
   return m?.[1] ?? null;
 }
 
-function nodeUnits(repo: Repo, cfDirs: Set<string>, repoName: string): Unit[] {
+const SPA_LIBS = ["react", "vue", "svelte", "solid-js", "preact"];
+
+/** The module a Vite page loads: index.html's `<script type="module" src>`, else src/main.*. */
+function spaEntry(repo: Repo, dir: string): string | null {
+  const html = repo.read(joinPath(dir, "index.html")) ?? "";
+  const src = /<script[^>]*type=["']module["'][^>]*src=["']\/?([^"']+)["']/.exec(html)?.[1];
+  if (src && repo.files.includes(joinPath(dir, src))) return joinPath(dir, src);
+  return firstExisting(repo, dir, [
+    "src/main.tsx",
+    "src/main.ts",
+    "src/main.jsx",
+    "src/main.js",
+    "src/index.tsx",
+    "src/index.ts",
+  ]);
+}
+
+function nodeUnits(repo: Repo, cfDirs: Set<string>, repoName: string, built: (dir: string) => boolean): Unit[] {
   const out: Unit[] = [];
   for (const path of repo.files.filter((f) => baseName(f) === "package.json")) {
     const dir = dirOf(path);
@@ -220,6 +281,7 @@ function nodeUnits(repo: Repo, cfDirs: Set<string>, repoName: string): Unit[] {
     const d = deps(pkg);
     const name = unitName(dir, pkg.name ?? repoName);
     const deploy = nodeDeploy(repo, dir);
+    const hosted = deploy.kind !== "local" || built(dir);
     if (d.next) {
       const existing = firstExisting(repo, dir, [
         "instrumentation.ts",
@@ -266,12 +328,12 @@ function nodeUnits(repo: Repo, cfDirs: Set<string>, repoName: string): Unit[] {
       const fromScript = scriptEntry(pkg.scripts?.start) ?? scriptEntry(pkg.scripts?.dev);
       const fromMain = pkg.main ? joinPath(dir, pkg.main) : null;
       // Prefer the source file over a built one: dist/server.js → src/server.ts.
-      const built = fromScript ? joinPath(dir, fromScript) : fromMain;
-      const src = built
+      const b = fromScript ? joinPath(dir, fromScript) : fromMain;
+      const src = b
         ? firstExisting(repo, ".", [
-            built.replace(/(^|\/)(dist|build|lib)\//, "$1src/").replace(/\.[cm]?js$/, ".ts"),
-            built.replace(/(^|\/)(dist|build|lib)\//, "$1src/"),
-            built,
+            b.replace(/(^|\/)(dist|build|lib)\//, "$1src/").replace(/\.[cm]?js$/, ".ts"),
+            b.replace(/(^|\/)(dist|build|lib)\//, "$1src/"),
+            b,
           ])
         : null;
       const entry =
@@ -285,6 +347,11 @@ function nodeUnits(repo: Repo, cfDirs: Set<string>, repoName: string): Unit[] {
         entry,
         deploy,
       });
+      continue;
+    }
+    // A single-page app shipped as files (nginx image, Pages): errors come from the browser.
+    if (d.vite && SPA_LIBS.some((l) => d[l]) && hosted) {
+      out.push({ name, dir, runtime: "node", framework: "browser app (vite)", entry: spaEntry(repo, dir), deploy });
     }
   }
   return out;
@@ -293,6 +360,7 @@ function nodeUnits(repo: Repo, cfDirs: Set<string>, repoName: string): Unit[] {
 // ------------------------------------------------------------------ Go
 
 function goUnits(repo: Repo): Unit[] {
+  // Every Go main is a candidate; detect() keeps only the deployed ones.
   const out: Unit[] = [];
   for (const mod of repo.files.filter((f) => baseName(f) === "go.mod")) {
     const modDir = dirOf(mod);
@@ -357,29 +425,37 @@ export function goEvery(expr: string): string | null {
 
 // ------------------------------------------------------------------ Python
 
-function pythonUnits(repo: Repo, lambdas: TfResource[]): Unit[] {
+/** A Lambda's code folder: its `filename`, or the `archive_file` that builds it, relative to the .tf file. */
+function lambdaDir(l: TfResource, archives: TfResource[], vars: Vars): string | null {
+  const tfDir = dirOf(l.file);
+  const resolve = (p: string) => joinPath(tfDir, sub(p, vars).replace(/^\$\{path\.(module|root)\}\/?/, ""));
+  const fileExpr = exprAttr(l.body, "filename") ?? "";
+  const archive = /data\.archive_file\.([\w-]+)/.exec(fileExpr)?.[1];
+  if (archive) {
+    const a = archives.find((x) => x.name === archive);
+    if (!a) return null;
+    const src = strAttr(a.body, "source_file");
+    if (src) return dirOf(resolve(src));
+    const sd = strAttr(a.body, "source_dir");
+    return sd ? resolve(sd) : null;
+  }
+  const lit = strAttr(l.body, "filename") ?? strAttr(l.body, "source_dir");
+  return lit ? dirOf(resolve(lit)) : null;
+}
+
+function pythonUnits(lambdas: TfResource[], archives: TfResource[], vars: Vars): Unit[] {
   const out: Unit[] = [];
-  const manifests = repo.files.filter((f) => /(^|\/)(requirements\.txt|pyproject\.toml|Pipfile)$/.test(f));
-  for (const dir of [...new Set(manifests.map(dirOf))]) {
-    const handler = filesIn(repo, dir)
-      .filter((f) => f.endsWith(".py"))
-      .find((f) => /^def (lambda_handler|handler)\(\s*event\s*,\s*context/m.test(repo.read(f) ?? ""));
-    const fns = lambdas
-      .filter((l) => {
-        const src =
-          strAttr(l.body, "filename") ?? strAttr(l.body, "source_dir") ?? strAttr(l.body, "source_path") ?? "";
-        return src.includes(dir === "." ? "" : dir) && (strAttr(l.body, "runtime") ?? "").startsWith("python");
-      })
-      .map((l) => strAttr(l.body, "function_name") ?? l.name);
-    if (!handler && fns.length === 0) continue;
+  for (const l of lambdas) {
+    if (!(strAttr(l.body, "runtime") ?? "").startsWith("python")) continue;
+    const dir = lambdaDir(l, archives, vars);
     out.push({
-      name: unitName(dir, "python"),
-      dir,
+      name: l.name,
+      dir: dir ?? dirOf(l.file),
       runtime: "python",
-      framework: handler || fns.length ? "lambda" : null,
+      framework: "lambda",
       // No Python package yet: Lambda errors reach Pagerless through their CloudWatch alarms.
       entry: null,
-      deploy: fns.length ? { kind: "lambda", functions: fns } : { kind: "local" },
+      deploy: { kind: "lambda", functions: [sub(strAttr(l.body, "function_name") ?? l.name, vars)] },
     });
   }
   return out;
@@ -387,7 +463,23 @@ function pythonUnits(repo: Repo, lambdas: TfResource[]): Unit[] {
 
 // ------------------------------------------------------------------ AWS (Terraform)
 
+type Vars = Map<string, string>;
+
+/** `${var.name}-alerts` → "proofsource-api-alerts" when the variable has a plain default; else left as is. */
+function sub(s: string, vars: Vars): string {
+  return s.replace(/\$\{var\.([\w-]+)\}/g, (m, k: string) => vars.get(k) ?? m);
+}
+
+/** Literal names only: one with an unresolved `${…}` can't be looked up in AWS. */
+function literal(s: string | null, vars: Vars): string | null {
+  if (s === null) return null;
+  const r = sub(s, vars);
+  return r.includes("${") ? null : r;
+}
+
 type Aws = {
+  archives: TfResource[];
+  vars: Vars;
   tfDir: string | null;
   region: string | null;
   topics: Topic[];
@@ -399,16 +491,22 @@ type Aws = {
 
 function aws(repo: Repo): Aws {
   const res: TfResource[] = [];
+  const archives: TfResource[] = [];
+  const vars: Vars = new Map();
   let region: string | null = null;
   for (const f of repo.files.filter((x) => x.endsWith(".tf"))) {
     const text = repo.read(f) ?? "";
     res.push(...tfBlocks(f, text));
+    archives.push(...tfBlocks(f, text, "data").filter((b) => b.type === "archive_file"));
+    for (const m of text.matchAll(/variable\s+"([\w-]+)"\s*\{[^}]*?\bdefault\s*=\s*"([^"$]*)"/g)) {
+      if (!vars.has(m[1] ?? "")) vars.set(m[1] ?? "", m[2] ?? "");
+    }
     region ??= /provider\s+"aws"\s*\{[^}]*?\bregion\s*=\s*"([^"]+)"/.exec(text)?.[1] ?? null;
   }
   const of = (t: string) => res.filter((r) => r.type === t);
   const topics = of("aws_sns_topic").map((r) => ({
     resource: `aws_sns_topic.${r.name}`,
-    name: strAttr(r.body, "name"),
+    name: literal(strAttr(r.body, "name"), vars),
     file: r.file,
     approx: multiplicity(r.body).n !== 1 || multiplicity(r.body).approx,
   }));
@@ -426,11 +524,23 @@ function aws(repo: Repo): Aws {
   const jobs: Job[] = [];
   for (const r of of("aws_scheduler_schedule")) {
     const s = strAttr(r.body, "schedule_expression");
-    if (s) jobs.push({ name: strAttr(r.body, "name") ?? r.name, schedule: s, source: "aws-scheduler", file: r.file });
+    if (s)
+      jobs.push({
+        name: literal(strAttr(r.body, "name"), vars) ?? r.name,
+        schedule: s,
+        source: "aws-scheduler",
+        file: r.file,
+      });
   }
   for (const r of of("aws_cloudwatch_event_rule")) {
     const s = strAttr(r.body, "schedule_expression");
-    if (s) jobs.push({ name: strAttr(r.body, "name") ?? r.name, schedule: s, source: "eventbridge", file: r.file });
+    if (s)
+      jobs.push({
+        name: literal(strAttr(r.body, "name"), vars) ?? r.name,
+        schedule: s,
+        source: "eventbridge",
+        file: r.file,
+      });
   }
   const services = of("aws_ecs_service");
   const ecs = of("aws_ecs_task_definition").map((t) => {
@@ -451,23 +561,48 @@ function aws(repo: Repo): Aws {
   const byDir = new Map<string, number>();
   for (const r of res) if (r.type.startsWith("aws_")) byDir.set(dirOf(r.file), (byDir.get(dirOf(r.file)) ?? 0) + 1);
   const tfDir = [...byDir].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
-  return { tfDir, region, topics, alarms, jobs, ecs, lambdas: of("aws_lambda_function") };
+  return { tfDir, region, topics, alarms, jobs, ecs, lambdas: of("aws_lambda_function"), archives, vars };
 }
 
-/** A Go/Node unit runs on ECS when a task definition or service is named after it. */
+/**
+ * A Go/Node unit runs on ECS when a task is named after it exactly: the resource ("api", "shopify_app"),
+ * its container ("dashboard"), or a family/service ending in "-api". Never a loose word match (every
+ * family starting "${var.name}-api-…" is not the api).
+ */
 function matchEcs(unit: Unit, ecs: EcsTask[]): EcsTask | null {
-  const words = (s: string | null) =>
-    (s ?? "")
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .filter(Boolean);
+  const n = unit.name.toLowerCase();
+  const norm = (s: string | null) => (s ?? "").toLowerCase().replace(/_/g, "-");
+  const res = (t: EcsTask) => norm(t.resource.split(".")[1] ?? null);
   return (
-    ecs.find((t) =>
-      [t.container, t.family, t.service, t.resource.split(".")[1] ?? null].some((n) =>
-        words(n).includes(unit.name.toLowerCase()),
-      ),
-    ) ?? null
+    ecs.find((t) => res(t) === n) ??
+    ecs.find((t) => norm(t.container) === n) ??
+    ecs.find((t) => res(t).split("-")[0] === n) ??
+    ecs.find((t) => [t.family, t.service].some((x) => norm(x).endsWith(`-${n}`))) ??
+    null
   );
+}
+
+// ------------------------------------------------------------------ Dockerfiles
+
+type Docker = { dir: string; runs: string[]; builds: string[] };
+
+/** What each Dockerfile runs (ENTRYPOINT/CMD binaries) and which Go packages it builds. */
+function dockerfiles(repo: Repo): Docker[] {
+  return repo.files
+    .filter((f) => /(^|\/)Dockerfile(\.[\w-]+)?$/.test(f))
+    .map((f) => {
+      const text = (repo.read(f) ?? "").replace(/\\\n/g, " ");
+      const runs: string[] = [];
+      for (const m of text.matchAll(/^(?:ENTRYPOINT|CMD)\s+(.+)$/gm)) {
+        const arg = m[1] ?? "";
+        const parts = arg.trim().startsWith("[")
+          ? [...arg.matchAll(/"([^"]+)"/g)].map((x) => x[1] ?? "")
+          : arg.trim().split(/\s+/);
+        for (const p of parts) if (p.startsWith("/") || p.startsWith("./")) runs.push(baseName(p));
+      }
+      const builds = [...text.matchAll(/go build[^\n]*?\s(\.\/[\w./-]*|\.)(?=\s|$)/gm)].map((m) => m[1] ?? "");
+      return { dir: dirOf(f), runs, builds };
+    });
 }
 
 // ------------------------------------------------------------------ all of it
@@ -476,16 +611,37 @@ export function detect(repo: Repo, repoName: string): Detection {
   const jobs: Job[] = [];
   const cf = cloudflareUnits(repo, jobs);
   const a = aws(repo);
-  const node = nodeUnits(repo, new Set(cf.map((u) => u.dir)), repoName);
-  const go = goUnits(repo);
-  const py = pythonUnits(repo, a.lambdas);
-  const withEcs = [...go, ...node].map((u): Unit => {
-    const t = u.deploy.kind === "local" ? matchEcs(u, a.ecs) : null;
-    return t
-      ? { ...u, deploy: { kind: "ecs", service: t.service ?? t.family ?? t.resource, taskDefinition: t.resource } }
-      : u;
-  });
-  const units = dedupe([...withEcs, ...cf, ...py]).sort(
+  const docker = dockerfiles(repo);
+  const hasDocker = (dir: string) => docker.some((x) => x.dir === dir);
+  // Folders with a server on Cloudflare (Workers, Pages Functions) aren't also Node services.
+  const cfServer = new Set(cf.filter((u) => u.entry !== null).map((u) => u.dir));
+  const node = nodeUnits(repo, cfServer, repoName, (dir) => hasDocker(dir) || hasStart(repo, dir));
+  const skipped: string[] = [];
+  const deployed = (u: Unit): Unit | null => {
+    const t = matchEcs(u, a.ecs);
+    if (t)
+      return {
+        ...u,
+        deploy: { kind: "ecs", service: t.service ?? t.family ?? t.resource, taskDefinition: t.resource },
+      };
+    if (u.runtime === "node") {
+      if (u.framework === "next" || u.deploy.kind !== "local" || hasDocker(u.dir) || hasStart(repo, u.dir)) return u;
+      skipped.push(u.name);
+      return null;
+    }
+    // Go: an image that runs it (its own Dockerfile, or one whose ENTRYPOINT/CMD is this binary).
+    const own = hasDocker(u.dir);
+    const runBy = docker.some(
+      (x) =>
+        x.runs.includes(baseName(u.dir)) && x.builds.some((b) => joinPath(x.dir, b) === u.dir || b === `./${u.dir}`),
+    );
+    if (own || runBy) return u;
+    skipped.push(u.name);
+    return null;
+  };
+  const kept = [...goUnits(repo), ...node].map(deployed).filter((u): u is Unit => u !== null);
+  const py = pythonUnits(a.lambdas, a.archives, a.vars);
+  const units = dedupe([...kept, ...cf, ...py]).sort(
     (x, y) => x.dir.localeCompare(y.dir) || x.name.localeCompare(y.name),
   );
   const lock = (f: string) => repo.files.includes(f);
@@ -498,6 +654,7 @@ export function detect(repo: Repo, repoName: string): Detection {
     ecs: a.ecs,
     tfDir: a.tfDir,
     awsRegion: a.region,
+    skipped: skipped.sort(),
     packageManager: lock("pnpm-lock.yaml")
       ? "pnpm"
       : lock("yarn.lock")
@@ -508,6 +665,11 @@ export function detect(repo: Repo, repoName: string): Detection {
             ? "npm"
             : null,
   };
+}
+
+function hasStart(repo: Repo, dir: string): boolean {
+  const pkg = readJson<Pkg>(repo, joinPath(dir, "package.json"));
+  return Boolean(pkg?.scripts?.start);
 }
 
 /** Alarms that actually exist, counting for_each/count; `approx` when some sizes are unknown. */

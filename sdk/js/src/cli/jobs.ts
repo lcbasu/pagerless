@@ -59,7 +59,7 @@ function scheduleGo(s: JobSchedule | null): string {
 
 /** The one line that makes this job report each run, in the job's own language. */
 export function pingLine(j: Job, eventsBase: string): string {
-  const slug = jobSlug(j.name);
+  const slug = j.name === "<job>" ? "<job>" : jobSlug(j.name);
   const sch = jobSchedule(j);
   switch (j.source) {
     case "wrangler":

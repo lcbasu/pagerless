@@ -1,6 +1,6 @@
 import type { CliCapabilities } from "@pagerless/schema";
 import { type Change, changes, GO_MODULE, gitIgnores, ssmName } from "./codemod.js";
-import { alarmCount, type Detection, type Unit } from "./detect.js";
+import { alarmCount, type Detection, type Job, type Unit } from "./detect.js";
 import { unifiedDiff } from "./diff.js";
 import { pingLine } from "./jobs.js";
 import { joinPath, type Repo } from "./repo.js";
@@ -48,6 +48,10 @@ export function slug(s: string): string {
 }
 
 function keyTarget(repo: Repo, d: Detection, u: Unit, projectSlug: string, hasVercel: boolean): KeyTarget {
+  if (u.framework?.startsWith("browser app")) {
+    return { kind: "none", why: "VITE_PAGERLESS_KEY at build" };
+  }
+  if (u.framework === "pages (static)") return { kind: "none", why: "static files" };
   switch (u.deploy.kind) {
     case "cloudflare-worker":
       return { kind: "wrangler", worker: u.deploy.name, dir: u.dir };
@@ -56,7 +60,7 @@ function keyTarget(repo: Repo, d: Detection, u: Unit, projectSlug: string, hasVe
     case "ecs":
       return { kind: "ssm", name: ssmName(projectSlug), region: d.awsRegion };
     case "lambda":
-      return { kind: "none", why: "Lambda errors come in through their CloudWatch alarms" };
+      return { kind: "none", why: "errors via its CloudWatch alarms" };
     case "vercel":
       if (hasVercel) return { kind: "vercel", dir: u.dir };
       break;
@@ -160,18 +164,55 @@ export function keyWhere(t: KeyTarget): string {
 }
 
 function unitChange(p: Plan, u: Unit): string {
-  const e = p.change.edits.find((x) => x.path === u.entry);
-  if (u.runtime === "python") return "no code change";
-  if (p.change.manual.some((m) => m.unit === u.name)) return "one line by hand (below)";
-  if (!e) return "already connected";
-  if (e.before === null) return `new ${u.entry}`;
-  const added = unifiedDiff(e.path, e.before, e.after)
-    .split("\n")
-    .filter((l) => l.startsWith("+") && !l.startsWith("+++")).length;
-  const removed = unifiedDiff(e.path, e.before, e.after)
-    .split("\n")
-    .filter((l) => l.startsWith("-") && !l.startsWith("---")).length;
-  return `${added + removed} line${added + removed === 1 ? "" : "s"} in ${u.entry}`;
+  if (p.change.manual.some((m) => m.unit === u.name)) return "by hand (below)";
+  const e = u.entry ? p.change.edits.find((x) => x.path === u.entry) : undefined;
+  if (!e) return u.entry ? "already done" : "no code change";
+  if (e.before === null) return "new file";
+  const diff = unifiedDiff(e.path, e.before, e.after).split("\n");
+  const added = diff.filter((l) => l.startsWith("+") && !l.startsWith("+++")).length;
+  const removed = diff.filter((l) => l.startsWith("-") && !l.startsWith("---")).length;
+  return removed ? `+${added} −${removed} lines` : `+${added} line${added === 1 ? "" : "s"}`;
+}
+
+/** Where a unit runs, in two words. */
+function where(u: Unit): string {
+  switch (u.deploy.kind) {
+    case "ecs":
+      return "ECS";
+    case "lambda":
+      return "Lambda";
+    case "cloudflare-worker":
+      return "Worker";
+    case "cloudflare-pages":
+      return "Pages";
+    case "vercel":
+      return "Vercel";
+    case "railway":
+      return "Railway";
+    case "local":
+      return "";
+  }
+}
+
+/** The key column: where it goes, short. */
+function keyShort(t: KeyTarget | undefined): string {
+  if (!t) return "";
+  switch (t.kind) {
+    case "wrangler":
+      return `wrangler secret · ${t.worker}`;
+    case "wrangler-pages":
+      return `Pages secret · ${t.project}`;
+    case "ssm":
+      return "SSM SecureString → task secret";
+    case "vercel":
+      return "Vercel env";
+    case "sns":
+      return `SNS · ${t.topic}`;
+    case "env-file":
+      return t.path;
+    case "none":
+      return `— ${t.why}`;
+  }
 }
 
 const SOURCE: Record<string, string> = {
@@ -186,13 +227,26 @@ export function renderPlan(p: Plan, s: Style): string {
   const d = p.detection;
   const out: string[] = [];
   const pad = (x: string, n: number) => x + " ".repeat(Math.max(1, n - x.length));
-  const w1 = Math.max(8, ...d.units.map((u) => u.name.length)) + 2;
-  const w2 = Math.max(10, ...d.units.map((u) => fw(u).length)) + 2;
-  out.push(s.bold(`Found ${d.units.length} service${d.units.length === 1 ? "" : "s"} in ${d.repoName}`));
-  for (const u of d.units) {
-    const k = p.keys.find((x) => x.unit === u)?.target;
-    out.push(`  ${pad(u.name, w1)}${pad(fw(u), w2)}${unitChange(p, u)}`);
-    out.push(`  ${" ".repeat(w1 + w2)}${s.dim(`key → ${k ? keyWhere(k) : "?"}`)}`);
+  const rows = d.units.map((u) => [
+    u.name,
+    [fw(u), where(u)].filter(Boolean).join(" · "),
+    unitChange(p, u),
+    keyShort(p.keys.find((x) => x.unit === u)?.target),
+  ]);
+  const w = [0, 1, 2].map((i) => Math.max(...rows.map((r) => (r[i] ?? "").length), 4) + 2);
+  out.push(s.bold(`${d.units.length} service${d.units.length === 1 ? "" : "s"} in ${d.repoName}`));
+  out.push(s.dim(`  ${pad("service", w[0] ?? 8)}${pad("runs on", w[1] ?? 8)}${pad("change", w[2] ?? 8)}key`));
+  for (const r of rows)
+    out.push(
+      `  ${pad(r[0] ?? "", w[0] ?? 8)}${pad(r[1] ?? "", w[1] ?? 8)}${pad(r[2] ?? "", w[2] ?? 8)}${s.dim(r[3] ?? "")}`,
+    );
+  if (d.skipped.length > 0) {
+    const shown = d.skipped.slice(0, 6).join(", ");
+    out.push(
+      s.dim(
+        `  Skipped ${d.skipped.length} not deployed (tools, backfills): ${shown}${d.skipped.length > 6 ? ", …" : ""}`,
+      ),
+    );
   }
   const ac = alarmCount(d);
   out.push("");
@@ -204,15 +258,27 @@ export function renderPlan(p: Plan, s: Style): string {
       `  ${ac.n}${ac.approx ? "+" : ""} CloudWatch alarm${ac.n === 1 ? "" : "s"} on ${d.topics.length} SNS topic${d.topics.length === 1 ? "" : "s"} (${topics})`,
     );
     out.push("  → subscribes each topic to Pagerless (aws sns subscribe; the key goes in on stdin, never into a file)");
+    const unnamed = d.topics.filter((t) => t.name === null).map((t) => t.resource);
+    if (unnamed.length > 0)
+      out.push(s.amber(`  ! ${unnamed.join(", ")}: name built at apply time; subscribe it by hand`));
   }
   out.push("");
   out.push(s.bold("Scheduled jobs"));
   if (d.jobs.length === 0) out.push(`  ${s.dim("None found.")}`);
-  for (const j of d.jobs) out.push(`  ${pad(j.name, 32)}${pad(j.schedule, 22)}${s.dim(SOURCE[j.source] ?? j.source)}`);
+  const jw = Math.max(...d.jobs.map((j) => j.name.length), 4) + 2;
+  for (const j of d.jobs.slice(0, 12))
+    out.push(`  ${pad(j.name, jw)}${pad(j.schedule, 22)}${s.dim(SOURCE[j.source] ?? j.source)}`);
+  if (d.jobs.length > 12) out.push(s.dim(`  … and ${d.jobs.length - 12} more`));
   if (d.jobs.length > 0) {
-    out.push("  → each is watched from its first ping; then a missed or failed run pages you. One line per job:");
+    out.push("  → each is watched from its first ping (then a missed or failed run pages you). Add to each job:");
     const base = (p.caps?.eventsUrl ?? `${DEFAULT_EVENTS}/v1/events`).replace(/\/v1\/events$/, "");
-    for (const j of d.jobs) out.push(`    ${pad(j.name, 30)}${s.dim(pingLine(j, base))}`);
+    const kinds = new Map<string, Job>();
+    for (const j of d.jobs) {
+      const k = j.source === "wrangler" ? "Workers cron" : j.source === "temporal" ? "Temporal" : "AWS schedule";
+      if (!kinds.has(k)) kinds.set(k, j);
+    }
+    for (const [k, j] of kinds)
+      out.push(`    ${pad(`${k}:`, 15)}${s.dim(pingLine({ ...j, name: "<job>" }, base).replace("job", "job"))}`);
   }
   out.push("");
   out.push(s.bold("Undo access"));

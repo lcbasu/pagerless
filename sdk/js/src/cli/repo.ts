@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, posix, relative, sep } from "node:path";
 
@@ -28,8 +29,33 @@ const SKIP_DIRS = new Set([
   "venv",
   "coverage",
   ".cache",
+  ".claude",
+  ".idea",
+  ".vscode",
 ]);
-const MAX_FILES = 20_000;
+
+/** True when any folder on the path is one we never read (agent worktrees, dependencies, builds). */
+export function skipped(path: string): boolean {
+  return path
+    .split("/")
+    .slice(0, -1)
+    .some((d) => SKIP_DIRS.has(d));
+}
+
+/** Files git would commit: tracked plus untracked-but-not-ignored. Null when this isn't a git repo. */
+function gitFiles(root: string): string[] | null {
+  try {
+    const out = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
+      cwd: root,
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "ignore"],
+    }).toString();
+    return out.split("\0").filter(Boolean);
+  } catch {
+    return null;
+  }
+}
+const MAX_FILES = 60_000;
 const MAX_BYTES = 512 * 1024;
 
 export function memoryRepo(files: Record<string, string>): Repo {
@@ -37,9 +63,13 @@ export function memoryRepo(files: Record<string, string>): Repo {
   return { files: [...map.keys()].sort(), read: (p) => map.get(p) ?? null };
 }
 
-/** Walks `root` once (skipping SKIP_DIRS and big files); reads lazily. */
+/**
+ * The repo's own files: what git tracks (respecting .gitignore), or a walk when it isn't a git repo.
+ * SKIP_DIRS are dropped either way (an agent's worktree under .claude/ is someone else's copy). Reads lazily.
+ */
 export function diskRepo(root: string): Repo {
   const files: string[] = [];
+  const tracked = gitFiles(root);
   const walk = (dir: string): void => {
     let names: string[];
     try {
@@ -63,7 +93,17 @@ export function diskRepo(root: string): Repo {
       }
     }
   };
-  walk(root);
+  if (tracked) {
+    for (const f of tracked) {
+      if (files.length >= MAX_FILES) break;
+      if (skipped(f)) continue;
+      try {
+        if (statSync(join(root, ...f.split("/"))).size <= MAX_BYTES) files.push(f);
+      } catch {
+        // Deleted but still tracked: nothing to read.
+      }
+    }
+  } else walk(root);
   const cache = new Map<string, string | null>();
   return {
     files: files.sort(),

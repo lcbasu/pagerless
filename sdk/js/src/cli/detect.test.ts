@@ -28,7 +28,7 @@ describe("detect: the proofsource-like fixture", () => {
       ["nightly_report", "python", "lambda", null, { kind: "lambda", functions: ["proofsource-nightly-report"] }],
       ["shopify-app", "node", "react-router (Shopify app)", "shopify-app/app/entry.server.tsx", { kind: "local" }],
       [
-        "web",
+        "proofsource-web",
         "cloudflare",
         "pages",
         "web/functions/_middleware.ts",
@@ -107,13 +107,15 @@ describe("detect: other shapes", () => {
     expect(d.units).toEqual([]);
   });
 
-  it("names duplicate services apart", () => {
+  it("names duplicate deployed services apart", () => {
     const d = detect(
       memoryRepo({
         "a/api/go.mod": "module x/api\n",
         "a/api/main.go": 'package main\nimport "net/http"\nfunc main() {\n}\n',
         "b/api/go.mod": "module y/api\n",
         "b/api/main.go": "package main\nfunc main() {\n}\n",
+        "a/api/Dockerfile": 'FROM scratch\nENTRYPOINT ["/app/api"]\n',
+        "b/api/Dockerfile": 'FROM scratch\nENTRYPOINT ["/app/api"]\n',
       }),
       "r",
     );

@@ -1,0 +1,8 @@
+{
+  "name": "@proofsource/dashboard",
+  "private": true,
+  "type": "module",
+  "scripts": { "dev": "vite", "build": "tsc -b && vite build", "build:demo": "VITE_DEMO=1 vite build --outDir dist-demo" },
+  "dependencies": { "react": "^19.1.0", "react-dom": "^19.1.0" },
+  "devDependencies": { "vite": "^7.0.0" }
+}

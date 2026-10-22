@@ -97,6 +97,56 @@ export function wrapWorkerExport(text: string): string | null {
   return `${out.slice(0, at)}${imp}${last ? "" : "\n"}${out.slice(at)}`;
 }
 
+/** Vite apps: start the browser SDK first thing. The key is a build-time variable (write-only, safe in a page). */
+export function addBrowserInit(text: string): string {
+  if (/["']pagerless\/browser["']/.test(text)) return text;
+  const add = `import { init as initPagerless } from "pagerless/browser";\n\ninitPagerless({ key: import.meta.env.VITE_PAGERLESS_KEY });\n`;
+  const last = [...text.matchAll(/^import\s[^;]*?(?:from\s+)?["'][^"']+["'];?[^\S\n]*\n/gm)].at(-1);
+  const at = last ? (last.index ?? 0) + last[0].length : topOfModule(text);
+  return `${text.slice(0, at)}${add}${last ? "" : "\n"}${text.slice(at)}`;
+}
+
+/**
+ * An existing Pages `_middleware`: Pagerless goes first in the chain. The person's own `onRequest`
+ * is renamed in place (one line changes) and exported after ours; nothing else in the file moves.
+ */
+export function chainPagesMiddleware(text: string, ts: boolean): string | null {
+  if (/\bwithPagerless\s*\(/.test(text)) return text;
+  const t = (s: string) => (ts ? s : "");
+  const defs = `import { withPagerless } from "pagerless";
+
+// Reports errors and 5xx from every Pages Function (added by \`npx pagerless connect\`).
+const pagerless = withPagerless({
+  fetch: (_request${t(": Request")}, _env${t(": unknown")}, ctx${t(": { next(): Promise<Response> }")}) => ctx.next(),
+});
+const pagerlessOnRequest = (context${t(": EventContext<unknown, string, unknown>")}) =>
+  pagerless.fetch(context.request, context.env, {
+    next: () => context.next(),
+    waitUntil: (p${t(": Promise<unknown>")}) => context.waitUntil(p),
+  });
+`;
+  let out: string;
+  const arr = /^export\s+const\s+onRequest(\s*:[^=]+)?\s*=\s*\[/m.exec(text);
+  const cst = /^export\s+const\s+onRequest\b/m.exec(text);
+  const fn = /^export\s+(async\s+)?function\s+onRequest\b/m.exec(text);
+  if (arr) {
+    const at = (arr.index ?? 0) + arr[0].length;
+    out = `${text.slice(0, at)}pagerlessOnRequest, ${text.slice(at)}`;
+  } else if (cst || fn) {
+    out = cst
+      ? text.replace(/^export\s+const\s+onRequest\b/m, "const appOnRequest")
+      : text.replace(
+          /^export\s+(async\s+)?function\s+onRequest\b/m,
+          (_m, a: string | undefined) => `${a ?? ""}function appOnRequest`,
+        );
+    out = `${out.trimEnd()}\n\n// Pagerless first, then this file's own middleware.\nexport const onRequest = [pagerlessOnRequest, appOnRequest];\n`;
+  } else return null;
+  const imports = [...out.matchAll(/^import\s[^;]*?from\s+["'][^"']+["'];?[^\S\n]*\n/gm)];
+  const last = imports.at(-1);
+  const at = last ? (last.index ?? 0) + last[0].length : topOfModule(out);
+  return `${out.slice(0, at)}${last ? "\n" : ""}${defs}${last ? "" : "\n"}${out.slice(at)}`;
+}
+
 /** Pages Functions: one middleware in front of every function. */
 export function pagesMiddleware(ts: boolean): string {
   const t = (s: string) => (ts ? s : "");
@@ -160,57 +210,77 @@ export function addDependency(text: string, name: string, range: string): string
 
 // ------------------------------------------------------------------ Go
 
-/** Adds imports to a Go file, gofmt-style: stdlib in the first group, the rest in the last. */
+/**
+ * Adds imports to a Go file by inserting lines only (existing lines never move or change):
+ * into the import block at their sorted place, stdlib in the first group, others in the last;
+ * or, with no block, as a new import block after the existing import line(s).
+ */
 export function addGoImports(text: string, paths: string[]): string {
-  const have = (p: string) => new RegExp(`^\\s*(?:\\w+\\s+)?"${p.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}"`, "m");
-  const block = /^import \(\n([\s\S]*?)\n\)/m.exec(text);
-  const single = /^import\s+((?:\w+\s+)?"[^"]+")[^\S\n]*$/m.exec(text);
-  let lines: string[];
-  let start: number;
-  let end: number;
-  if (block) {
-    if (paths.every((p) => have(p).test(block[1] ?? ""))) return text;
-    lines = (block[1] ?? "").split("\n");
-    start = block.index ?? 0;
-    end = start + block[0].length;
-  } else if (single) {
-    lines = [`\t${single[1]}`];
-    start = single.index ?? 0;
-    end = start + single[0].length;
-  } else {
-    const pkg = /^package \w+\n/m.exec(text);
-    lines = [];
-    start = (pkg?.index ?? 0) + (pkg?.[0].length ?? 0);
-    end = start;
-    text = `${text.slice(0, start)}\n${text.slice(start)}`;
-    start += 1;
-    end += 1;
-  }
-  const groups: string[][] = [[]];
-  for (const l of lines) {
-    if (l.trim() === "") groups.push([]);
-    else groups[groups.length - 1]?.push(l);
-  }
   const pathOf = (l: string) => /"([^"]+)"/.exec(l)?.[1] ?? "";
   const isStd = (p: string) => !p.split("/")[0]?.includes(".");
-  for (const p of paths) {
-    if (lines.some((l) => pathOf(l) === p)) continue;
-    const line = p === GO_MODULE ? `\tpagerless "${p}"` : `\t"${p}"`;
-    if (isStd(p)) {
-      const g = groups.find((x) => x.length === 0 || x.every((l) => isStd(pathOf(l))));
-      if (g) g.push(line);
-      else groups.unshift([line]);
-    } else {
-      const last = groups[groups.length - 1];
-      if (last && last.length > 0 && !last.every((l) => isStd(pathOf(l)))) last.push(line);
-      else groups.push([line]);
-    }
+  const line = (p: string) => (p === GO_MODULE ? `\tpagerless "${p}"` : `\t"${p}"`);
+  const block = /^import \(\n([\s\S]*?)\n\)/m.exec(text);
+  if (!block) {
+    const imports = [...text.matchAll(/^import\s+(?:\w+\s+)?"([^"]+)"[^\S\n]*\n/gm)];
+    const have = new Set(imports.map((m) => m[1]));
+    const want = paths.filter((p) => !have.has(p));
+    if (want.length === 0) return text;
+    const std = want.filter(isStd).sort().map(line);
+    const ext = want
+      .filter((p) => !isStd(p))
+      .sort()
+      .map(line);
+    const body = [std.join("\n"), ext.join("\n")].filter(Boolean).join("\n\n");
+    const last = imports.at(-1);
+    const pkg = /^package \w+\n/m.exec(text);
+    const at = last ? (last.index ?? 0) + last[0].length : (pkg?.index ?? 0) + (pkg?.[0].length ?? 0);
+    return `${text.slice(0, at)}${last ? "" : "\n"}import (\n${body}\n)\n${text.slice(at)}`;
   }
-  const body = groups
-    .filter((g) => g.length > 0)
-    .map((g) => g.sort((a, b) => pathOf(a).localeCompare(pathOf(b))).join("\n"))
-    .join("\n\n");
-  return `${text.slice(0, start)}import (\n${body}\n)${text.slice(end)}`;
+  const start = (block.index ?? 0) + "import (\n".length;
+  const lines = (block[1] ?? "").split("\n");
+  const have = new Set(lines.map(pathOf));
+  // Groups as [first line index, last line index] in `lines`.
+  const groups: Array<[number, number]> = [];
+  lines.forEach((l, i) => {
+    if (l.trim() === "") return;
+    const g = groups.at(-1);
+    if (g && g[1] === i - 1) g[1] = i;
+    else groups.push([i, i]);
+  });
+  const inserts = new Map<number, string[]>(); // insert before line index (lines.length = at the end)
+  const add = (i: number, l: string) => inserts.set(i, [...(inserts.get(i) ?? []), l]);
+  let newGroup: string[] = [];
+  for (const p of [...paths].sort()) {
+    if (have.has(p)) continue;
+    const std = isStd(p);
+    const g = std
+      ? groups.find(([a, b]) => lines.slice(a, b + 1).every((l) => isStd(pathOf(l))))
+      : [...groups].reverse().find(([a, b]) => lines.slice(a, b + 1).some((l) => !isStd(pathOf(l))));
+    if (!g) {
+      newGroup.push(line(p));
+      continue;
+    }
+    let at = g[1] + 1;
+    for (let i = g[0]; i <= g[1]; i++) {
+      if (pathOf(lines[i] ?? "").localeCompare(p) > 0) {
+        at = i;
+        break;
+      }
+    }
+    add(at, line(p));
+  }
+  const out: string[] = [];
+  for (let i = 0; i <= lines.length; i++) {
+    out.push(...(inserts.get(i) ?? []));
+    if (i < lines.length) out.push(lines[i] ?? "");
+  }
+  if (newGroup.length > 0) {
+    newGroup = newGroup.sort((a, b) => pathOf(a).localeCompare(pathOf(b)));
+    const stdOnly = newGroup.every((l) => isStd(pathOf(l)));
+    if (stdOnly) out.unshift(...newGroup, "");
+    else out.push("", ...newGroup);
+  }
+  return `${text.slice(0, start)}${out.join("\n")}${text.slice(start + (block[1] ?? "").length)}`;
 }
 
 /**
@@ -232,11 +302,18 @@ ${text.slice(at)}`;
   let manual: string | null = null;
   const http = framework === "gin" || framework === "net/http" || framework === "echo";
   if (http) {
-    const handler = /(\bHandler:\s*)([^,\n}]+?)(\s*[,}\n])/.exec(out);
-    const listen = /(http\.ListenAndServe(?:TLS)?\(\s*[^,]+,\s*)([^()\n]+?)(\s*\))/.exec(out);
-    const m = handler ?? listen;
-    if (m && m[2]?.trim() !== "nil") {
-      out = out.replace(m[0], `${m[1]}pagerless.Middleware(${m[2]?.trim()})${m[3]}`);
+    // Only inside main's own body, line by line in code: never a comment, a const block or another func.
+    const open = at - 2;
+    const close = matchBracket(out, open, "go");
+    const body = close < 0 ? "" : out.slice(open, close);
+    const inCode = (x: RegExpExecArray) => !body.slice(body.lastIndexOf("\n", x.index) + 1, x.index).includes("//");
+    const first = (re: RegExp) => [...body.matchAll(re)].find(inCode) ?? null;
+    const m =
+      first(/(\bHandler:[ \t]*)([A-Za-z_][\w.]*)([ \t]*[,}\n])/g) ??
+      first(/(\bhttp\.ListenAndServe(?:TLS)?\([^,\n]+,[ \t]*)([A-Za-z_][\w.]*)(\))/g);
+    if (m && m[2] !== "nil") {
+      const from = open + (m.index ?? 0);
+      out = `${out.slice(0, from)}${m[1]}pagerless.Middleware(${m[2]})${m[3]}${out.slice(from + m[0].length)}`;
     } else manual = "wrap your HTTP handler: pagerless.Middleware(handler)";
   }
   return { text: addGoImports(out, ["context", "time", GO_MODULE]), manual };
@@ -274,9 +351,7 @@ export function ecsSecret(text: string, task: EcsTask): string | null {
 /** Everything connect adds to AWS, in one file the person reviews and applies with their usual Terraform. */
 export function pagerlessTf(d: Detection, o: { projectSlug: string }): string | null {
   const parts: string[] = [];
-  const ecs = d.ecs.filter((t) =>
-    d.units.some((u) => u.deploy.kind === "ecs" && u.deploy.taskDefinition === t.resource),
-  );
+  const ecs = keyedTasks(d);
   if (ecs.length > 0) {
     parts.push(`# The Pagerless key, stored by \`npx pagerless connect\` as an SSM SecureString (never in this repo).
 data "aws_ssm_parameter" "pagerless_key" {
@@ -296,6 +371,16 @@ resource "aws_iam_role_policy" "pagerless_key_${role}" {
   }
   if (parts.length === 0) return null;
   return `# Added by \`npx pagerless connect\`. Safe to re-run: it rewrites this file the same way.\n\n${parts.join("\n\n")}\n`;
+}
+
+/** ECS tasks whose service reads the key (not a browser app's nginx). */
+export function keyedTasks(d: Detection): EcsTask[] {
+  return d.ecs.filter((t) =>
+    d.units.some(
+      (u) =>
+        u.deploy.kind === "ecs" && u.deploy.taskDefinition === t.resource && !u.framework?.startsWith("browser app"),
+    ),
+  );
 }
 
 export function ssmName(projectSlug: string): string {
@@ -340,7 +425,9 @@ export function changes(base: Repo, d: Detection, o: PlanOptions): Change {
           break;
         }
         addPkg(u.dir);
-        if (u.framework === "next") {
+        if (u.framework?.startsWith("browser app")) {
+          push(out, edit(repo, u.entry, "start Pagerless in the browser", addBrowserInit), undefined, record);
+        } else if (u.framework === "next") {
           const before = repo.read(u.entry);
           const after = nextInstrumentation(before);
           if (after === null)
@@ -371,11 +458,14 @@ export function changes(base: Repo, d: Detection, o: PlanOptions): Change {
               after: pagesMiddleware(u.entry.endsWith(".ts")),
               why: "report errors from every Pages Function",
             });
-          } else if (!/\bpagerless\b/.test(before)) {
-            out.manual.push({
-              unit: u.name,
-              what: `add the Pagerless middleware to ${u.entry} (see pagerless docs: Pages)`,
-            });
+          } else {
+            const ts = u.entry.endsWith(".ts");
+            push(
+              out,
+              edit(repo, u.entry, "put Pagerless first in your Pages middleware", (t) => chainPagesMiddleware(t, ts)),
+              `add the Pagerless middleware first in ${u.entry}'s onRequest`,
+              record,
+            );
           }
         } else {
           push(
@@ -409,7 +499,8 @@ export function changes(base: Repo, d: Detection, o: PlanOptions): Change {
   }
   // AWS: the key into ECS tasks, the SSM read permission, SNS subscriptions.
   for (const u of d.units) {
-    if (u.deploy.kind !== "ecs") continue;
+    // A browser app's image (nginx) has no use for a server key.
+    if (u.deploy.kind !== "ecs" || u.framework?.startsWith("browser app")) continue;
     const task = d.ecs.find((t) => u.deploy.kind === "ecs" && t.resource === u.deploy.taskDefinition);
     if (!task) continue;
     push(
@@ -418,6 +509,13 @@ export function changes(base: Repo, d: Detection, o: PlanOptions): Change {
       `add PAGERLESS_KEY from SSM to ${task.resource}'s container secrets`,
       record,
     );
+  }
+  const roleless = keyedTasks(d).filter((t) => t.executionRole === null);
+  if (roleless.length > 0) {
+    out.manual.push({
+      unit: "ECS",
+      what: `let the task execution role read the key: ssm:GetParameters on ${ssmName(o.projectSlug)} (its role isn't a plain aws_iam_role here)`,
+    });
   }
   if (d.tfDir) {
     const path = joinPath(d.tfDir, "pagerless.tf");

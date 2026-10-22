@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { type ConnectArgs, type ConnectDeps, cloudflareTokenUrl, connect, parseArgs } from "./connect.js";
 import type { Files, Runner, Term } from "./io.js";
 import { diskRepo, memoryRepo, type Repo } from "./repo.js";
-import { FIXTURE } from "./testing.js";
+import { FIXTURE, MONO } from "./testing.js";
 
 const KEY = "pl_live_0123456789abcdef0123456789abcdef";
 const CLI_TOKEN = "plc_fake-cli-token-abcdefghijklmnop";
@@ -166,6 +166,23 @@ const ARGS: ConnectArgs = {
 function deps(o: { repo: Repo; files: Files; term: Term; run: Runner; fetch: typeof fetch }): ConnectDeps {
   return { root: "/repo", repoName: "proofsource", hostname: "lokesh-mbp", sleep: async () => {}, ...o };
 }
+
+describe("npx pagerless connect --dry-run (proofsource-shaped repo)", () => {
+  it("prints the short plan and an insert-only diff, sends nothing, writes nothing", async () => {
+    const t = fakeTerm();
+    const w = workspace(diskRepo(MONO));
+    const srv = fakeServer();
+    const r = fakeRunner();
+    const code = await connect(
+      { ...ARGS, dryRun: true, yes: false },
+      deps({ repo: w.repo(), files: w.fs, term: t.term, run: r.runner, fetch: srv.fetch }),
+    );
+    expect(code).toBe(0);
+    expect(srv.requests).toEqual([]);
+    expect(r.calls).toEqual([]);
+    expect(t.text()).toMatchSnapshot();
+  });
+});
 
 describe("npx pagerless connect --dry-run", () => {
   it("prints the plan and the diff against the fixture, sends nothing, writes nothing", async () => {

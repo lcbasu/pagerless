@@ -137,14 +137,18 @@ describe("codemods", () => {
     expect(addDependency("{ not json", "pagerless", "^1")).toBeNull();
   });
 
-  it("Go imports: groups kept, single import turned into a block, nothing added twice", () => {
+  it("Go imports: inserted only (a single import stays, a new block follows it), nothing added twice", () => {
     expect(
       addGoImports('package main\n\nimport "fmt"\n\nfunc main() {}\n', [
         "context",
         "github.com/lcbasu/pagerless/sdk/go",
       ]),
     ).toBe(
-      'package main\n\nimport (\n\t"context"\n\t"fmt"\n\n\tpagerless "github.com/lcbasu/pagerless/sdk/go"\n)\n\nfunc main() {}\n',
+      'package main\n\nimport "fmt"\nimport (\n\t"context"\n\n\tpagerless "github.com/lcbasu/pagerless/sdk/go"\n)\n\nfunc main() {}\n',
+    );
+    // An unsorted block keeps its order; new lines go in without moving any.
+    expect(addGoImports('package main\n\nimport (\n\t"os"\n\t"fmt"\n)\n', ["context"])).toBe(
+      'package main\n\nimport (\n\t"context"\n\t"os"\n\t"fmt"\n)\n',
     );
     const once = addGoImports('package main\n\nimport (\n\t"os"\n)\n', ["os"]);
     expect(once).toBe('package main\n\nimport (\n\t"os"\n)\n');
