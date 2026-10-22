@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { type AppEnv, type Ctx, readJson, safeNext } from "../context.js";
+import { type AppEnv, type Ctx, readJson, SIGNED_IN_HOME, safeNext } from "../context.js";
 import { b64url, sha256Hex } from "../crypto.js";
 import { ApiError, badRequest, forbidden } from "../errors.js";
 import { sendAccountEmail } from "../mail.js";
@@ -101,13 +101,13 @@ emailAuth.post("/verify", async (c) => {
   }
   const res = await completeSignIn(c, { email: r.email, name: null, identity: null });
   if (isForm) {
-    const dest = res.isNew ? "/setup" : (r.next ?? "/");
+    const dest = res.isNew ? "/setup" : (r.next ?? SIGNED_IN_HOME);
     return c.redirect(`${config.webOrigin}${dest}`, 303);
   }
   return c.json({
     user: res.user,
     isNew: res.isNew,
-    next: res.isNew ? "/setup" : (r.next ?? "/"),
+    next: res.isNew ? "/setup" : (r.next ?? SIGNED_IN_HOME),
     ...(await nativeSession(c, res.sessionToken, res.user.id)),
   });
 });

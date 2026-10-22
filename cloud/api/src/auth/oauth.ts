@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
-import { type AppEnv, type Ctx, safeNext } from "../context.js";
+import { type AppEnv, type Ctx, SIGNED_IN_HOME, safeNext } from "../context.js";
 import { b64url, safeEqual, sha256B64url } from "../crypto.js";
 import type { Config } from "../env.js";
 import { ApiError } from "../errors.js";
@@ -161,5 +161,5 @@ oauthAuth.get("/:provider/callback", async (c) => {
     identity: { provider: id, subject: who.subject },
   });
   deleteCookie(c, OAUTH_COOKIE, { path: "/", secure: true });
-  return c.redirect(`${config.webOrigin}${res.isNew ? "/setup" : (saved.next ?? "/")}`, 302);
+  return c.redirect(`${config.webOrigin}${res.isNew ? "/setup" : (saved.next ?? SIGNED_IN_HOME)}`, 302);
 });

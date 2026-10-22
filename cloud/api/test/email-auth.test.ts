@@ -81,6 +81,21 @@ describe("email sign-in link", () => {
     expect(form.headers.get("location")).toBe(`${WEB}/setup`);
   });
 
+  it("a returning user lands on the dashboard, not the marketing page", async () => {
+    // Regression (walkthrough, 22 Oct): returning users were sent to "/", which is the landing page.
+    const h = harness();
+    const addr = email();
+    await h.req("POST", "/v1/auth/email/start", { json: { email: addr } });
+    await h.req("POST", "/v1/auth/email/verify", { form: { token: h.deliver.lastLinkToken() }, origin: API });
+    await h.req("POST", "/v1/auth/email/start", { json: { email: addr } });
+    const again = await h.req("POST", "/v1/auth/email/verify", {
+      form: { token: h.deliver.lastLinkToken() },
+      origin: API,
+    });
+    expect(again.status).toBe(303);
+    expect(again.headers.get("location")).toBe(`${WEB}/home`);
+  });
+
   it("refuses a form POST from another site (login CSRF)", async () => {
     const h = harness();
     await h.req("POST", "/v1/auth/email/start", { json: { email: email() } });

@@ -143,6 +143,9 @@ export async function upstream<T>(c: Ctx, what: string, fn: () => Promise<T>): P
 }
 
 /** Only same-site relative paths, so `next` can never be an open redirect. */
+/** Where a returning user lands after sign-in when no `next` was asked for: the dashboard, not the marketing page. */
+export const SIGNED_IN_HOME = "/home";
+
 export function safeNext(next: string | null | undefined): string | null {
   if (!next?.startsWith("/") || next.startsWith("//") || next.includes("\\")) return null;
   return next.length > 300 ? null : next;
