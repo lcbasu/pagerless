@@ -45,5 +45,7 @@ D-9 correction (22 Oct 2026, after API checks): alerts on all 25 hosts on day on
 | P-2 | Cloudflare | Existing shared account; every resource prefixed `pl-`, separate scoped tokens per environment, Terraform only. |
 | P-3 | Data | Global by default; EU customers can be pinned with Durable Object jurisdiction "eu". |
 | P-4 | Durable work | Cloudflare Workflows plus an outbox in each AccountDO. Recorded exception to the "async on Temporal" rule. |
-| P-5 | CI | Open. Recommended: GitHub-hosted Actions with a $0 spending limit. |
-| P-6 | Email | Open. Recommended: Amazon SES. |
+| P-5 | CI | Local only: `make ci` before every merge, enforced by a pre-push hook. |
+| P-6 | Email | Resend in prod; shared Mailpit locally. |
+| P-1b | Apple | Personal account; transfer to a company later (Critical Alerts carry-over unverified). |
+| D-10 | Build | Parallel agents per milestone, one PR each, review at milestone end. |

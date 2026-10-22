@@ -319,7 +319,7 @@ details.appendix>summary .small{display:block;font-family:var(--sans);font-size:
 <div class="wrap">
 
 <header>
-  <div class="kicker">Pagerless (codename) · version 9 · 22 October 2026</div>
+  <div class="kicker">Pagerless (codename) · version 9.1 · 22 October 2026</div>
   <h1>The human loop for <mark>software that agents run</mark></h1>
   <p class="lede">Add one package. Agents watch and fix your app; Pagerless pulls in a human only when it truly needs one, and makes that moment take seconds. Version 9 is execution-ready: build, local end to end, milestones, prod.</p>
   <nav class="toc2">
@@ -800,8 +800,10 @@ flowchart LR
     <tr class="new"><td class="w-id">P-2</td><td>Cloudflare account layout</td><td>Separate dev/staging/prod accounts</td><td><span class="pill p-warn">Existing shared account</span><span class="src">Mitigation: pl- prefix, separate scoped tokens per environment, Terraform only.</span></td></tr>
     <tr class="new"><td class="w-id">P-3</td><td>Where customer data lives</td><td>Global + EU option</td><td><span class="pill p-good">Global + EU jurisdiction option</span></td></tr>
     <tr class="new"><td class="w-id">P-4</td><td>Durable work engine</td><td>Workflows + outbox</td><td><span class="pill p-good">Cloudflare Workflows + outbox in AccountDO</span><span class="src">Recorded exception to the "async on Temporal" rule: same model, same platform.</span></td></tr>
-    <tr><td class="w-id">P-5</td><td>Where does CI run? (remote CodeBuild CI was torn down on 15 Oct)</td><td>GitHub-hosted Actions within free minutes, spending limit $0 · rebuild devtools CodeBuild on credits · local only</td><td><span class="pill p-good">GitHub-hosted, $0 limit</span> <span class="small">needs your decision</span></td></tr>
-    <tr><td class="w-id">P-6</td><td>Email provider for sign-in links and digests</td><td>Amazon SES (already used for the sentinel digest) · Resend · Cloudflare email</td><td><span class="pill p-good">SES</span> <span class="small">needs your decision</span></td></tr>
+    <tr class="new"><td class="w-id">P-5</td><td>Where does CI run?</td><td>GitHub-hosted, $0 limit</td><td><span class="pill p-warn">Local only: make ci before every merge</span><span class="src">Risk: nothing enforces it; laptop load returns with parallel agents. See Risks.</span></td></tr>
+    <tr class="new"><td class="w-id">P-6</td><td>Email provider</td><td>SES</td><td><span class="pill p-good">Resend</span> <span class="small">Mailpit locally</span></td></tr>
+    <tr class="new"><td class="w-id">P-1b</td><td>Company Apple account before iOS ships?</td><td>Yes, Grovio Labs Inc.</td><td><span class="pill p-warn">No: personal, transfer later</span><span class="src">Critical Alerts carry-over on transfer: unverified.</span></td></tr>
+    <tr class="new"><td class="w-id">D-10</td><td>How we build</td><td>Parallel agents per milestone</td><td><span class="pill p-good">Parallel agents per milestone, one PR each, review at milestone end</span></td></tr>
   </table></div>
 </section>
 
@@ -961,7 +963,7 @@ flowchart LR
   FCM["Google push"]
   TW["Customer's Twilio"]
   AI["Anthropic · TypeSafe Jev"]
-  M["Email provider (P-6)"]
+  M["Resend (P-6)"]
   W --> D --> F
   F --> APNs & FCM & TW & AI & M
   WD -.-> W
@@ -1006,6 +1008,7 @@ flowchart LR
     <li><b>Personal accounts (P-1).</b> Apple ties Critical Alerts and the app to the developer account. If moving to a company later needs a fresh Critical Alerts request or an app transfer, launch loses weeks. Unverified; cheapest fix is enrolling a company before the iOS app ships.</li>
     <li><b>Shared Cloudflare account (P-2).</b> A token or mistake in another product can reach Pagerless prod, and the reverse. Reduced by prefixes, scoped tokens and Terraform; not removed.</li>
     <li><b>Cloudflare-wide outages happen.</b> 18 Nov 2025 (~6 h, global) and 5 Dec 2025 (~25 min, ~28% of traffic). With D-5 and P-2, no Pagerless path survives one.<span class="src">blog.cloudflare.com/18-november-2025-outage; blog.cloudflare.com/5-december-2025-outage · high</span></li>
+    <li><b>Local-only CI (P-5).</b> Nothing stops a merge without <code>make ci</code>; parallel agents plus full CI on the laptop brought load to 37 on 14 cores before. Mitigation: a git pre-push hook runs <code>make ci</code>; milestone PRs merge only with its output pasted.</li>
     <li><b>Twilio can't be tested for free.</b> Test credentials place no call; real call + "press 1" tests need a paid number and a tunnel. Local runs use fake Twilio; one staging test per release uses a real number.</li>
     <li><b>25 hosts on day one (D-9).</b> Each connector is its own integration to build, test and keep working as host APIs change. Launch slips if any host lags; mitigated by shipping alerts for all 25 and fixes where verified.</li>
     <li><b>Durable Object home region outage.</b> Watchdog in another region pages directly; incident state rebuilt from the audit log.</li>
@@ -1138,10 +1141,10 @@ flowchart LR
       what: "Event, pattern, problem, action, policy, channel types (zod) + JSON Schema export.", why: "One contract for SDK, cloud, apps, MCP.", how: "zod; generated Swift/Kotlin types later.", done: "Used by ingest and SDK; breaking change fails CI.", ref: "" },
     { id: 21, s: "m0", st: "To do", size: "S", t: "infra/ Terraform skeleton",
       what: "pl- prefixed Workers, DO, Queues, Workflows, R2 buckets, DNS; state in R2; scoped tokens per environment.", why: "P-2 shared account needs strict naming and tokens.", how: "Cloudflare Terraform provider.", done: "terraform plan clean for staging.", ref: "Prod" },
-    { id: 22, s: "decide", st: "Needs your decision", size: "S", t: "P-5: where CI runs",
-      what: "GitHub-hosted Actions with $0 spending limit, or rebuild devtools CodeBuild.", why: "Remote CI was torn down 15 Oct.", how: "Pick in Decisions.", done: "make ci runs on every PR.", ref: "Decisions" },
-    { id: 23, s: "decide", st: "Needs your decision", size: "S", t: "P-6: email provider",
-      what: "SES, Resend or Cloudflare email for sign-in links and digests.", why: "Sign-in needs email.", how: "Pick in Decisions.", done: "Prod sends from the codename domain with DKIM.", ref: "Decisions" },
+    { id: 22, s: "decide", st: "Done", size: "S", t: "P-5: where CI runs (local only)",
+      what: "GitHub-hosted Actions with $0 spending limit, or rebuild devtools CodeBuild.", why: "Remote CI was torn down 15 Oct.", how: "Pick in Decisions.", done: "Decided: local only; pre-push hook runs make ci.", ref: "Decisions" },
+    { id: 23, s: "decide", st: "Done", size: "S", t: "P-6: email provider (Resend)",
+      what: "SES, Resend or Cloudflare email for sign-in links and digests.", why: "Sign-in needs email.", how: "Pick in Decisions.", done: "Decided: Resend in prod, Mailpit locally; DKIM on the codename domain.", ref: "Decisions" },
     { id: 24, s: "m2", st: "To do", size: "M", t: "Accounts and sign-in",
       what: "Email link, Google, GitHub; passkey enrolment; sessions; Maya/Sam roles.", why: "Screens 2 and 4 of the mock.", how: "cloud/api; Mailpit locally.", done: "Sign up, log in with passkey, invite Sam, locally.", ref: "Mock" },
     { id: 25, s: "m2", st: "To do", size: "L", t: "apps/web: marketing + dashboard",
