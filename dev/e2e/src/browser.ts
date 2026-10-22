@@ -19,22 +19,24 @@ export type WebSession = {
 /** cloud/api's session cookie (`__Host-` prefix: Secure, Path=/, no Domain). Chromium treats localhost as secure. */
 export const SESSION_COOKIE = "__Host-pl_session";
 
-export async function openWeb(sessionToken: string): Promise<WebSession> {
+/** `sessionToken` null: a signed-out browser (the sign-in tests start there). */
+export async function openWeb(sessionToken: string | null): Promise<WebSession> {
   const browser = await chromium.launch({ headless: process.env.E2E_HEADED !== "1" });
   const context = await browser.newContext({ baseURL: urls.web });
   // Host-only cookie for the web origin's host (CDP rejects a Secure cookie given as an http:// url).
   const host = new URL(urls.web).hostname;
-  await context.addCookies([
-    {
-      name: SESSION_COOKIE,
-      value: sessionToken,
-      domain: host,
-      path: "/",
-      secure: true,
-      httpOnly: true,
-      sameSite: "Lax",
-    },
-  ]);
+  if (sessionToken !== null)
+    await context.addCookies([
+      {
+        name: SESSION_COOKIE,
+        value: sessionToken,
+        domain: host,
+        path: "/",
+        secure: true,
+        httpOnly: true,
+        sameSite: "Lax",
+      },
+    ]);
   const page = await context.newPage();
   const cdp = await context.newCDPSession(page);
   await cdp.send("WebAuthn.enable", { enableUI: false });

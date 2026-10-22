@@ -95,7 +95,7 @@ export class PushBridge {
 }
 
 /** cloud/deliver's APNs payload keeps Pagerless fields under `pl`, beside `aps`. */
-function plField(p: PushRecord, key: "problemId" | "deepLink"): string | null {
+function plField(p: PushRecord, key: "problemId" | "deepLink" | "actionId"): string | null {
   const pl = p.payload.pl;
   if (typeof pl !== "object" || pl === null) return null;
   const v = (pl as Record<string, unknown>)[key];
@@ -103,6 +103,24 @@ function plField(p: PushRecord, key: "problemId" | "deepLink"): string | null {
 }
 export const pushProblemId = (p: PushRecord): string | null => plField(p, "problemId");
 export const pushDeepLink = (p: PushRecord): string | null => plField(p, "deepLink");
+export const pushActionId = (p: PushRecord): string | null => plField(p, "actionId");
+
+function aps(p: PushRecord): Record<string, unknown> {
+  const a = p.payload.aps;
+  return typeof a === "object" && a !== null ? (a as Record<string, unknown>) : {};
+}
+/** UNNotificationCategory id: PL_APPROVE (Approve / Take over) or PL_ALERT (I'm on it / Open). */
+export const pushCategory = (p: PushRecord): string | null => {
+  const c = aps(p).category;
+  return typeof c === "string" ? c : null;
+};
+/** The lock-screen text, title and body. */
+export const pushText = (p: PushRecord): { title: string; body: string } => {
+  const alert = aps(p).alert;
+  if (typeof alert === "string") return { title: "", body: alert };
+  const a = typeof alert === "object" && alert !== null ? (alert as Record<string, unknown>) : {};
+  return { title: typeof a.title === "string" ? a.title : "", body: typeof a.body === "string" ? a.body : "" };
+};
 
 // ---- sample-shop ----
 export const ShopStats = z.object({

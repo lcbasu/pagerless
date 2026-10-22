@@ -1,14 +1,18 @@
-import type { Action, Problem, WeekStats } from "@pagerless/schema";
+import type { Action, HomeView, Problem, WeekStats } from "@pagerless/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openWeb, type WebSession } from "../src/browser.js";
+import { browserAlertFailures, greetingFor, repeatedSentences, saysCouldNotConfirm } from "../src/checks.js";
 import type { Api } from "../src/clients/api.js";
 import {
   FakeHost,
   FakeTwilio,
   PushBridge,
   type PushRecord,
+  pushActionId,
+  pushCategory,
   pushDeepLink,
   pushProblemId,
+  pushText,
   Shop,
   type TwilioCall,
 } from "../src/clients/dev.js";
@@ -30,6 +34,7 @@ type Night = {
   api?: Api;
   sessionToken?: string;
   weeklyBefore?: WeekStats;
+  homeBefore?: HomeView;
   deployAt?: number;
   problem?: Problem;
   action?: Action;
@@ -119,6 +124,7 @@ describe("Maya's night", () => {
     expect(health.reporter, "the shop reports errors to Pagerless (restart it after a first seed)").not.toBe("off");
 
     night.weeklyBefore = await api.weekly();
+    night.homeBefore = await api.home();
   });
 
   it("2. deploy v2 with the payment bug and drive checkout traffic", async () => {
@@ -246,6 +252,49 @@ describe("Maya's night", () => {
     night.pagedAt = pagedAt;
   });
 
+  it("5b. while the undo waits for a yes, a push offers Approve for it (PL_APPROVE, pl.actionId, copy asks for a yes)", async () => {
+    // Walkthrough bug: pushes always used PL_ALERT ("I'm on it" / Open), so nobody could approve from
+    // the lock screen. Escalation keeps sending (Maya, then Sam); any push sent after the helper
+    // proposed the undo must carry it.
+    const problem = need(night.problem, "step 3");
+    const action = need(night.action, "step 4");
+    const ours = async () => (await bridge.pushes()).filter((p) => pushProblemId(p) === problem.id);
+    let approvePush: PushRecord | undefined;
+    try {
+      approvePush = await waitFor(
+        async () => (await ours()).find((p) => pushCategory(p) === "PL_APPROVE"),
+        (p) => p !== undefined,
+        { what: `a PL_APPROVE push for ${problem.id}`, timeoutMs: (timing.escalateStepS * 4 + 30) * 1000 },
+      );
+    } catch (e) {
+      const seen = (await ours()).map((p) => ({
+        category: pushCategory(p),
+        actionId: pushActionId(p),
+        ...pushText(p),
+      }));
+      throw new Error(
+        `${e instanceof Error ? e.message : String(e)}\npushes for this problem: ${JSON.stringify(seen)}`,
+      );
+    }
+    if (!approvePush) throw new Error("unreachable: waitFor returned no push");
+    expect(pushActionId(approvePush), "the push names the waiting undo").toBe(action.id);
+    const { body } = pushText(approvePush);
+    expect(body, "the copy asks for a yes").toMatch(/approv|yes|undo/i);
+    expect(body, "Approve pushes don't tell Maya to tap \"I'm on it\"").not.toMatch(/I'm on it|I’m on it/i);
+  });
+
+  it("5c. the call says each sentence once (no 'This is Pagerless. This is Pagerless.')", async () => {
+    const first = need(night.call, "step 5");
+    // fake-twilio fills `said` when it fetches the TwiML, a moment after the call is created.
+    const call = await waitFor(
+      async () => (await twilio.calls()).find((c) => c.sid === first.sid),
+      (c) => c !== undefined && c.said.length > 0,
+      { what: `the call ${first.sid} to speak`, timeoutMs: 20_000 },
+    );
+    const said = call?.said ?? [];
+    expect(repeatedSentences(said), JSON.stringify(said)).toEqual([]);
+  });
+
   it("6. Maya saves a passkey, approves the undo with it in the web app; a replayed proof is rejected", async () => {
     const api = need(night.api, "step 1");
     const web = need(night.web, "step 5");
@@ -339,6 +388,13 @@ describe("Maya's night", () => {
     traffic = null;
   });
 
+  it("7b. the timeline has no 'Couldn't reach Maya by browser alert' lines", async () => {
+    const api = need(night.api, "step 1");
+    const problem = need(night.problem, "step 3");
+    const { timeline } = await api.problem(problem.id);
+    expect(browserAlertFailures(timeline).map((t) => t.text)).toEqual([]);
+  });
+
   it("8a. the audit chain verifies (GET /v1/audit/verify)", async () => {
     const api = need(night.api, "step 1");
     need(night.problem, "step 3");
@@ -359,5 +415,115 @@ describe("Maya's night", () => {
     const spentS = need(night.spentMs, "step 6") / 1000;
     const human = after.humanSeconds - before.humanSeconds;
     expect(Math.abs(human - spentS), JSON.stringify({ human, spentS })).toBeLessThanOrEqual(1);
+
+    // The dashboard counts the same night the same way (GET /v1/home, same 7-day window).
+    const homeBefore = need(night.homeBefore, "step 1");
+    const home = await api.home();
+    expect(home.stats.needed - homeBefore.stats.needed, JSON.stringify({ homeBefore, home })).toBe(1);
+    expect(home.stats.fixed - homeBefore.stats.fixed, "an approved fix is not 'fixed by your helper'").toBe(0);
+    expect(home.stats.needed, "home and weekly agree").toBe(after.neededYou);
+    expect(home.stats.fixed).toBe(after.fixedByHelper);
+  });
+
+  it("8c. the home and weekly screens show those numbers, and the greeting doesn't say 'you haven't been needed'", async () => {
+    const api = need(night.api, "step 1");
+    const { page } = need(night.web, "step 5");
+    const home = await api.home();
+
+    await page.goto("/home");
+    const h1 = page.getByRole("heading", { level: 1 }).first();
+    await h1.waitFor({ timeout: 15_000 });
+    const hour = await page.evaluate(() => new Date().getHours());
+    expect(await h1.innerText(), "time-of-day greeting").toMatch(new RegExp(`^${greetingFor(hour)}`));
+
+    const stats = await page.getByRole("region", { name: "This week" }).innerText();
+    const shown = (label: RegExp) => Number(new RegExp(`(\\d+)\\s*${label.source}`, "i").exec(stats)?.[1] ?? NaN);
+    expect(shown(/needed you/), stats).toBe(home.stats.needed);
+    expect(shown(/fixed by your helper/), stats).toBe(home.stats.fixed);
+
+    const main = await page.locator("main").innerText();
+    if (home.stats.needed > 0) {
+      expect(main, "Maya was needed this week; the greeting must not say otherwise").not.toMatch(
+        /haven.?t been needed|not been needed/i,
+      );
+    }
+
+    await page.goto("/weekly");
+    await page
+      .getByText(/YOU WERE NEEDED/i)
+      .first()
+      .waitFor({ timeout: 15_000 });
+    const weekly = await page.locator("main").innerText();
+    expect(Number(/YOU WERE NEEDED\s+(\d+)/i.exec(weekly)?.[1] ?? NaN), weekly).toBe(home.stats.needed);
+    expect(Number(/HELPER FIXED\s+(\d+)/i.exec(weekly)?.[1] ?? NaN), weekly).toBe(home.stats.fixed);
+  });
+
+  it("9. a second bad update, approved, then no traffic: the problem is NOT resolved and the timeline says the fix couldn't be confirmed", async () => {
+    // Walkthrough bug #11: with no checkouts after the undo there are no errors either, and the verify
+    // step counted that as recovery. Zero traffic proves nothing; the problem has to stay open.
+    const api = need(night.api, "step 1");
+    const { page } = need(night.web, "step 5");
+    const first = need(night.problem, "step 3");
+    need(night.approvedAt, "step 6");
+
+    // Only v1 on the host, so the undo of v3 goes back to v1 (not to the buggy v2 from step 2).
+    await host.reset();
+    const dep = await host.deploy("v3", true);
+    const deployAt = Date.now();
+    expect(dep.live).toBe(true);
+    traffic = startTraffic(timing.trafficRate);
+
+    const opened = await waitFor(
+      async () =>
+        (await api.problems()).filter(
+          (p) => p.id !== first.id && p.openedAt >= deployAt - 2000 && isPaymentsProblem(p),
+        ),
+      (ps) => ps.length > 0,
+      { what: "a second payments problem to open after v3", timeoutMs: timing.problemOpenS * 1000 },
+    );
+    const problem = opened[0] as Problem;
+    const d = await waitFor(
+      () => api.problem(problem.id),
+      (v) => v.actions.some((a) => a.kind === "undo_update" && a.state === "awaiting_approval"),
+      { what: "an undo_update waiting for a yes on the second problem", timeoutMs: 60_000, intervalMs: 1000 },
+    );
+    const action = d.actions.find((a) => a.kind === "undo_update" && a.state === "awaiting_approval") as Action;
+
+    await page.goto(`/problems/${encodeURIComponent(problem.id)}`);
+    const approveRes = page.waitForResponse((r) =>
+      r.url().endsWith(`/v1/actions/${encodeURIComponent(action.id)}/approve`),
+    );
+    await page.getByRole("button", { name: "Yes, undo it" }).click();
+    const res = await approveRes;
+    expect(res.status(), await res.text()).toBe(200);
+
+    // Traffic stops the moment the fix is approved: nobody checks out after the undo.
+    await traffic.stop();
+    traffic = null;
+    await waitFor(
+      () => host.live(),
+      (l) => l.label === "v1" && !l.buggy,
+      { what: "fake-host production back on v1", timeoutMs: 60_000 },
+    );
+
+    const settled = await waitFor(
+      () => api.problem(problem.id),
+      (v) => v.problem.state === "resolved" || saysCouldNotConfirm(v.timeline),
+      {
+        what: "the verify step to finish (resolved or 'couldn't confirm')",
+        timeoutMs: (timing.verifyWindowS + 60) * 1000,
+        intervalMs: 1000,
+      },
+    );
+    const lines = settled.timeline.map((t) => t.text);
+    expect(settled.problem.state, `no traffic is not recovery; timeline: ${JSON.stringify(lines)}`).not.toBe(
+      "resolved",
+    );
+    expect(saysCouldNotConfirm(settled.timeline), JSON.stringify(lines)).toBe(true);
+    // And it stays that way (no late "resolved" once the window closes).
+    await new Promise((r) => setTimeout(r, 5000));
+    expect((await api.problem(problem.id)).problem.state).not.toBe("resolved");
+    // Close it as Maya would after checking by hand, so escalation stops and the next run starts clean.
+    await api.resolve(problem.id, "Closed by make e2e after the no-traffic check.");
   });
 });

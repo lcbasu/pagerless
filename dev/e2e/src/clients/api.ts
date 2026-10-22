@@ -1,4 +1,14 @@
-import { Action, Channel, Person, PolicyRule, Problem, ProblemView, TimelineItem, WeekStats } from "@pagerless/schema";
+import {
+  Action,
+  Channel,
+  HomeView,
+  Person,
+  PolicyRule,
+  Problem,
+  ProblemView,
+  TimelineItem,
+  WeekStats,
+} from "@pagerless/schema";
 import { z } from "zod";
 import { urls } from "../config.js";
 import { Http, type HttpFailure } from "../http.js";
@@ -97,6 +107,10 @@ export class Api {
   }
 
   // ---- report and audit ----
+  /** The dashboard's numbers (screen 6): this week's fixed / told / needed and today's fixed. */
+  home(): Promise<HomeView> {
+    return this.http.get("/v1/home", HomeView);
+  }
   async weekly(): Promise<WeekStats> {
     return (await this.http.get("/v1/report/weekly", z.object({ report: WeekStats }))).report;
   }

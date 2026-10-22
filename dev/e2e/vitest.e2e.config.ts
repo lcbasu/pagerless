@@ -6,7 +6,9 @@ import { defineConfig } from "vitest/config";
  */
 export default defineConfig({
   test: {
-    include: ["tests/maya.e2e.ts"],
+    // Sign-in first (fast, independent), then the night. Both run in one process, one file at a time.
+    include: ["tests/auth.e2e.ts", "tests/maya.e2e.ts"],
+    sequence: { shuffle: false },
     globalSetup: ["tests/global-setup.ts"],
     fileParallelism: false,
     retry: 0,
