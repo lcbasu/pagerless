@@ -3,6 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./dev-account": "./src/dev-account.ts"
+  },
   "description": "Twilio-compatible Calls API for local end to end: plays TwiML, a 'Press 1' page, signed <Gather> callbacks.",
   "scripts": {
     "start": "node --import tsx src/main.ts",

@@ -1,0 +1,23 @@
+{
+  "name": "@pagerless/seed",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Seeds Maya, Sam, Maya's Shop, Balanced rules, channels, the fake-host connection and the watchdog canary account through the local api.",
+  "scripts": {
+    "seed": "node --import tsx src/main.ts",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@pagerless/dev-kit": "workspace:*",
+    "@pagerless/fake-twilio": "workspace:*",
+    "@pagerless/schema": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
+  }
+}
