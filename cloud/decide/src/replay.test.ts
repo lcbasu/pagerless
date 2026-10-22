@@ -107,9 +107,19 @@ describe("factory", () => {
   });
 
   it("createDecide in default (replay) mode diagnoses Maya's night from bundled fixtures", async () => {
-    const { mode, helper } = createDecide({}, { meter: new MemoryMeter(10), log: { helper: () => {} } });
+    const { mode, helper } = createDecide(
+      {},
+      { meter: new MemoryMeter(10), timeZone: "UTC", log: { helper: () => {} } },
+    );
     expect(mode).toBe("replay");
     const d = await helper.diagnose(MAYA_DIAGNOSE_INPUT);
     expect(d.plan[0]?.title).toBe("Undo the 3:08 update");
+  });
+
+  it("createDecide with no time zone never shows a UTC clock time as if it were local", async () => {
+    const { helper } = createDecide({}, { meter: new MemoryMeter(10), log: { helper: () => {} } });
+    const d = await helper.diagnose(MAYA_DIAGNOSE_INPUT);
+    expect(d.plan[0]?.title).toBe("Undo the latest update");
+    expect(JSON.stringify(d)).not.toMatch(/\d:\d\d/);
   });
 });

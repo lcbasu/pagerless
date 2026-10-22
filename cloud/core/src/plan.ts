@@ -39,7 +39,8 @@ export type PlanContext = {
   problemTitle: string;
   /** Epoch ms the problem started (for hand-off text). */
   openedAt: number;
-  timeZone: string;
+  /** Null when no zone is known: times then name UTC ("8:30 AM UTC"). */
+  timeZone: string | null;
 };
 
 export type PlanResult = {
@@ -47,11 +48,15 @@ export type PlanResult = {
   guide: string | null;
 };
 
-export function clockTime(atMs: number, timeZone: string): string {
+/** "8:30 AM" in `timeZone`; "8:30 AM UTC" when the zone is unknown, so it never reads as local. */
+export function clockTime(atMs: number, timeZone: string | null): string {
+  const utc = () =>
+    `${new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" }).format(atMs)} UTC`;
+  if (!timeZone) return utc();
   try {
     return new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone }).format(atMs);
   } catch {
-    return new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" }).format(atMs);
+    return utc();
   }
 }
 
