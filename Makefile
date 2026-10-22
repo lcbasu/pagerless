@@ -57,7 +57,7 @@ publish-sdk-js:
 	pnpm --filter ./sdk/js typecheck
 	pnpm --filter ./sdk/js test
 	pnpm --filter ./sdk/js build
-	cd sdk/js && npm pack --dry-run
+	cd sdk/js && node scripts/leak-check.mjs
 	cd sdk/js && pnpm publish --access public --no-git-checks
 
 VERSION ?= v0.1.0

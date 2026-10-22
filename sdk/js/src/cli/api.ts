@@ -4,7 +4,7 @@ import {
   CliCapabilities,
   type CliReport,
   CliTokenPoll,
-} from "@pagerless/schema";
+} from "@pagerless/schema/cli";
 import { z } from "zod";
 
 /** The CLI's view of the Pagerless api. Every reply is checked with the shared schema before use. */

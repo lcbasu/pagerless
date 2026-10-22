@@ -18,7 +18,8 @@ const sdk: UserConfig = {
   target: "es2022",
   platform: "neutral",
   dts: { generator: "oxc" },
-  sourcemap: true,
+  // No source maps in the package: they would ship the commented source (leak check enforces it).
+  sourcemap: false,
   clean: true,
   treeshake: true,
   minify: true,
@@ -40,7 +41,8 @@ const cli: UserConfig = {
   clean: false,
   treeshake: true,
   minify: true,
-  deps: { neverBundle: [/^node:/], alwaysBundle: [/^zod/, /^@pagerless\/schema/] },
+  // Only the CLI contract (@pagerless/schema/cli) is bundled, never the rest of the schema package.
+  deps: { neverBundle: [/^node:/], alwaysBundle: [/^zod/, /^@pagerless\/schema\/cli$/] },
 };
 
 const config: UserConfig[] = defineConfig([sdk, cli]);

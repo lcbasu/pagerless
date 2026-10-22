@@ -1,5 +1,5 @@
 /**
- * Scrubbing runs inside the customer's app, before anything is queued or sent (Decision 10).
+ * Scrubbing runs inside the customer's app, before anything is queued or sent.
  * Rules are ordered: the most specific shapes (URL credentials, JWTs, known key formats) run first so
  * later, broader rules never see half a secret.
  */

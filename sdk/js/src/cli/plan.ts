@@ -1,4 +1,4 @@
-import type { CliCapabilities } from "@pagerless/schema";
+import type { CliCapabilities } from "@pagerless/schema/cli";
 import { type Change, changes, GO_MODULE, gitIgnores, ssmName } from "./codemod.js";
 import { alarmCount, type Detection, type Job, type Unit } from "./detect.js";
 import { unifiedDiff } from "./diff.js";

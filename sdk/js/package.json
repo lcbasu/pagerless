@@ -12,13 +12,7 @@
     "monitoring"
   ],
   "homepage": "https://pagerless.dev",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/lcbasu/pagerless.git",
-    "directory": "sdk/js"
-  },
   "license": "MIT",
-  "author": "Lokesh Basu",
   "type": "module",
   "sideEffects": [
     "./dist/auto.*",
@@ -26,6 +20,7 @@
   ],
   "files": [
     "dist",
+    "!dist/**/*.map",
     "bin",
     "README.md",
     "LICENSE"
@@ -128,7 +123,8 @@
     "build": "tsdown",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run",
-    "prepublishOnly": "pnpm run typecheck && pnpm run test && pnpm run build"
+    "prepublishOnly": "pnpm run typecheck && pnpm run test && pnpm run build",
+    "leak-check": "node scripts/leak-check.mjs"
   },
   "devDependencies": {
     "@pagerless/schema": "workspace:*",

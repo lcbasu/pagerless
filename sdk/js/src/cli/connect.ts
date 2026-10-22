@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { type CliCapabilities, type CliReport, connectedLine } from "@pagerless/schema";
+import { type CliCapabilities, type CliReport, connectedLine } from "@pagerless/schema/cli";
 import { SDK_VERSION } from "../version.js";
 import { type CliApi, CliApiError, cliApi, DEFAULT_API } from "./api.js";
 import { alarmCount, detect } from "./detect.js";
