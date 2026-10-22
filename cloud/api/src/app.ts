@@ -8,6 +8,7 @@ import { ACCOUNT_HEADER, API_TOKEN_PREFIX, type AppEnv, loadPrincipal } from "./
 import { b64url, sha256Hex } from "./crypto.js";
 import { type Deps, depsFromEnv, type Env } from "./env.js";
 import { ApiError, errorBody } from "./errors.js";
+import { assertCliScope, cli } from "./routes/cli.js";
 import { alerts, connections, home, hostHooks, secrets, settings, setup } from "./routes/dashboard.js";
 import { actions, problems, questions } from "./routes/problems.js";
 import { audit, me, plan, projects, report, signOut, tokens } from "./routes/projects.js";
@@ -74,6 +75,7 @@ export function createApp(opts: AppOptions = {}) {
   app.use("/v1/*", async (c, next) => {
     const principal = await loadPrincipal(c);
     c.set("principal", principal);
+    assertCliScope(c);
     // CSRF: a cookie-authenticated write must come from our own origins (SameSite=Lax is the first wall).
     if (principal?.kind === "user" && principal.via === "cookie" && UNSAFE.has(c.req.method)) {
       const origin = c.req.header("origin");
@@ -90,6 +92,7 @@ export function createApp(opts: AppOptions = {}) {
   app.route("/v1/auth/passkey", passkeyAuth);
   app.post("/v1/auth/sign-out", signOut);
   app.post("/v1/auth/logout", signOut);
+  app.route("/v1/cli", cli);
   app.route("/v1/me", me);
   app.route("/v1/problems", problems);
   app.route("/v1/actions", actions);

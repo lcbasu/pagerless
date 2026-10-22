@@ -1,4 +1,4 @@
-import { type AccountErrorCode, accountErrorCode } from "@pagerless/schema";
+import { type AccountErrorCode, accountErrorCode, CLI_TOKEN_PREFIX } from "@pagerless/schema";
 import type { Context } from "hono";
 import { getCookie } from "hono/cookie";
 import type { z } from "zod";
@@ -14,7 +14,9 @@ export const ACCOUNT_HEADER = "x-pagerless-account";
 
 export type Principal =
   | { kind: "user"; user: User; sessionHash: string; via: "cookie" | "bearer" }
-  | { kind: "token"; tokenId: string; accountId: string; name: string };
+  | { kind: "token"; tokenId: string; accountId: string; name: string }
+  /** `npx pagerless connect` after an owner approved it with their passkey: one account, connect routes only, 1 h. */
+  | { kind: "cli"; grantId: string; accountId: string; userId: string; repo: string | null };
 
 export type AccountCtx = {
   accountId: string;
@@ -38,6 +40,11 @@ export async function loadPrincipal(c: Ctx): Promise<Principal | null> {
     const t = await directory.resolveApiToken(await sha256Hex(bearer), now());
     if (!t) throw unauthorized("This API token is not valid or was revoked.");
     return { kind: "token", tokenId: t.id, accountId: t.accountId, name: t.name };
+  }
+  if (bearer?.startsWith(CLI_TOKEN_PREFIX)) {
+    const g = await directory.resolveCliToken(await sha256Hex(bearer), now());
+    if (!g) throw unauthorized("This terminal sign-in has expired. Run npx pagerless connect again.");
+    return { kind: "cli", grantId: g.grantId, accountId: g.accountId, userId: g.userId, repo: g.repo };
   }
   const raw = bearer ?? getCookie(c, SESSION_COOKIE) ?? null;
   if (!raw?.startsWith(SESSION_PREFIX)) return null;
@@ -67,6 +74,14 @@ export async function requireAccount(
   if (p.kind === "token") {
     if (opts.humanOnly || opts.ownerOnly) throw forbidden("This needs a person signed in, not an API token.");
     return { accountId: p.accountId, personId: null, role: "agent", actor: `agent:${p.tokenId}` };
+  }
+  if (p.kind === "cli") {
+    if (opts.humanOnly) throw forbidden("Do this from the Pagerless app, not the terminal.");
+    // The approving owner's own membership, re-read each time: a demoted owner's CLI loses owner rights.
+    const m = (await c.var.deps.directory.listMemberships(p.userId)).find((x) => x.accountId === p.accountId);
+    if (!m) throw forbidden("You are no longer a member of this account.");
+    if (opts.ownerOnly && m.role !== "owner") throw forbidden("Only the account owner can do this.");
+    return { accountId: m.accountId, personId: m.personId, role: m.role, actor: `cli:${p.grantId}` };
   }
   const memberships = await c.var.deps.directory.listMemberships(p.user.id);
   const wanted = c.req.header(ACCOUNT_HEADER);
