@@ -31,4 +31,8 @@ export class FakeNet {
   }
 }
 
-export const T0 = Date.UTC(2026, 9, 22, 3, 8, 0);
+/**
+ * Far in the future on purpose: Durable Object alarms run on the real clock, so an alarm armed from a
+ * fake clock that is already in the past fires on its own before the test can run it.
+ */
+export const T0 = Date.UTC(2099, 9, 22, 3, 8, 0);
