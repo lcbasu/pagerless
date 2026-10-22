@@ -10,6 +10,8 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { Action, Channel, Level, Person, Problem } from "../../../packages/schema/src/index.ts";
 import type { ApprovalChallenge, ApprovalProof, DeliveryResult } from "../../../packages/schema/src/index.ts";
+import { ApnsCategory, buildApnsPayload } from "../../../cloud/deliver/src/adapters/apns.ts";
+import { channel, request } from "../../../cloud/deliver/src/testkit.ts";
 
 const dir = join(import.meta.dirname, "../PagerlessKit/Tests/PagerlessKitTests/Fixtures");
 const load = (name: string): unknown => JSON.parse(readFileSync(join(dir, name), "utf8"));
@@ -84,4 +86,18 @@ describe("iOS fixtures match the zod contract", () => {
   });
 
   it("covers every Level the app maps", () => expect(Level.options).toEqual(["wake", "tell", "log"]));
+
+  it("apns-payload.json is exactly what cloud/deliver sends", () => {
+    const problemId = "prb_01JB2Y3Z4A5B6C7D8E9F0G1H2J";
+    const req = request(channel("push_ios", { deviceToken: "ab".repeat(32) }), {
+      problemId,
+      actionId: "act_01JB2Y3Z4A5B6C7D8E9F0G1H2N",
+      deepLink: `https://app.pagerless.dev/p/${problemId}`,
+    });
+    expect(buildApnsPayload(req, { critical: false })).toEqual(load("apns-payload.json"));
+  });
+
+  it("the app registers exactly the categories deliver uses", () => {
+    expect(Object.values(ApnsCategory).sort()).toEqual(["PL_ALERT", "PL_APPROVE"]);
+  });
 });

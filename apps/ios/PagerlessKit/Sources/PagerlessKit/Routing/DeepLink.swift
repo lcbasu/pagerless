@@ -4,10 +4,14 @@ import Foundation
 ///
 /// Accepted shapes (custom scheme for dev and the Simulator, universal links in prod):
 ///   pagerless://auth/verify?token=…        https://<appHost>/auth/verify?token=…
-///   pagerless://problems/prb_…             https://<appHost>/problems/prb_…
+///   pagerless://problems/prb_…             https://<appHost>/problems/prb_…   (cloud/flows)
+///   pagerless://p/prb_…?do=approve         https://<appHost>/p/prb_…?do=approve (deliver buttons)
+///
+/// `do=approve` opens the problem and starts Face ID (the passkey is the consent). Other `do`
+/// values only open the problem: a link alone never acts on the person's behalf.
 public enum DeepLink: Equatable, Sendable {
     case emailSignIn(token: String)
-    case problem(id: String)
+    case problem(id: String, approve: Bool)
 
     public static let scheme = "pagerless"
 
@@ -35,9 +39,10 @@ public enum DeepLink: Equatable, Sendable {
                   !token.isEmpty, token.count <= 512
             else { return nil }
             return .emailSignIn(token: token)
-        case let s where s.count == 2 && s[0] == "problems":
+        case let s where s.count == 2 && (s[0] == "problems" || s[0] == "p"):
             guard let id = NotificationRouter.validID(s[1], prefix: "prb") else { return nil }
-            return .problem(id: id)
+            let intent = components.queryItems?.first(where: { $0.name == "do" })?.value
+            return .problem(id: id, approve: intent == DeliveryButton.approve.rawValue)
         default:
             return nil
         }

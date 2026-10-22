@@ -32,14 +32,15 @@ public enum PushSetup {
             switch id {
             // A passkey needs the app on screen (and the phone unlocked) to show Face ID.
             case .approve: [.foreground, .authenticationRequired]
-            // Runs in the background, but never from a locked phone someone else is holding.
-            case .takeOver: [.authenticationRequired]
+            // Run in the background, but never from a locked phone someone else is holding.
+            case .takeOver, .ack: [.authenticationRequired]
             case .open: [.foreground]
             }
         let icon: UNNotificationActionIcon =
             switch id {
             case .approve: UNNotificationActionIcon(systemImageName: "faceid")
             case .takeOver: UNNotificationActionIcon(systemImageName: "hand.raised")
+            case .ack: UNNotificationActionIcon(systemImageName: "checkmark")
             case .open: UNNotificationActionIcon(systemImageName: "arrow.up.forward.app")
             }
         return UNNotificationAction(
@@ -53,12 +54,15 @@ public enum PushSetup {
     public static func registerBody(
         deviceToken: Data, sandbox: Bool, bundleId: String, settings: PushPermission
     ) -> RegisterDeviceBody {
+        // Keys match what cloud/deliver's APNs adapter reads from Channel.config.
         RegisterDeviceBody(
-            token: hexToken(deviceToken),
-            apnsEnv: sandbox ? "sandbox" : "production",
-            bundleId: bundleId,
-            critical: settings.critical,
-            timeSensitive: settings.timeSensitive,
+            config: [
+                "deviceToken": hexToken(deviceToken),
+                "apnsEnv": sandbox ? "sandbox" : "production",
+                "bundleId": bundleId,
+                "criticalAlerts": settings.critical ? "true" : "false",
+                "timeSensitive": settings.timeSensitive ? "true" : "false",
+            ],
             levels: [.wake, .tell])
     }
 }

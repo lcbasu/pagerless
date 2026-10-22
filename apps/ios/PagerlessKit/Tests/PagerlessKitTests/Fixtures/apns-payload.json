@@ -1,0 +1,22 @@
+{
+  "aps": {
+    "alert": {
+      "title": "Payments are failing",
+      "body": "4 in 10 people who try to pay see an error. It started after the 3:08 update."
+    },
+    "sound": "default",
+    "interruption-level": "time-sensitive",
+    "relevance-score": 1,
+    "category": "PL_APPROVE",
+    "thread-id": "prb_01JB2Y3Z4A5B6C7D8E9F0G1H2J",
+    "mutable-content": 1
+  },
+  "pl": {
+    "accountId": "acc_1",
+    "problemId": "prb_01JB2Y3Z4A5B6C7D8E9F0G1H2J",
+    "actionId": "act_01JB2Y3Z4A5B6C7D8E9F0G1H2N",
+    "level": "wake",
+    "deepLink": "https://app.pagerless.dev/p/prb_01JB2Y3Z4A5B6C7D8E9F0G1H2J",
+    "buttons": ["approve", "take_over"]
+  }
+}

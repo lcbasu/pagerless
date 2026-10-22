@@ -146,17 +146,19 @@ public struct ProblemDetail: Codable, Hashable, Sendable {
 public struct PeopleList: Codable, Sendable { public var people: [Person] }
 public struct ChannelList: Codable, Sendable { public var channels: [Channel] }
 
-/// Body for `POST /v1/channels/push-ios`: upsert this phone's push channel for the signed-in person.
+/// Body for `POST /v1/channels/push-ios`: upsert this phone's push channel for the signed-in
+/// person (matched server-side by deviceToken). `config` becomes `Channel.config` verbatim:
+/// deviceToken (hex), apnsEnv ("sandbox" | "production"), bundleId, criticalAlerts and
+/// timeSensitive ("true" | "false", what the person allowed on this phone).
 public struct RegisterDeviceBody: Codable, Hashable, Sendable {
-    /// Hex APNs device token.
-    public var token: String
-    /// "sandbox" for development builds, "production" otherwise.
-    public var apnsEnv: String
-    public var bundleId: String
-    /// Whether the user allowed Critical Alerts on this phone.
-    public var critical: Bool
-    public var timeSensitive: Bool
+    public var kind: ChannelKind = .pushIOS
+    public var config: [String: String]
     public var levels: [Level]
+
+    public init(config: [String: String], levels: [Level]) {
+        self.config = config
+        self.levels = levels
+    }
 }
 
 public struct EmptyBody: Codable, Sendable { public init() {} }
