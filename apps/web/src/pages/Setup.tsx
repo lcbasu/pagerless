@@ -195,20 +195,23 @@ export function SetupConnect() {
       title="Connect your app"
       pager={connectPager({ online, name: status?.service ?? project?.name ?? null })}
     >
-      <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
-        <legend className="sr-only">How do you want to connect?</legend>
-        <div className="picks">
-          {choices.map((c) => (
-            // Each card is a region the person can work in; clicking anywhere marks it as their choice.
-            // biome-ignore lint/a11y/noStaticElementInteractions: the inner buttons carry keyboard access.
-            // biome-ignore lint/a11y/useKeyWithClickEvents: same as above.
-            <div key={c.id} className={`box pick${how === c.id ? " on" : ""}`} onClick={() => setHow(c.id)}>
-              <b>{c.title}</b>
-              {c.body}
-            </div>
-          ))}
-        </div>
-      </fieldset>
+      {/* Once the app is found, the ways to connect are done with: only the confirmation and Next remain (bug 10). */}
+      {!online && (
+        <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
+          <legend className="sr-only">How do you want to connect?</legend>
+          <div className="picks">
+            {choices.map((c) => (
+              // Each card is a region the person can work in; clicking anywhere marks it as their choice.
+              // biome-ignore lint/a11y/noStaticElementInteractions: the inner buttons carry keyboard access.
+              // biome-ignore lint/a11y/useKeyWithClickEvents: same as above.
+              <div key={c.id} className={`box pick${how === c.id ? " on" : ""}`} onClick={() => setHow(c.id)}>
+                <b>{c.title}</b>
+                {c.body}
+              </div>
+            ))}
+          </div>
+        </fieldset>
+      )}
 
       <div className="live">
         <div>

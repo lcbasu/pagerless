@@ -15,8 +15,15 @@ describe("setup step 1: connect", () => {
     expect(await screen.findByText("MAYAS-SHOP IS ONLINE", { selector: ".sr-only" })).toBeInTheDocument();
     expect(screen.getByText(/Found: checkout, product pages, payments \(Stripe\), emails/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next" })).toBeEnabled();
+    // 10: found means done: the three ways to connect go away.
+    expect(screen.queryByText("Ask your AI to do it")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Connect Vercel" })).not.toBeInTheDocument();
+    expect(deps.copy).not.toHaveBeenCalled();
+  });
 
-    await userEvent.click(screen.getAllByRole("button", { name: "Copy" })[0] as HTMLElement);
+  it("copies the ask-your-AI prompt while waiting", async () => {
+    const { deps } = renderApp("/setup", { mock: { onlineAfterPolls: 1000 } });
+    await userEvent.click((await screen.findAllByRole("button", { name: "Copy" }))[0] as HTMLElement);
     expect(deps.copy).toHaveBeenCalledWith(aiPrompt("pl_live_8f2c4e7d1b9a0c3e5f6a7b8c9d0e1a91"));
     expect(await screen.findByText("Copied. Paste it into your AI.")).toBeInTheDocument();
   });
