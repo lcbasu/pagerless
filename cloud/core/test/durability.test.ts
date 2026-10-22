@@ -7,6 +7,7 @@ import {
 } from "cloudflare:test";
 import { accountErrorCode, type Problem, WorkflowIds } from "@pagerless/schema";
 import { describe, expect, it } from "vitest";
+import type { WorkflowStarter } from "../src/account.js";
 import worker from "../src/index.js";
 import { consume } from "../src/queue.js";
 import { event, inDO, maya, msg, type Started, stub, T0, uid } from "./fixtures.js";
@@ -87,7 +88,7 @@ describe("outbox", () => {
     const clock = { t: T0 };
     const started: Started = [];
     let fail = true;
-    const flaky = async (binding: "ESCALATE" | "FIX", id: string, params: Record<string, string>) => {
+    const flaky: WorkflowStarter = async (binding, id, params) => {
       if (fail) throw new Error("workflows unavailable");
       started.push({ binding, id, params });
     };
@@ -114,6 +115,39 @@ describe("outbox", () => {
     expect(await runDurableObjectAlarm(stub(acc))).toBe(true);
     expect(started.map((s) => s.binding)).toEqual(["ESCALATE"]);
     expect(started[0]?.id).toMatch(/^esc_prb_/);
+  });
+
+  it("the alarm starts the weekly digest and the daily channel check with WorkflowIds", async () => {
+    const acc = uid("acc");
+    const clock = { t: T0 };
+    const started: Started = [];
+    await inDO(
+      acc,
+      async (o) => {
+        await o.upsertPerson(maya);
+        await o.upsertChannel({
+          id: "chn_web",
+          kind: "web",
+          personId: "per_maya",
+          config: {},
+          levels: ["wake", "tell"],
+          lastTestAt: null,
+          lastTestOk: null,
+        });
+        await o.alarm(); // first run only schedules
+      },
+      { clock, started },
+    );
+    expect(started).toHaveLength(0);
+    clock.t = T0 + 8 * 86_400_000;
+    await inDO(acc, (o) => o.alarm(), { clock, started });
+    const day = Math.floor(clock.t / 86_400_000) * 86_400_000;
+    expect(started).toEqual([
+      { binding: "DIGEST", id: WorkflowIds.digest(acc, day), params: { accountId: acc, weekEndMs: day } },
+      { binding: "CHANNEL_CHECK", id: WorkflowIds.channelCheck(acc, day), params: { accountId: acc } },
+    ]);
+    await inDO(acc, (o) => o.alarm(), { clock, started });
+    expect(started).toHaveLength(2);
   });
 
   it("the default starter is idempotent: starting the same Workflow id twice is fine", async () => {

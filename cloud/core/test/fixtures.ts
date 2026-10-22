@@ -14,7 +14,7 @@ export function stub(accountId: string) {
   return env.ACCOUNT.get(env.ACCOUNT.idFromName(accountId));
 }
 
-export type Started = Array<{ binding: string; id: string; params: Record<string, string> }>;
+export type Started = Array<{ binding: string; id: string; params: Record<string, string | number> }>;
 
 /**
  * Runs `fn` inside the account's DO with a fixed clock and a recording workflow starter.

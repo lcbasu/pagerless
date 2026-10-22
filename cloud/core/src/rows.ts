@@ -103,7 +103,7 @@ export function toQuestion(r: QuestionRow): HumanQuestion {
   };
 }
 
-export type OutboxKind = "escalate" | "fix" | "decide" | "diagnose" | "question";
+export type OutboxKind = "escalate" | "fix" | "decide" | "diagnose" | "question" | "digest" | "channel_check";
 
 export type OutboxRow = {
   id: number;

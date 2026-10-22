@@ -26,7 +26,8 @@
   "workflows": [
     { "binding": "ESCALATE", "name": "pl-escalate", "class_name": "EscalateWorkflow" },
     { "binding": "FIX", "name": "pl-fix", "class_name": "FixWorkflow" },
-    { "binding": "DIGEST", "name": "pl-digest", "class_name": "DigestWorkflow" }
+    { "binding": "DIGEST", "name": "pl-digest", "class_name": "DigestWorkflow" },
+    { "binding": "CHANNEL_CHECK", "name": "pl-channel-check", "class_name": "ChannelCheckWorkflow" }
   ],
   "services": [{ "binding": "DELIVER", "service": "pl-deliver" }],
   // Secrets (wrangler secret put / .dev.vars): SECRETS_MASTER_KEY (32 bytes base64), ANTHROPIC_API_KEY,
@@ -58,7 +59,8 @@
       "workflows": [
         { "binding": "ESCALATE", "name": "pl-staging-escalate", "class_name": "EscalateWorkflow" },
         { "binding": "FIX", "name": "pl-staging-fix", "class_name": "FixWorkflow" },
-        { "binding": "DIGEST", "name": "pl-staging-digest", "class_name": "DigestWorkflow" }
+        { "binding": "DIGEST", "name": "pl-staging-digest", "class_name": "DigestWorkflow" },
+        { "binding": "CHANNEL_CHECK", "name": "pl-staging-channel-check", "class_name": "ChannelCheckWorkflow" }
       ],
       "services": [{ "binding": "DELIVER", "service": "pl-staging-deliver" }],
       "vars": {
@@ -89,7 +91,8 @@
       "workflows": [
         { "binding": "ESCALATE", "name": "pl-prod-escalate", "class_name": "EscalateWorkflow" },
         { "binding": "FIX", "name": "pl-prod-fix", "class_name": "FixWorkflow" },
-        { "binding": "DIGEST", "name": "pl-prod-digest", "class_name": "DigestWorkflow" }
+        { "binding": "DIGEST", "name": "pl-prod-digest", "class_name": "DigestWorkflow" },
+        { "binding": "CHANNEL_CHECK", "name": "pl-prod-channel-check", "class_name": "ChannelCheckWorkflow" }
       ],
       "services": [{ "binding": "DELIVER", "service": "pl-prod-deliver" }],
       "vars": {

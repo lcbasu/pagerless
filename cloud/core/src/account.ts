@@ -117,11 +117,13 @@ const ACTION_TRANSITIONS: Record<ActionState, readonly ActionState[]> = {
   reverted: [],
 };
 
+export type WorkflowBinding = "ESCALATE" | "FIX" | "DIGEST" | "CHANNEL_CHECK";
+
 /** Starts a Workflow instance; resolves when it exists (created now or earlier). */
 export type WorkflowStarter = (
-  binding: "ESCALATE" | "FIX",
+  binding: WorkflowBinding,
   id: string,
-  params: Record<string, string>,
+  params: Record<string, string | number>,
 ) => Promise<void>;
 
 /** Backoff for undispatched outbox rows: 1 s, 2 s, 4 s … capped at 5 minutes. */
@@ -301,8 +303,9 @@ export class AccountDO
     this.enqueue("escalate", problemId, id, { problemId });
   }
 
-  private async startWorkflowDefault(binding: "ESCALATE" | "FIX", id: string, params: Record<string, string>) {
-    const wf = binding === "ESCALATE" ? this.env.ESCALATE : this.env.FIX;
+  private async startWorkflowDefault(binding: WorkflowBinding, id: string, params: Record<string, string | number>) {
+    const wf: Workflow<unknown> | undefined = this.env[binding];
+    if (!wf) throw new Error(`${binding} binding missing; will retry`);
     try {
       await wf.create({ id, params: params as never });
     } catch (err) {
@@ -773,6 +776,13 @@ export class AccountDO
         return this.deliverQuestion(row.ref);
       case "diagnose":
         return this.runDiagnose(row.ref);
+      case "digest":
+        return this.startWorkflow("DIGEST", row.workflow_id ?? row.ref, {
+          accountId: this.accountId(),
+          weekEndMs: Number(payload.weekEndMs),
+        });
+      case "channel_check":
+        return this.startWorkflow("CHANNEL_CHECK", row.workflow_id ?? row.ref, { accountId: this.accountId() });
     }
   }
 
@@ -941,6 +951,10 @@ export class AccountDO
       this.setMeta("next_maintenance_at", String(maint));
     }
     candidates.push(maint);
+    for (const k of ["next_digest_at", "next_channel_check_at"]) {
+      const t = Number(this.meta(k) ?? 0);
+      if (t) candidates.push(t);
+    }
     const next = Math.max(now, Math.min(...candidates));
     const current = await this.ctx.storage.getAlarm();
     if (current === null || current > next || current < now) await this.ctx.storage.setAlarm(next);
@@ -949,6 +963,7 @@ export class AccountDO
   override async alarm(): Promise<void> {
     await this.drainOutbox();
     this.checkSilent();
+    this.scheduleRecurring();
     await this.drainOutbox();
     const now = this.now();
     if (now >= Number(this.meta("next_maintenance_at") ?? 0)) {
@@ -962,6 +977,36 @@ export class AccountDO
       }
     }
     await this.scheduleAlarm();
+  }
+
+  /**
+   * Weekly digest and daily channel check, as outbox rows (so a failed start retries) with the
+   * deterministic ids from WorkflowIds. Only for accounts that have people / channels.
+   */
+  scheduleRecurring(): void {
+    const now = this.now();
+    const day = Math.floor(now / DAY_MS) * DAY_MS;
+    if (!this.meta("account_id") && !this.ctx.id.name) return;
+    this.tx(() => {
+      const hasPeople = (this.first<{ n: number }>("SELECT COUNT(*) AS n FROM people")?.n ?? 0) > 0;
+      const hasChannels = (this.first<{ n: number }>("SELECT COUNT(*) AS n FROM channels")?.n ?? 0) > 0;
+      const digestAt = Number(this.meta("next_digest_at") ?? 0);
+      if (hasPeople && now >= digestAt) {
+        if (digestAt) {
+          const id = WorkflowIds.digest(this.accountId(), day);
+          this.enqueue("digest", id, id, { weekEndMs: String(day) });
+        }
+        this.setMeta("next_digest_at", String(day + 7 * DAY_MS));
+      }
+      const checkAt = Number(this.meta("next_channel_check_at") ?? 0);
+      if (hasChannels && now >= checkAt) {
+        if (checkAt) {
+          const id = WorkflowIds.channelCheck(this.accountId(), day);
+          this.enqueue("channel_check", id, id, {});
+        }
+        this.setMeta("next_channel_check_at", String(day + DAY_MS));
+      }
+    });
   }
 
   /** Opens app_silent for services with an armed (steady) heartbeat cadence that went quiet. */

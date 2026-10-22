@@ -1,4 +1,11 @@
-import type { DeliverApi, DigestParams, EscalateParams, FixParams, QueueMessage } from "@pagerless/schema";
+import type {
+  ChannelCheckParams,
+  DeliverApi,
+  DigestParams,
+  EscalateParams,
+  FixParams,
+  QueueMessage,
+} from "@pagerless/schema";
 import type { AccountDO } from "./account.js";
 
 /** Bindings for pl-core. Names match `Bindings` in @pagerless/schema and wrangler.jsonc. */
@@ -7,6 +14,7 @@ export interface Env {
   ESCALATE: Workflow<EscalateParams>;
   FIX: Workflow<FixParams>;
   DIGEST?: Workflow<DigestParams>;
+  CHANNEL_CHECK?: Workflow<ChannelCheckParams>;
   /** pl-audit bucket: nightly JSONL copies of each account's audit chain. */
   AUDIT: R2Bucket;
   /** pl-deliver: used for agent questions (askHuman). Optional so core runs without it locally. */
