@@ -12,6 +12,7 @@ import {
   CliReportView,
   FeedItem as FeedItemSchema,
   HomeView,
+  HookSource,
   MeView,
   Person,
   PlanView,
@@ -47,6 +48,8 @@ import { z } from "zod";
  *   GET  /v1/projects/:id/status             → ProjectStatus
  *   GET  /v1/projects/:id/checkins           → { checkins } (scheduled jobs)
  *   PUT  /v1/projects/:id/checkins/:slug     CheckInEdit → { checkin } (owner only)
+ *   POST /v1/projects/:id/keys               → { key, id } (owner only; key shown once)
+ *   PUT  /v1/projects/:id/keys/:keyId/hook-secrets/:tool  { secret } → { source, saved } (owner only)
  *   GET  /v1/problems?state=                 → { problems }
  *   GET  /v1/problems/:id                    → ProblemView
  *   POST /v1/problems/:id/ack                → { problem }
@@ -208,6 +211,17 @@ export function createApi({ fetch: doFetch, base = "" }: ApiOptions) {
         z.object({ checkin: CheckInView }),
         CheckInEdit.parse(edit),
       ).then((r) => r.checkin),
+    /** A new ingest key for an app; the raw key is returned once. */
+    createKey: (projectId: string) =>
+      call("POST", `/v1/projects/${enc(projectId)}/keys`, z.object({ key: z.string().min(8), id: z.string() }), {}),
+    /** Saves a tool's webhook signing secret on a key (write-only). */
+    saveHookSecret: (projectId: string, keyId: string, source: HookSource, secret: string) =>
+      call(
+        "PUT",
+        `/v1/projects/${enc(projectId)}/keys/${enc(keyId)}/hook-secrets/${enc(source)}`,
+        z.object({ source: HookSource, saved: z.boolean() }),
+        { secret },
+      ),
     hostConnectUrl: (host: string, projectId: string) =>
       `${base}/v1/connections/${enc(host)}/start?project=${enc(projectId)}`,
 
