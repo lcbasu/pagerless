@@ -79,14 +79,15 @@ export function decidedText(d: Decision): string {
 }
 
 /** Plain words for an action reaching `state`; null for states with no entry of their own. */
-export function actionStateText(state: ActionState, title: string): string | null {
+export function actionStateText(state: ActionState, title: string, result?: { ok: boolean } | null): string | null {
   switch (state) {
     case "running":
       return `Started: ${title}`;
     case "verifying":
       return `Done: ${title}. Watching the errors`;
     case "done":
-      return `Verified: ${title} worked`;
+      // ok:false on done: the change was made but verify could not confirm it (no traffic, #11).
+      return result?.ok === false ? `Done: ${title}. Couldn't confirm it worked` : `Verified: ${title} worked`;
     case "failed":
       return `Didn't work: ${title}`;
     case "reverted":

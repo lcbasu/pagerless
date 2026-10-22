@@ -1,5 +1,5 @@
 import { env, introspectWorkflow, introspectWorkflowInstance } from "cloudflare:test";
-import { WorkflowIds } from "@pagerless/schema";
+import { Timing, WorkflowIds } from "@pagerless/schema";
 import { describe, expect, it } from "vitest";
 import { release } from "../src/env.js";
 import type { EscalateResult, FixResult } from "../src/index.js";
@@ -38,6 +38,82 @@ describe("FixWorkflow", () => {
     expect(st.problem.summary).toContain('Undo the 3:08 update: worked. Went back to "3:01 update".');
     expect(st.reopened).toEqual([]);
     expect((await hostState(a.target?.resource ?? "")).calls).toEqual(["undo:v1"]);
+  });
+
+  it("#11: no traffic since the fix: not resolved; reopened and a human is told (not paged)", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const act = uid("act");
+    await seed(acc, {
+      problem: problem(prb, "wake", "acked"),
+      ...team(),
+      action: action(act, prb),
+      script: { rates: [0], traffic: [{ requests: 0 }] },
+    });
+    await using escalations = await introspectWorkflow(env.ESCALATE);
+    await escalations.modifyAll(async (m) => {
+      await m.disableSleeps();
+    });
+
+    const out = await runFix(acc, prb, act);
+
+    expect(out.outcome).toBe("unconfirmed");
+    // Kept watching up to the max window before giving up.
+    expect(out.rates).toHaveLength(Timing.verifyPolls * Timing.verifyMaxWindows);
+    const st = await account(acc).state();
+    expect(st.resolved).toEqual([]);
+    expect(st.problem.state).not.toBe("resolved");
+    expect(st.actionStates).toEqual(["running", "verifying", "done"]);
+    expect(st.action?.result?.ok).toBe(false);
+    expect(st.action?.result?.detail).toContain("Couldn't confirm: no traffic since the fix.");
+    expect(st.reopened).toHaveLength(1);
+
+    const [esc] = await escalations.get();
+    if (!esc) throw new Error("expected a tell-level Escalate run");
+    await esc.waitForStatus("complete");
+    expect(((await esc.getOutput()) as EscalateResult).outcome).toBe("told");
+    const sent = (await account(acc).state()).deliveries;
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.every((d) => d.level === "tell" && d.kind !== "call")).toBe(true);
+    expect(sent[0]?.body).toContain("Couldn't confirm: no traffic since the fix.");
+  });
+
+  it("#11: traffic with no errors: resolved, even when the traffic only comes after the first window", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const act = uid("act");
+    await seed(acc, {
+      problem: problem(prb, "wake", "acked"),
+      ...team(),
+      action: action(act, prb),
+      script: {
+        rates: [0],
+        traffic: [{ requests: 0 }, { requests: 0 }, { requests: 0 }, { requests: 0 }, { requests: 6 }],
+      },
+    });
+
+    const out = await runFix(acc, prb, act);
+
+    expect(out.outcome).toBe("done");
+    expect(out.rates).toHaveLength(5);
+    const st = await account(acc).state();
+    expect(st.problem.state).toBe("resolved");
+    expect(st.reopened).toEqual([]);
+  });
+
+  it("#11: an app that sends no request metrics: heartbeats since the fix are the evidence", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const act = uid("act");
+    await seed(acc, {
+      problem: problem(prb, "wake", "acked"),
+      ...team(),
+      action: action(act, prb),
+      script: { rates: [0], traffic: [{ requests: 0, heartbeats: 1 }], requestMetrics: false },
+    });
+    const out = await runFix(acc, prb, act);
+    expect(out.outcome).toBe("done");
+    expect(out.rates).toHaveLength(Timing.verifyPolls);
   });
 
   it("verify fails after an undo: keeps the undo (never re-deploys the bad update), fails it, reopens and escalates", async () => {

@@ -1886,7 +1886,7 @@ export class AccountDO
         to: state,
         ...(cleanResult ? { ok: cleanResult.ok } : {}),
       });
-      const text = actionStateText(state, row.title);
+      const text = actionStateText(state, row.title, cleanResult);
       if (text) this.event_(row.problem_id, `action.${state}`, text, { hot: HOT_ACTION_STATES.has(state) });
       return toAction(this.actionRow(actionId));
     });

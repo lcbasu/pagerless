@@ -17,6 +17,7 @@ import {
   rollCounter,
   windowCount,
 } from "./signals.js";
+import { actionStateText } from "./timeline.js";
 
 const e = (over = {}) => ({
   v: 1 as const,
@@ -171,5 +172,15 @@ describe("crash_loop signals", () => {
   it("wakes at 3 restarts in the window", () => {
     expect(crashLoopOverThreshold(2)).toBe(false);
     expect(crashLoopOverThreshold(3)).toBe(true);
+  });
+});
+
+describe("actionStateText", () => {
+  it("#11: a fix done but not confirmed (no traffic) never says it worked", () => {
+    expect(actionStateText("done", "Undo the 3:08 update", { ok: false })).toBe(
+      "Done: Undo the 3:08 update. Couldn't confirm it worked",
+    );
+    expect(actionStateText("done", "Undo the 3:08 update", { ok: true })).toBe("Verified: Undo the 3:08 update worked");
+    expect(actionStateText("done", "Undo the 3:08 update")).toBe("Verified: Undo the 3:08 update worked");
   });
 });

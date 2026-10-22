@@ -94,8 +94,12 @@ export async function runEscalate(
   });
   if (isHandled(loaded.problem)) return { outcome: "handled", sends };
   // Safe: isHandled(null) is true, so problem is non-null here.
-  const problem = loaded.problem as ProblemView;
+  const loadedProblem = loaded.problem as ProblemView;
+  // Fix asks for "tell" when it couldn't confirm a fix (#11): a person should know, not be woken.
+  const forcedTell = event.payload.level === "tell";
+  const problem: ProblemView = forcedTell ? { ...loadedProblem, level: "tell" } : loadedProblem;
   if (problem.level === "log") return { outcome: "logged", sends };
+  const note = typeof event.payload.note === "string" ? event.payload.note.trim().slice(0, 1000) : "";
 
   const people = escalationOrder(loaded.people);
   if (people.length === 0) return { outcome: "no_people", sends };
@@ -187,7 +191,8 @@ export async function runEscalate(
     } catch (e) {
       console.error(JSON.stringify({ msg: "alert settings unavailable; no quiet hours", error: errorText(e) }));
     }
-    return runTell(problem, people, loaded.channels, quiet, step, deps, check, sendAll, sends);
+    const msg = note ? { title: problem.title, body: note } : messages.tell(problem);
+    return runTell(msg, people, loaded.channels, quiet, step, deps, check, sendAll, sends);
   }
 
   // Wake: for each person in order, push, wait, call, wait, then the next person.
@@ -219,7 +224,7 @@ export async function runEscalate(
 }
 
 async function runTell(
-  problem: ProblemView,
+  msg: Message,
   people: Person[],
   channels: Channel[],
   quiet: QuietHours | null,
@@ -229,7 +234,6 @@ async function runTell(
   sendAll: (name: string, person: Person, chans: Channel[], msg: Message, level: Level) => Promise<boolean>,
   sends: SendRecord[],
 ): Promise<EscalateResult> {
-  const msg = messages.tell(problem);
   for (const [i, person] of people.entries()) {
     const chans = channelsFor(channels, person, "tell", { includeShared: i === 0, calls: false });
     if (chans.length === 0) continue;

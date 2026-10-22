@@ -85,7 +85,9 @@ export type FixOutcome =
   | "failed"
   | "not_supported"
   /** The fix ran but the errors continued: the change stays live and a person is woken. */
-  | "failed_verify";
+  | "failed_verify"
+  /** No errors, but no traffic either, up to the max window: not resolved; a person is told, not paged. */
+  | "unconfirmed";
 
 export type FixResult = { outcome: FixOutcome; detail: string; rates: number[] };
 
@@ -153,6 +155,20 @@ export function pickUndoTarget(
   const to = older[0];
   return to ? { from: live, to } : { error: "There is no earlier update to go back to." };
 }
+
+/** Traffic since the errors last stopped, summed over verify slices. */
+export type VerifyEvidence = { requests: number; heartbeats: number; requestMetrics: boolean };
+
+/**
+ * Enough traffic to believe "no errors" means "fixed" (#11): successful requests when the app sends
+ * request metrics, else heartbeats (the only traffic signal it has).
+ */
+export function enoughTraffic(e: VerifyEvidence): boolean {
+  if (e.requests >= Timing.verifyMinRequests) return true;
+  return !e.requestMetrics && e.heartbeats >= Timing.verifyMinHeartbeats;
+}
+
+export const NO_TRAFFIC = "Couldn't confirm: no traffic since the fix.";
 
 export function capacityFactor(a: ActionView): number {
   const f = a.factor ?? DEFAULT_FACTOR;
@@ -228,8 +244,11 @@ export async function runFix(
       return state;
     });
 
-  /** Back to "open" and a fresh Escalate run: a fix that didn't work must reach a human. */
-  const escalate = async (reason: string) => {
+  /**
+   * Back to "open" and a fresh Escalate run: a fix that didn't work must reach a human. `tell`: the
+   * fix couldn't be confirmed, so the person is told (tell level), not paged.
+   */
+  const escalate = async (reason: string, tell?: { level: "tell"; note: string }) => {
     await step.do("escalate:reopen", WRITE, async () => {
       await account().reopen(problemId, "helper", reason);
       return true;
@@ -238,7 +257,7 @@ export async function runFix(
       if (!env.ESCALATE) throw new Error("ESCALATE binding missing: cannot restart escalation");
       const id = WorkflowIds.escalateAfterFix(problemId, actionId);
       try {
-        release(await env.ESCALATE.create({ id, params: { accountId, problemId } }));
+        release(await env.ESCALATE.create({ id, params: { accountId, problemId, ...(tell ?? {}) } }));
       } catch (e) {
         // Already started by an earlier attempt of this step: that's the idempotent case.
         release(
@@ -297,21 +316,45 @@ export async function runFix(
 
   if (verdict === "run") await setState("verifying");
 
-  // Verify: watch the error rate across the window; recovered when the last slice is clean.
+  // Verify: watch errors and traffic across the window. Recovered when the last slice is clean AND
+  // there was traffic to prove it (#11). With no errors but no traffic, keep watching up to
+  // verifyMaxWindows windows, then say so plainly instead of calling it fixed.
   const windowS = verifyWindowS(env);
   const polls = Math.max(1, Timing.verifyPolls);
+  const maxPolls = polls * Math.max(1, Timing.verifyMaxWindows);
   const sliceS = Math.max(1, Math.round(windowS / polls));
-  for (let k = 1; k <= polls; k++) {
+  let evidence: VerifyEvidence = { requests: 0, heartbeats: 0, requestMetrics: false };
+  let lastCount = 0;
+  for (let k = 1; k <= maxPolls; k++) {
     await step.sleep(`verify:wait:${k}`, sliceS * 1000);
-    const count = await step.do(`verify:rate:${k}`, READ, async () => {
-      const r = await account().getProblemRate(problemId, sliceS);
-      return r.count;
+    const t = await step.do(`verify:traffic:${k}`, READ, async () => {
+      const r = await account().getProblemTraffic(problemId, sliceS);
+      return { errors: r.errors, requests: r.requests, heartbeats: r.heartbeats, requestMetrics: r.requestMetrics };
     });
-    rates.push(count);
+    rates.push(t.errors);
+    lastCount = t.errors;
+    // Traffic only counts once the errors have stopped.
+    evidence =
+      t.errors > 0
+        ? { requests: 0, heartbeats: 0, requestMetrics: t.requestMetrics }
+        : {
+            requests: evidence.requests + t.requests,
+            heartbeats: evidence.heartbeats + t.heartbeats,
+            requestMetrics: evidence.requestMetrics || t.requestMetrics,
+          };
+    if (k < polls) continue;
+    if (lastCount > 0 || enoughTraffic(evidence)) break;
   }
-  const lastCount = rates[rates.length - 1] ?? 0;
 
   const rule = verdict === "run" && isRunnable(action.kind) ? REVERT_RULES[action.kind] : null;
+  if (lastCount === 0 && !enoughTraffic(evidence)) {
+    // Not resolved, and not a failure we can prove: tell a person (tell level, quiet hours apply).
+    const watched = plainDuration(sliceS * rates.length);
+    const detail = `${exec.detail} ${NO_TRAFFIC} No errors, but nothing reached your app in ${watched}, so we can't tell yet whether it worked.`;
+    await setState("done", { ok: false, detail });
+    await escalate(detail, { level: "tell", note: `${action.title}: done. ${NO_TRAFFIC} Check that your app works.` });
+    return { outcome: "unconfirmed", detail, rates };
+  }
   if (lastCount === 0) {
     const scaleBack =
       rule?.onRecovered === "scale_back_allowed"

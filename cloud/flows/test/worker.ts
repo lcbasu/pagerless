@@ -12,6 +12,7 @@ import {
   type Person,
   type Problem,
   type ProblemRate,
+  type ProblemTraffic,
   type Version,
   type WeekStats,
 } from "@pagerless/schema";
@@ -35,6 +36,13 @@ export type Script = {
   ackAfterSends?: number;
   /** getProblemRate returns these counts in order (last one repeats). */
   rates?: number[];
+  /**
+   * getProblemTraffic: successful requests / heartbeats per call, in order (last one repeats).
+   * Errors come from `rates`. Default: 10 requests per call (traffic is flowing).
+   */
+  traffic?: Array<{ requests: number; heartbeats?: number }>;
+  /** getProblemTraffic.requestMetrics (default true). */
+  requestMetrics?: boolean;
   stats?: WeekStats;
   /** getAlertSettings throws. */
   alertsUnavailable?: boolean;
@@ -170,6 +178,25 @@ export class FakeAccount extends DurableObject {
     s.rateCalls += 1;
     await this.save(s);
     return { problemId, windowS, count, perMinute: (count * 60) / windowS, at: Date.now() };
+  }
+  async getProblemTraffic(problemId: string, windowS: number): Promise<ProblemTraffic> {
+    const s = await this.load();
+    const i = s.rateCalls;
+    const rates = s.script?.rates ?? [0];
+    const errors = rates[Math.min(i, rates.length - 1)] ?? 0;
+    const traffic = s.script?.traffic ?? [{ requests: 10 }];
+    const t = traffic[Math.min(i, traffic.length - 1)] ?? { requests: 0 };
+    s.rateCalls += 1;
+    await this.save(s);
+    return {
+      problemId,
+      windowS,
+      errors,
+      requests: t.requests,
+      heartbeats: t.heartbeats ?? 0,
+      requestMetrics: s.script?.requestMetrics ?? true,
+      at: Date.now(),
+    };
   }
   async weekStats(fromMs: number, toMs: number): Promise<WeekStats> {
     const s = await this.load();

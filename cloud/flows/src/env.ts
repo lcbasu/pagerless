@@ -3,6 +3,7 @@ import {
   type AccountAlertsApi,
   type AccountApi,
   type AccountProblemsApi,
+  type AccountTrafficApi,
   type Connector,
   type DeliverApi,
   type DigestParams,
@@ -31,8 +32,9 @@ export interface FlowsEnv {
   PL_CONNECTIONS?: string;
 }
 
-/** What the flows call on AccountDO: AccountApi plus the delivery report and alert settings. */
+/** What the flows call on AccountDO: AccountApi plus traffic (verify), the delivery report and alert settings. */
 export type FlowAccount = AccountApi &
+  AccountTrafficApi &
   Pick<AccountProblemsApi, "recordDelivery" | "listActions"> &
   Pick<AccountAlertsApi, "getAlertSettings">;
 
