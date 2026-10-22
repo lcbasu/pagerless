@@ -5,7 +5,7 @@ import { ApiError, type ProblemView } from "../api";
 import { ScreenHead } from "../components/ScreenHead";
 import { ErrorNote, Loading, useShell } from "../components/Shell";
 import { useDeps, useResource } from "../context";
-import { savePasskeyHere } from "../lib/devicePasskey";
+import { deviceLabel, savePasskeyHere } from "../lib/devicePasskey";
 import { clock, KIND_VERB, problemPhase, shortClock } from "../lib/format";
 import { type FixedBy, problemPager } from "../lib/pager";
 import { PasskeyCancelled, PasskeyUnavailable } from "../lib/passkey";
@@ -78,7 +78,8 @@ function ProblemBody({ view, reload }: { view: ProblemView; reload: () => void }
   const { problem, actions, timeline, appName } = view;
   const waiting = actions.find((a) => a.state === "awaiting_approval") ?? null;
   const running = actions.find((a) => ACTIVE.includes(a.state)) ?? null;
-  const phase = problemPhase(problem, waiting !== null);
+  const fixFailed = actions.some((a) => a.state === "failed");
+  const phase = problemPhase(problem, waiting !== null, needsPerson(view));
   const humanApproved = actions.find((a) => a.approval !== null && a.state === "done");
   const fixedBy = whoFixed(view);
   const sub = `${appName} · ${clock(problem.openedAt)} · ${PHASE_WORDS[phase]}${
@@ -89,12 +90,13 @@ function ProblemBody({ view, reload }: { view: ProblemView; reload: () => void }
     <>
       <title>{`${problem.title} · Pagerless`}</title>
       <ScreenHead
-        pager={problemPager({ problem, phase, waiting, running, fixedBy })}
+        pager={problemPager({ problem, phase, waiting, running, fixedBy, fixFailed })}
         title={phase === "fixed" ? fixedTitle(problem) : problem.title}
         sub={sub}
         live
       >
         {phase === "needs_you" && waiting && <AskBox action={waiting} problemId={problem.id} onDone={reload} />}
+        {phase === "needs_you" && !waiting && <TakeOver problemId={problem.id} fixFailed={fixFailed} onDone={reload} />}
         {phase === "on_it" && (
           <p className="muted" role="status" style={{ margin: 0 }}>
             You took it{problem.ackedAt ? ` at ${clock(problem.ackedAt)}` : ""}. Calls stopped; helper won't act alone.
@@ -114,12 +116,61 @@ function ProblemBody({ view, reload }: { view: ProblemView; reload: () => void }
       {phase === "fixed" ? (
         <FixedView view={view} humanApproved={humanApproved ?? null} />
       ) : (
-        <div className="two wide-left">
+        // One column: what/why/fix, then the timeline. No half-empty card beside a long one (bug 13).
+        <>
           <Explain view={view} />
-          <Timeline items={timeline} />
-        </div>
+          <div style={{ marginTop: "var(--s4)" }}>
+            <Timeline items={withoutRepeats(timeline, problem.diagnosis?.why ?? null)} />
+          </div>
+        </>
       )}
     </>
+  );
+}
+
+/**
+ * Open with no yes/no to give, but someone has to act: a fix the helper ran failed, or we paged a person
+ * (and they haven't said "not now"). Then the page says it needs you, never "helper is watching" (bug 11).
+ */
+export function needsPerson(view: ProblemView): boolean {
+  if (view.actions.some((a) => a.state === "failed")) return true;
+  return view.pagedAt !== null && !view.actions.some((a) => a.state === "rejected");
+}
+
+/** The timeline repeats the diagnosis as "Likely cause: …"; the card above already says why (bug 13). */
+export function withoutRepeats(items: ProblemView["timeline"], why: string | null): ProblemView["timeline"] {
+  return why === null ? items : items.filter((i) => !(i.text.startsWith("Likely cause") || i.text === why));
+}
+
+function TakeOver({ problemId, fixFailed, onDone }: { problemId: string; fixFailed: boolean; onDone: () => void }) {
+  const { api } = useDeps();
+  const [st, setSt] = useState<"idle" | "busy" | { error: string }>("idle");
+  async function take() {
+    setSt("busy");
+    try {
+      await api.ack(problemId);
+      onDone();
+    } catch (e) {
+      setSt({ error: e instanceof ApiError ? e.message : "That didn't go through. Try again." });
+    }
+  }
+  return (
+    <section className="ask" aria-labelledby="take-h">
+      <p id="take-h">
+        <b>{fixFailed ? "Your helper's fix didn't work." : "We paged you."}</b> Nothing to approve: someone needs to
+        look.
+      </p>
+      <div className="btn-row" style={{ marginBottom: 0 }}>
+        <button type="button" className="btn hot" onClick={() => void take()} disabled={st === "busy"}>
+          {st === "busy" ? "Telling your helper…" : "I'll handle it"}
+        </button>
+      </div>
+      {typeof st === "object" && (
+        <p className="err" role="alert">
+          {st.error}
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -233,7 +284,10 @@ export function AskBox({ action, problemId, onDone }: { action: Action; problemI
       // signature the server can't match means this device's passkey isn't one for this account.
       // Retrying can never work in either case, so offer to save one here (bug d).
       const hasPasskey = me.status === "ok" ? me.data.hasPasskey : true;
-      if ((e instanceof PasskeyCancelled && !hasPasskey) || (e instanceof ApiError && e.code === "proof_invalid")) {
+      if (
+        (e instanceof PasskeyCancelled && !hasPasskey) ||
+        (e instanceof ApiError && (e.code === "passkey_unknown" || e.code === "proof_invalid"))
+      ) {
         setSt({ s: "no_passkey" });
         return;
       }
@@ -320,7 +374,7 @@ export function AskBox({ action, problemId, onDone }: { action: Action; problemI
       )}
       {st.s === "no_passkey" && (
         <div className="err" role="alert">
-          <b>No passkey on this device.</b>{" "}
+          <b>{deviceLabel(typeof navigator === "undefined" ? "" : navigator.userAgent)} has no passkey for you.</b>{" "}
           <button type="button" className="btn sm" onClick={() => void saveThenRetry()}>
             Save one now
           </button>{" "}

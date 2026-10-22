@@ -13,6 +13,9 @@ import type { Tone } from "../components/Lcd";
 import { lcdDuration, lcdText, type ProblemPhase } from "./format";
 
 /**
+ * Lights mean the same on every screen: red = needs you now, amber = something to check or in progress,
+ * green = all fine, off = nothing yet.
+ *
  * What the pager shows on each screen: the single most important thing on that screen. The pager is
  * the page's headline, and its screen is the limit: exactly two lines of at most LCD_MAX characters.
  * Never cut: each line is picked from candidates, longest first, ending in a short fixed fallback.
@@ -111,7 +114,8 @@ export function problemsPager(problems: Problem[], nowMs: number): PagerView {
   const fixed = problems.filter((p) => p.state === "resolved" && p.resolvedAt !== null);
   const today = fixed.filter((p) => (p.resolvedAt ?? 0) >= startOfDay).length;
   const week = fixed.filter((p) => (p.resolvedAt ?? 0) >= nowMs - 7 * DAY_MS).length;
-  const second = today > 0 ? `${today} FIXED TODAY` : `${week} FIXED THIS WEEK`;
+  // Closed, not fixed: a hand close isn't a fix, and only the fix log can tell them apart (bug 1).
+  const second = today > 0 ? `${today} CLOSED TODAY` : `${week} CLOSED THIS WEEK`;
   if (open > 0) return view(`${open} NEEDS YOU`, second, "red");
   if (busy > 0) return view(`${busy} BEING FIXED`, second, "amber");
   return view("NOTHING OPEN", second, "green");
@@ -129,12 +133,14 @@ export function problemPager(n: {
   running: Action | null;
   /** Fixed screen only. */
   fixedBy: FixedBy;
+  /** A fix the helper ran failed (so a person was paged). */
+  fixFailed?: boolean;
 }): PagerView {
   const { problem, phase } = n;
   const what = problemShort(problem);
   switch (phase) {
     case "needs_you":
-      return view(n.waiting ? askLine(n.waiting) : "NEEDS YOU", what, "red");
+      return view(n.waiting ? askLine(n.waiting) : n.fixFailed ? "FIX FAILED, NEEDS YOU" : "NEEDS YOU", what, "red");
     case "on_it":
       return view("YOU TOOK IT", what, "amber");
     case "fixing":
@@ -161,23 +167,49 @@ export function problemPager(n: {
 
 // ------------------------------------------------------------------ Apps
 
-export function appsPager(projects: Project[]): PagerView {
-  const down = projects.filter((p) => p.state === "down");
+export const HOST_NAME: Record<string, string> = {
+  vercel: "Vercel",
+  railway: "Railway",
+  render: "Render",
+  cloudflare: "Cloudflare",
+  netlify: "Netlify",
+  supabase: "Supabase",
+  fly: "Fly.io",
+};
+
+/**
+ * An app with an open problem is failing, whatever its heartbeat says: the pager never says "up" while
+ * payments fail. A single app's second line says where it runs, never repeats the first.
+ */
+export function appsPager(projects: Project[], open: Problem[]): PagerView {
+  if (projects.length === 0) return view("NO APPS YET", "ADD ONE", "off");
+  const failing = projects.filter((p) => p.state === "down" || open.some((o) => o.projectId === p.id));
+  const first = failing[0];
+  if (first) {
+    const n = open.filter((o) => failing.some((f) => f.id === o.projectId)).length;
+    return view(
+      failing.length > 1 ? `${failing.length} APPS FAILING` : pick(`${first.name} FAILING`, "1 APP FAILING"),
+      n > 0 ? `${plural(n, "PROBLEM")} OPEN` : "APP IS DOWN",
+      "red",
+    );
+  }
   const up = projects.filter((p) => p.state === "up").length;
   const waiting = projects.filter((p) => p.state === "waiting");
   const paused = projects.filter((p) => p.state === "paused").length;
+  const w = waiting[0];
+  if (w && up === 0) return view(pick(`${w.name}: WAITING`, "APP: WAITING"), "NO SIGNAL YET", "amber");
+  const only = projects.length === 1 ? projects[0] : undefined;
+  if (only)
+    return view(
+      pick(`${only.name}: UP`, "YOUR APP IS UP"),
+      only.host ? `ON ${HOST_NAME[only.host] ?? only.host}` : "NO OPEN PROBLEMS",
+      "green",
+    );
+  // Paused apps are paused on purpose; everything else is up.
   const tally = [`${up} UP`, paused > 0 ? `${paused} PAUSED` : "", waiting.length > 0 ? `${waiting.length} NEW` : ""]
     .filter(Boolean)
     .join(", ");
-  if (projects.length === 0) return view("NO APPS YET", "ADD ONE", "off");
-  const first = down[0];
-  if (first)
-    return view(down.length > 1 ? `${down.length} APPS DOWN` : pick(`${first.name} DOWN`, "1 APP DOWN"), tally, "red");
-  const w = waiting[0];
-  if (w && up === 0) return view(pick(`${w.name}: WAITING`, "APP: WAITING"), tally, "amber");
-  // Paused apps are paused on purpose; everything else is up.
-  const only = projects.length === 1 ? projects[0] : undefined;
-  return view(only ? pick(`${only.name}: UP`, "YOUR APP IS UP") : "ALL APPS UP", tally, "green");
+  return view("ALL APPS UP", tally, "green");
 }
 
 // ------------------------------------------------------------------ Helper rules
@@ -245,16 +277,11 @@ export function alertsPager(channels: Channel[], nowMs: number): PagerView {
 
 // ------------------------------------------------------------------ Plan
 
+/** Usage, not an alarm: a full free plan is fine (green). Lights mean the same everywhere. */
 export function planPager(p: PlanInfo): PagerView {
   const people = p.people.limit === null ? `${p.people.used}` : `${p.people.used}/${p.people.limit}`;
   const apps = p.limits.apps === null ? `${p.apps}` : `${p.apps}/${p.limits.apps}`;
-  const full =
-    (p.people.limit !== null && p.people.used >= p.people.limit) || (p.limits.apps !== null && p.apps >= p.limits.apps);
-  return view(
-    `${p.plan === "free" ? "FREE" : "TEAM"} PLAN${full ? ": FULL" : ""}`,
-    `${people} PEOPLE, ${apps} APPS`,
-    full ? "amber" : "green",
-  );
+  return view(`${p.plan === "free" ? "FREE" : "TEAM"} PLAN`, `PEOPLE ${people}, APPS ${apps}`, "green");
 }
 
 // ------------------------------------------------------------------ Weekly
@@ -266,7 +293,8 @@ export function weeklyPager(w: { fixedByHelper: number; neededYou: number }): Pa
     : view(
         `HELPER FIXED ${w.fixedByHelper}`,
         `YOU ANSWERED ${w.neededYou} ${w.neededYou === 1 ? "PAGE" : "PAGES"}`,
-        "amber",
+        // A report, not a call to act: nothing here needs checking.
+        "green",
       );
 }
 

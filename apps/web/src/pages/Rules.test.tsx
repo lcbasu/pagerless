@@ -68,6 +68,15 @@ describe("Helper rules page", () => {
     expect(await screen.findByText("Changed just now")).toBeInTheDocument();
   });
 
+  it("14: a row switched away and back shows the preset again on the pager", async () => {
+    renderApp("/rules");
+    const group = await screen.findByRole("radiogroup", { name: "Undo an update that broke payments" });
+    await userEvent.click(within(group).getByRole("radio", { name: "Just do it" }));
+    expect(await screen.findByText(/^HELPER: CUSTOM/, { selector: ".sr-only" })).toBeInTheDocument();
+    await userEvent.click(within(group).getByRole("radio", { name: "Ask me" }));
+    expect(await screen.findByText("HELPER: BALANCED 3 ALONE, 4 ASK", { selector: ".sr-only" })).toBeInTheDocument();
+  });
+
   it("the never-list row is locked", async () => {
     renderApp("/rules");
     const group = await screen.findByRole("radiogroup", { name: "Change or delete saved data" });

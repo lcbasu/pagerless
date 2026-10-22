@@ -10,6 +10,7 @@ import {
   alertsPager,
   appsPager,
   CHANNEL_NAME,
+  HOST_NAME,
   homePager,
   LOADING_PAGER,
   peoplePager,
@@ -18,7 +19,7 @@ import {
   weeklyPager,
 } from "../lib/pager";
 import { AskBox } from "./Problem";
-import { ChannelList, PeopleAndChannels } from "./Setup";
+import { defaultLevels, PeopleList } from "./Setup";
 
 /** The week's counts, with one meaning everywhere (bug #18). Older servers only send fixed/needed. */
 export function weekCounts(h: HomeData): OutcomeCounts {
@@ -48,6 +49,8 @@ export function Home() {
   const first = needsYou[0];
 
   const openIds = new Set(needsYou.map((p) => p.id));
+  // Rows show when a problem started, as Problems does; the feed's own time is when it was last seen (bug 3).
+  const openedAt = new Map(problems.map((p) => [p.id, p.openedAt]));
   const total = week.resolved + h.stats.told;
 
   return (
@@ -61,7 +64,7 @@ export function Home() {
           youToday: h.today ? h.today.resolved - h.today.fixedByHelper : 0,
         })}
         title={`${greeting(now())}${name ? `, ${name}` : ""}`}
-        sub={h.upDays !== null ? `Apps up ${h.upDays} day${h.upDays === 1 ? "" : "s"}` : undefined}
+        sub={h.upDays ? `No outage in ${h.upDays} day${h.upDays === 1 ? "" : "s"}` : undefined}
       />
       {first && (
         <NeedsYouCard
@@ -92,7 +95,7 @@ export function Home() {
       {h.feed.length === 0 ? (
         <p className="muted">Nothing yet.</p>
       ) : (
-        groupFeed(h.feed, openIds).map((day) => (
+        groupFeed(h.feed, openIds, openedAt).map((day) => (
           <section key={day.label} className="story-day" aria-label={day.label}>
             <h3 className="day">{day.label}</h3>
             <ul className="story">
@@ -207,11 +210,15 @@ type FeedGroup = {
 export function groupFeed(
   feed: FeedItem[],
   openIds: ReadonlySet<string> = new Set(),
+  /** When each problem opened; a row is placed at that time when known. */
+  openedAt: ReadonlyMap<string, number> = new Map(),
 ): Array<{ label: string; groups: FeedGroup[] }> {
   const sorted = [...feed]
-    .map((f): Omit<FeedItem, "kind"> & { kind: RowKind } =>
-      f.kind !== "needed" && f.problemId !== null && openIds.has(f.problemId) ? { ...f, kind: "open" } : f,
-    )
+    .map((f): Omit<FeedItem, "kind"> & { kind: RowKind } => ({
+      ...f,
+      at: (f.problemId !== null ? openedAt.get(f.problemId) : undefined) ?? f.at,
+      kind: f.kind !== "needed" && f.problemId !== null && openIds.has(f.problemId) ? "open" : f.kind,
+    }))
     .sort((a, b) => b.at - a.at);
   const days: Array<{ label: string; groups: FeedGroup[] }> = [];
   for (const f of sorted) {
@@ -273,7 +280,7 @@ function NeedsYouCard({ problem, more, onDone }: { problem: Problem; more: numbe
 }
 
 const STATE_LABEL: Record<Problem["state"], { text: string; cls: string }> = {
-  open: { text: "Open", cls: "st hot" },
+  open: { text: "Needs you", cls: "st hot" },
   acked: { text: "You're on it", cls: "st" },
   fixing: { text: "Fixing", cls: "st" },
   resolved: { text: "Fixed", cls: "st ok" },
@@ -288,7 +295,7 @@ export function Problems() {
   if (problems.status === "loading") return <Loading what="Loading problems" />;
   if (problems.status === "error") return <ErrorNote error={problems.error} retry={problems.reload} />;
   const list = [...problems.data].sort(
-    (a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || b.lastSeenAt - a.lastSeenAt,
+    (a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || b.openedAt - a.openedAt,
   );
   return (
     <>
@@ -299,18 +306,7 @@ export function Problems() {
       ) : (
         <ul className="box list">
           {list.map((p) => (
-            <li key={p.id} className="row feed">
-              <span className={STATE_LABEL[p.state].cls}>{STATE_LABEL[p.state].text}</span>
-              <div>
-                <b>
-                  <Link to={`/problems/${p.id}`}>{p.title}</Link>
-                </b>
-                {p.summary && <p className="muted">{p.summary}</p>}
-              </div>
-              <time className="when" dateTime={new Date(p.openedAt).toISOString()}>
-                {dayClock(p.openedAt)}
-              </time>
-            </li>
+            <ProblemRow key={p.id} problem={p} />
           ))}
         </ul>
       )}
@@ -318,18 +314,58 @@ export function Problems() {
   );
 }
 
-const HOST_NAME: Record<string, string> = {
-  vercel: "Vercel",
-  railway: "Railway",
-  render: "Render",
-  cloudflare: "Cloudflare",
-  netlify: "Netlify",
-  supabase: "Supabase",
-  fly: "Fly.io",
-};
+/** How a problem ended, from its fix log. Only a fix that ran counts as fixed; a hand close is "Closed" (bug 1). */
+export function endedHow(view: ProblemView): { badge: string; cls: string; line: string } {
+  if (view.actions.some((a) => a.state === "done" && a.approval !== null))
+    return { badge: "Fixed", cls: "st ok", line: "Fixed with your yes" };
+  if (helperFixed(view)) return { badge: "Fixed", cls: "st ok", line: "Your helper fixed it alone" };
+  return { badge: "Closed", cls: "st", line: view.problem.summary ?? "Closed by hand" };
+}
 
-function appLine(p: Project, nowMs: number): string {
+/** What an open problem asks of you, in plain words: the pending yes/no, else what it's doing (bug 2). */
+export function openLine(view: ProblemView): string {
+  const ask = view.actions.find((a) => a.state === "awaiting_approval");
+  if (ask) return `${ask.title}?`;
+  if (view.actions.some((a) => a.state === "failed")) return "The fix failed. Needs you.";
+  if (view.actions.some((a) => ACTIVE_STATES.includes(a.state))) return "Fixing now";
+  return view.pagedAt !== null ? "We paged you" : "Your helper is looking into it";
+}
+
+const ACTIVE_STATES: ProblemView["actions"][number]["state"][] = ["approved", "running", "verifying"];
+
+/** One problem: a status, its title, one line that differs per row (the ask, or how it ended), and when it started. */
+function ProblemRow({ problem: p }: { problem: Problem }) {
+  const view = useResource((a) => a.problem(p.id), p.id);
+  const ended = p.state === "resolved" && view.status === "ok" ? endedHow(view.data) : null;
+  const badge = ended ?? STATE_LABEL[p.state];
+  const line =
+    view.status !== "ok"
+      ? null
+      : p.state === "resolved"
+        ? (ended?.line ?? null)
+        : p.state === "open"
+          ? openLine(view.data)
+          : null;
+  return (
+    <li className="row feed">
+      <span className={ended ? ended.cls : badge.cls}>{ended ? ended.badge : STATE_LABEL[p.state].text}</span>
+      <div>
+        <b>
+          <Link to={`/problems/${p.id}`}>{p.title}</Link>
+        </b>
+        {line && <p className="muted">{line}</p>}
+      </div>
+      <time className="when" dateTime={new Date(p.openedAt).toISOString()}>
+        {dayClock(p.openedAt)}
+      </time>
+    </li>
+  );
+}
+
+/** One line per app. Open problems come first: an app with one is failing, whatever its heartbeat says. */
+export function appLine(p: Project, nowMs: number, openProblems: number): string {
   const host = p.host ? ` · ${HOST_NAME[p.host] ?? p.host}` : "";
+  if (openProblems > 0) return `Failing: ${openProblems} problem${openProblems === 1 ? "" : "s"} open${host}`;
   switch (p.state) {
     case "up": {
       const days = p.since === null ? null : Math.max(0, Math.floor((nowMs - p.since) / 86_400_000));
@@ -347,12 +383,15 @@ function appLine(p: Project, nowMs: number): string {
 export function Apps() {
   const { now } = useDeps();
   const projects = useResource((a) => a.projects());
-  if (projects.status === "loading") return <Loading what="Loading your apps" />;
+  const open = useResource((a) => a.problems("open"));
+  if (projects.status === "loading" || open.status === "loading") return <Loading what="Loading your apps" />;
   if (projects.status === "error") return <ErrorNote error={projects.error} retry={projects.reload} />;
+  if (open.status === "error") return <ErrorNote error={open.error} retry={open.reload} />;
+  const openFor = (id: string) => open.data.filter((o) => o.projectId === id).length;
   return (
     <>
       <title>Apps · Pagerless</title>
-      <ScreenHead pager={appsPager(projects.data)} title="Apps">
+      <ScreenHead pager={appsPager(projects.data, open.data)} title="Apps">
         <Link to="/setup" className="btn alt sm">
           Add an app
         </Link>
@@ -360,10 +399,13 @@ export function Apps() {
       <ul className="box list">
         {projects.data.map((p) => (
           <li key={p.id} className="row">
-            <span className={`dot${p.state === "up" ? " up" : p.state === "down" ? " down" : ""}`} aria-hidden="true" />
+            <span
+              className={`dot${p.state === "down" || openFor(p.id) > 0 ? " down" : p.state === "up" ? " up" : ""}`}
+              aria-hidden="true"
+            />
             <div>
               <b>{p.name}</b>
-              <p className="muted">{appLine(p, now())}</p>
+              <p className="muted">{appLine(p, now(), openFor(p.id))}</p>
             </div>
             <span />
           </li>
@@ -451,7 +493,82 @@ export function Alerts() {
         </li>
       </ul>
       <h2 className="h3">Where alerts go</h2>
-      <ChannelList />
+      <ChannelRows channels={channels.data} reload={channels.reload} />
+    </>
+  );
+}
+
+/** "Wakes and tells · OK today" · "Tells · failed last test" · "Off" */
+export function channelLine(c: Channel, nowMs: number): string {
+  if (c.levels.length === 0) return "Off";
+  const what =
+    c.levels.includes("wake") && c.levels.includes("tell")
+      ? "Wakes and tells"
+      : c.levels.includes("wake")
+        ? "Wakes"
+        : "Tells";
+  const test =
+    c.lastTestAt === null
+      ? "not tested"
+      : c.lastTestOk === false
+        ? "failed last test"
+        : new Date(c.lastTestAt).toDateString() === new Date(nowMs).toDateString()
+          ? "OK today"
+          : `OK ${new Date(c.lastTestAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`;
+  return `${what} · ${test}`;
+}
+
+/** Every channel we can send to, per person, each with its own switch: the pager's count is this list (bug 5). */
+function ChannelRows({ channels, reload }: { channels: Channel[]; reload: () => void }) {
+  const { api, now } = useDeps();
+  const people = useResource((a) => a.people());
+  const [err, setErr] = useState<Error | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const nameOf = (id: string | null) =>
+    id === null ? "Everyone" : people.status === "ok" ? (people.data.find((p) => p.id === id)?.name ?? "Someone") : "";
+  async function toggle(c: Channel, on: boolean) {
+    setErr(null);
+    setBusy(c.id);
+    try {
+      await api.saveChannel({ ...c, levels: on ? defaultLevels(c.kind) : [] });
+      reload();
+    } catch (e) {
+      setErr(e instanceof Error ? e : new Error(String(e)));
+    } finally {
+      setBusy(null);
+    }
+  }
+  return (
+    <>
+      <ul className="box list">
+        {channels.map((c) => {
+          const id = `chn-${c.id}`;
+          const label = `${CHANNEL_NAME[c.kind]} · ${nameOf(c.personId)}`;
+          return (
+            <li key={c.id} className="row two">
+              <label className="check" htmlFor={id}>
+                <input
+                  id={id}
+                  type="checkbox"
+                  checked={c.levels.length > 0}
+                  disabled={busy === c.id}
+                  onChange={(e) => void toggle(c, e.target.checked)}
+                />
+                <span>
+                  <b>{label}</b>
+                  <span
+                    className={`muted${c.lastTestOk === false && c.levels.length > 0 ? " bad" : ""}`}
+                    style={{ display: "block" }}
+                  >
+                    {channelLine(c, now())}
+                  </span>
+                </span>
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+      {err && <ErrorNote error={err} />}
     </>
   );
 }
@@ -465,7 +582,11 @@ export function People() {
         pager={people.status === "ok" ? peoplePager(people.data) : LOADING_PAGER}
         title="Who should we wake?"
       />
-      <PeopleAndChannels />
+      <PeopleList />
+      {/* How we reach people lives in one place: Alerts (bug 6). */}
+      <p className="note" style={{ marginTop: "var(--s4)" }}>
+        How we reach them: <Link to="/alerts">Alerts</Link>
+      </p>
     </>
   );
 }
@@ -523,7 +644,20 @@ export function Plan() {
 }
 
 /** Screen 12: the weekly report, one pager. */
+/** "15–22 Oct": the week the report covers, ending today. */
+export function weekRange(nowMs: number): string {
+  const end = new Date(nowMs);
+  const start = new Date(nowMs - 7 * 86_400_000);
+  const day = (d: Date) => d.toLocaleDateString("en-GB", { day: "numeric" });
+  const month = (d: Date) => d.toLocaleDateString("en-GB", { month: "short" });
+  return month(start) === month(end)
+    ? `${day(start)}–${day(end)} ${month(end)}`
+    : `${day(start)} ${month(start)} – ${day(end)} ${month(end)}`;
+}
+
+/** Screen 12: the weekly report. The pager is the report; the dates and time-to-answer sit under the title. */
 export function Weekly() {
+  const { now } = useDeps();
   const weekly = useResource((a) => a.weekly());
   if (weekly.status === "loading") return <Loading what="Loading this week" />;
   if (weekly.status === "error") return <ErrorNote error={weekly.error} retry={weekly.reload} />;
@@ -536,11 +670,9 @@ export function Weekly() {
       <ScreenHead
         pager={pager}
         title="This week"
-        sub={
-          neededYou > 0
-            ? `Time from page to your answer: ${lcdDuration(w.secondsSpent * 1000).toLowerCase()} in total.`
-            : undefined
-        }
+        sub={`${weekRange(now())}${
+          neededYou > 0 ? ` · ${lcdDuration(w.secondsSpent * 1000).toLowerCase()} from page to your answer` : ""
+        }`}
       />
     </>
   );

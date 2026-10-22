@@ -195,20 +195,23 @@ export function SetupConnect() {
       title="Connect your app"
       pager={connectPager({ online, name: status?.service ?? project?.name ?? null })}
     >
-      <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
-        <legend className="sr-only">How do you want to connect?</legend>
-        <div className="picks">
-          {choices.map((c) => (
-            // Each card is a region the person can work in; clicking anywhere marks it as their choice.
-            // biome-ignore lint/a11y/noStaticElementInteractions: the inner buttons carry keyboard access.
-            // biome-ignore lint/a11y/useKeyWithClickEvents: same as above.
-            <div key={c.id} className={`box pick${how === c.id ? " on" : ""}`} onClick={() => setHow(c.id)}>
-              <b>{c.title}</b>
-              {c.body}
-            </div>
-          ))}
-        </div>
-      </fieldset>
+      {/* Once the app is found, the ways to connect are done with: only the confirmation and Next remain (bug 10). */}
+      {!online && (
+        <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
+          <legend className="sr-only">How do you want to connect?</legend>
+          <div className="picks">
+            {choices.map((c) => (
+              // Each card is a region the person can work in; clicking anywhere marks it as their choice.
+              // biome-ignore lint/a11y/noStaticElementInteractions: the inner buttons carry keyboard access.
+              // biome-ignore lint/a11y/useKeyWithClickEvents: same as above.
+              <div key={c.id} className={`box pick${how === c.id ? " on" : ""}`} onClick={() => setHow(c.id)}>
+                <b>{c.title}</b>
+                {c.body}
+              </div>
+            ))}
+          </div>
+        </fieldset>
+      )}
 
       <div className="live">
         <div>
@@ -245,6 +248,11 @@ const CHANNEL_CHOICES: Array<{ kinds: ChannelKind[]; title: string; detail: stri
   { kinds: ["call"], title: "Phone call", detail: "If no tap in 5 min · your Twilio" },
   { kinds: ["slack", "telegram"], title: "Slack or Telegram", detail: "For things that can wait" },
 ];
+
+/** What a channel gets when turned on: calls only wake, the phone app wakes and tells, the rest tell. */
+export function defaultLevels(kind: ChannelKind): Channel["levels"] {
+  return kind === "call" ? ["wake"] : kind.startsWith("push") ? ["wake", "tell"] : ["tell"];
+}
 
 function channelOn(c: Channel): boolean {
   return c.levels.length > 0;
@@ -435,13 +443,7 @@ export function ChannelList() {
     try {
       for (const c of matching) {
         // Turning a channel off keeps its setup; it just stops receiving alerts.
-        const levels: Channel["levels"] = on
-          ? c.kind === "call"
-            ? ["wake"]
-            : c.kind.startsWith("push")
-              ? ["wake", "tell"]
-              : ["tell"]
-          : [];
+        const levels: Channel["levels"] = on ? defaultLevels(c.kind) : [];
         await api.saveChannel({ ...c, levels });
       }
       channels.reload();
@@ -494,11 +496,24 @@ const PRESET_CARDS: Array<{ id: PolicyPreset; title: string; body: string; rec?:
   { id: "handsoff", title: "Hands-off", body: "Fix anything that can be undone. Tell me after." },
 ];
 
-/** Which preset the current rules equal, if any. */
-export function presetOf(rules: ReadonlyArray<{ kind: string; mode: string }>): PolicyPreset | null {
-  const key = (rs: ReadonlyArray<{ kind: string; mode: string }>) =>
-    rs
-      .map((r) => `${r.kind}:${r.mode}`)
+type RuleLike = { kind: string; mode: string; when?: { floor?: readonly string[] } };
+
+/**
+ * Which preset the current rules equal, if any. A rule scoped to a floor signal that says the same as the
+ * kind's general rule (or the default "ask") changes nothing, so it doesn't break the match: switching a
+ * row away and back again still reads as the preset (bug 14).
+ */
+export function presetOf(rules: ReadonlyArray<RuleLike>): PolicyPreset | null {
+  const general = (rs: ReadonlyArray<RuleLike>, kind: string) =>
+    rs.find((r) => r.kind === kind && !r.when?.floor)?.mode ?? "ask";
+  const key = (rs: ReadonlyArray<RuleLike>) =>
+    [
+      ...new Set(
+        rs
+          .filter((r) => !(r.when?.floor && r.mode === general(rs, r.kind)))
+          .map((r) => `${r.kind}:${r.when?.floor ? `${[...r.when.floor].sort().join("+")}:` : ""}${r.mode}`),
+      ),
+    ]
       .sort()
       .join(",");
   const k = key(rules);
