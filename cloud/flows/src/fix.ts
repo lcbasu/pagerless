@@ -360,7 +360,9 @@ export async function runFix(
       rule?.onRecovered === "scale_back_allowed"
         ? " The extra capacity is still on; scale it back when you're ready."
         : "";
-    const detail = `${exec.detail} No new errors for ${plainDuration(sliceS)} after the fix.${scaleBack}`;
+    // The whole time watched (every slice), not one slice (#14).
+    const watched = plainDuration(sliceS * rates.length);
+    const detail = `${exec.detail} No new errors for ${watched} after the fix.${scaleBack}`;
     await setState("done", { ok: true, detail });
     await step.do("resolve", WRITE, async () => {
       await account().resolve(problemId, verifyOnly ? "agent" : "helper", `${action.title}: worked. ${detail}`);

@@ -116,6 +116,34 @@ describe("FixWorkflow", () => {
     expect(out.rates).toHaveLength(Timing.verifyPolls);
   });
 
+  it("#14: the fix summary names the whole verified window, not one slice", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const act = uid("act");
+    await seed(acc, {
+      problem: problem(prb, "wake", "acked"),
+      ...team(),
+      action: action(act, prb),
+      script: { rates: [0] },
+    });
+    const out = await runFix(acc, prb, act);
+    // VERIFY_WINDOW_S is 300 in the test worker: three 100 s slices.
+    expect(out.detail).toContain("No new errors for 5 min after the fix.");
+
+    // Watched longer while waiting for traffic: five slices of 100 s.
+    const acc2 = uid("acc");
+    const prb2 = uid("prb");
+    const act2 = uid("act");
+    const quiet = { requests: 0 };
+    await seed(acc2, {
+      problem: problem(prb2, "wake", "acked"),
+      ...team(),
+      action: action(act2, prb2),
+      script: { rates: [0], traffic: [quiet, quiet, quiet, quiet, { requests: 6 }] },
+    });
+    expect((await runFix(acc2, prb2, act2)).detail).toContain("No new errors for 8 min after the fix.");
+  });
+
   it("verify fails after an undo: keeps the undo (never re-deploys the bad update), fails it, reopens and escalates", async () => {
     const acc = uid("acc");
     const prb = uid("prb");
