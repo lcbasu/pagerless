@@ -119,6 +119,34 @@ describe("EscalateWorkflow", () => {
     }
   });
 
+  it("the helper is already fixing it alone: the push says so, nothing to do, Open only", async () => {
+    // Regression (Chrome walkthrough, 22 Oct): with policy "alone" the undo was already running, yet
+    // Maya's push said 'Tap "I'm on it", or we'll call you in 5 seconds.'
+    for (const state of ["approved", "running", "verifying"] as const) {
+      const acc = uid("acc");
+      const prb = uid("prb");
+      await seed(acc, {
+        problem: { ...problem(prb), title: "Payments are failing" },
+        ...team(),
+        action: action(uid("act"), prb, { title: "Undo the 11:16 update", state, policy: "alone", approval: null }),
+        script: { ackAfterSends: 1 },
+        app: "Maya's Shop",
+      });
+      const run = await start(acc, prb);
+      await using wf = await introspectWorkflowInstance(env.ESCALATE, run.id);
+      await wf.modify(async (m) => {
+        await m.disableSleeps();
+      });
+      await run.create();
+      await wf.waitForStatus("complete");
+      const push = (await account(acc).state()).deliveries.find((d) => d.kind === "push_ios");
+      expect(push?.title).toBe("Payments failing · Maya's Shop");
+      expect(push?.body).toBe("Your helper is undoing the 11:16 update. Nothing to do.");
+      expect(push?.buttons).toEqual(["open"]);
+      expect(push?.actionId).toBeNull();
+    }
+  });
+
   it("the app's name can't be read: still pages, the title just leaves it out", async () => {
     const acc = uid("acc");
     const prb = uid("prb");

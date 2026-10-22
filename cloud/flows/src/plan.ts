@@ -141,8 +141,12 @@ const whatOf = (p: ProblemView): string => p.what ?? (p.floor ? FLOOR_WHAT[p.flo
 
 export type Message = { title: string; body: string };
 
-/** A fix waiting for a yes. `kind` is missing on runs that cached the older { id, title } shape. */
-export type PendingFix = { kind?: ActionKind; title: string };
+/**
+ * The helper's fix for this problem. `mode` "ask": it waits for a yes (the default, and what runs
+ * that cached the older shapes meant); "helper": the rules let it fix alone and it already started.
+ * `kind` is missing on runs that cached the older { id, title } shape.
+ */
+export type PendingFix = { kind?: ActionKind; title: string; mode?: "ask" | "helper" };
 
 /**
  * Glance limits: a push or email line reads in 2-3 seconds; a call says what broke and what to do
@@ -220,6 +224,7 @@ function fixQuestion(fix: PendingFix): string {
  */
 function fixSpoken(fix: PendingFix | null): string {
   if (!fix) return "";
+  if (fix.mode === "helper") return helperDoing(fix);
   const can: Partial<Record<ActionKind, string>> = {
     undo_update: updateTime(fix.title) ? "undo it" : "undo the update",
     restart: "restart the app",
@@ -229,11 +234,23 @@ function fixSpoken(fix: PendingFix | null): string {
   return verb ? `Your helper can ${verb}. Open the app to approve.` : "A fix is waiting for your yes in the app.";
 }
 
+/** "Your helper is undoing the 11:16 update." Built from the kind and a clock time only. */
+function helperDoing(fix: PendingFix): string {
+  const at = updateTime(fix.title);
+  const doing: Partial<Record<ActionKind, string>> = {
+    undo_update: at ? `undoing the ${at} update` : "undoing the last update",
+    restart: "restarting the app",
+    add_capacity: "adding capacity",
+  };
+  return `Your helper is ${(fix.kind && doing[fix.kind]) || "fixing it"}.`;
+}
+
 /** Spoken title: "Payments are failing on Maya's Shop since the 10:17 update". */
 function spokenTitle(p: ProblemView, fix: PendingFix | null): string {
   const t = clipText(oneLine(p.title).replace(/[.!?]+$/, ""), GLANCE.titlePart);
   const on = p.app ? ` on ${clipText(oneLine(p.app), GLANCE.appPart)}` : "";
-  const at = fix?.kind === "undo_update" ? updateTime(fix.title) : null;
+  // The helper's own fix names the update itself ("undoing the 11:16 update"): don't say it twice.
+  const at = fix?.kind === "undo_update" && fix.mode !== "helper" ? updateTime(fix.title) : null;
   return `${t}${on}${at ? ` since the ${at} update` : ""}`;
 }
 
@@ -268,7 +285,18 @@ export const messages = {
    */
   pendingFix(p: ProblemView, fix: PendingFix | string, missed: Person[]): Message {
     const f = typeof fix === "string" ? { title: fix } : fix;
+    if (f.mode === "helper") return messages.helperFixing(p, f, missed);
     return { title: alertTitle(p), body: line({ lead: missedLead(missed), ask: fixQuestion(f) }) };
+  },
+  /**
+   * The helper is already fixing it alone (policy "alone"): say so, and that nothing is needed. Never
+   * 'Tap "I'm on it"' or a call countdown; the alert carries Open only.
+   */
+  helperFixing(p: ProblemView, fix: PendingFix, missed: Person[]): Message {
+    return {
+      title: alertTitle(p),
+      body: line({ lead: missedLead(missed), ask: `${helperDoing(fix)} Nothing to do.` }),
+    };
   },
   tell(p: ProblemView): Message {
     // A floor signal (payments etc.) is never played down, even at tell level (#19).

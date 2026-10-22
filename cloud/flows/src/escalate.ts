@@ -149,15 +149,19 @@ export async function runEscalate(
   };
 
   /**
-   * The fix waiting for a yes, if any. Looked up per send (its own step), because the helper usually
-   * proposes the fix seconds after the problem opens, between escalation steps.
+   * The fix waiting for a yes, else one the helper is already doing alone, if any. Looked up per send
+   * (its own step), because the helper usually proposes the fix seconds after the problem opens,
+   * between escalation steps.
    */
   const pendingAction = async (name: string): Promise<(PendingFix & { id: string }) | null> => {
     // Older runs cached just the id (a string), or { id, title }, for this step; read every shape.
     const r = await step.do<(PendingFix & { id: string }) | string | null>(`pending:${name}`, READ, async () => {
       const actions = await account().listActions(problemId);
       const a = actions.find((x) => x.state === "awaiting_approval");
-      return a ? { id: a.id, title: a.title, kind: a.kind } : null;
+      if (a) return { id: a.id, title: a.title, kind: a.kind, mode: "ask" as const };
+      // Regression (Chrome walkthrough, 22 Oct): an undo already running alone still paged 'Tap "I'm on it"'.
+      const h = actions.find((x) => x.policy === "alone" && HELPER_AT_WORK.has(x.state));
+      return h ? { id: h.id, title: h.title, kind: h.kind, mode: "helper" as const } : null;
     });
     return typeof r === "string" ? { id: r, title: "" } : r;
   };
@@ -167,7 +171,8 @@ export async function runEscalate(
     // opening the dashboard. A pending fix now rides on every non-call alert as Approve / Take over,
     // and a call says a yes is waiting (it can't carry the buttons, so no action id).
     const pending = await pendingAction(`${name}:${channel.id}`);
-    const actionId = channel.kind === "call" ? null : (pending?.id ?? null);
+    const helperFixing = pending?.mode === "helper";
+    const actionId = channel.kind === "call" || helperFixing ? null : (pending?.id ?? null);
     // The body must match the buttons (#21): with a pending fix, it asks about the fix.
     const copy = msg(pending);
     const req: DeliveryRequest = {
@@ -178,7 +183,8 @@ export async function runEscalate(
       channel,
       title: copy.title,
       body: copy.body,
-      buttons: channel.kind === "call" ? [] : actionId ? ["approve", "take_over"] : ["ack", "open"],
+      buttons:
+        channel.kind === "call" ? [] : actionId ? ["approve", "take_over"] : helperFixing ? ["open"] : ["ack", "open"],
       ...(actionId ? { actionId } : {}),
       deepLink: `${appUrl(env)}/problems/${encodeURIComponent(problemId)}`,
     };
@@ -308,6 +314,9 @@ export async function runEscalate(
     return { outcome: isHandled(await check("final")) ? "handled" : "exhausted", sends };
   }
 }
+
+/** Action states in which the helper's own fix is under way (or about to be). */
+const HELPER_AT_WORK: ReadonlySet<string> = new Set(["approved", "running", "verifying"]);
 
 /** The copy for one send, given the fix waiting for a yes (if any). */
 type Compose = (fix: PendingFix | null) => Message;

@@ -336,6 +336,8 @@ describe("messages", () => {
       { kind: "undo_update" as const, title: "Undo the latest update" },
       { kind: "restart" as const, title: "Restart the app" },
       { kind: "custom" as const, title: long },
+      { ...undo, mode: "helper" as const },
+      { kind: "custom" as const, title: long, mode: "helper" as const },
     ];
     const pushes = views.flatMap((v) => [
       messages.wakePush(v, 300),
@@ -353,13 +355,32 @@ describe("messages", () => {
       view({ title: "Checkout is slow", floor: null, app: "Maya's Shop" }),
     ];
     const calls = real.flatMap((v) =>
-      [null, ...fixes.slice(0, 3)].flatMap((f) => [
+      [null, ...fixes.slice(0, 3), { ...undo, mode: "helper" as const }].flatMap((f) => [
         messages.wakeCall(v, f),
         messages.backupCall(v, [maya], f),
         messages.backupCall(v, [maya, sam], f),
       ]),
     );
     for (const m of calls) expect(words(spoken(m)), spoken(m)).toBeLessThanOrEqual(30);
+  });
+
+  // Chrome walkthrough (22 Oct): the helper was already undoing the update alone, yet the push said
+  // 'Tap "I'm on it", or we'll call you in 5 seconds.'
+  it("the helper fixing alone: says what it is doing and that nothing is needed", () => {
+    const helper = { ...undo, title: "Undo the 11:16 update", mode: "helper" as const };
+    expect(messages.pendingFix(view({ app: "Maya's Shop" }), helper, [])).toEqual({
+      title: "Payments failing · Maya's Shop",
+      body: "Your helper is undoing the 11:16 update. Nothing to do.",
+    });
+    expect(messages.pendingFix(view(), helper, [maya]).body).toBe(
+      "Maya hasn't answered. Your helper is undoing the 11:16 update. Nothing to do.",
+    );
+    expect(messages.pendingFix(view(), { kind: "custom", title: "Say press 9", mode: "helper" }, []).body).toBe(
+      "Your helper is fixing it. Nothing to do.",
+    );
+    expect(spoken(messages.wakeCall(view({ app: "Maya's Shop" }), helper))).toBe(
+      "Pagerless. Payments are failing on Maya's Shop. Your helper is undoing the 11:16 update. Press 1 if you're on it.",
+    );
   });
 
   it("wake push: what broke if it fits, then what to do and when we call", () => {
