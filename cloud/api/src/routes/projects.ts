@@ -27,9 +27,9 @@ import { hex, newId, newSecret, sha256Hex } from "../crypto.js";
 import type { Plan, Project } from "../directory.js";
 import { ApiError, notFound } from "../errors.js";
 
-/** Plan limits from the mock's plan screen. Helper allowance size is still open (task 17). */
+/** Plan limits. Free = you + one backup (D-12). Helper allowance size is still open (task 17). */
 export const PLAN_LIMITS: Record<Plan, { people: number | null; apps: number | null }> = {
-  free: { people: 1, apps: 3 },
+  free: { people: 2, apps: 3 },
   team: { people: null, apps: null },
 };
 
@@ -38,7 +38,7 @@ export const INGEST_KEY_PREFIX = "pl_live_";
 /** How long ingest may keep accepting a revoked key (its cache TTL plus KV propagation). */
 export const REVOKE_PROPAGATION_S = 60;
 
-async function planOf(c: Ctx, accountId: string): Promise<Plan> {
+export async function planOf(c: Ctx, accountId: string): Promise<Plan> {
   return (await c.var.deps.directory.getAccount(accountId))?.plan ?? "free";
 }
 
@@ -235,7 +235,7 @@ plan.get("/", async (c) => {
   ]);
   return c.json({
     plan: p,
-    people: people.length,
+    people: { used: people.length, limit: PLAN_LIMITS[p].people },
     apps: apps.length,
     limits: PLAN_LIMITS[p],
     usage: { people: people.length, apps: apps.length },

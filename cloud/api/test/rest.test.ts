@@ -242,6 +242,27 @@ describe("rules, people, channels, webhooks", () => {
     expect((await h.req("POST", "/v1/rules/preset", { json: { preset: "handsoff" } })).status).toBe(403);
   });
 
+  it("Free covers you and one backup: a third person is refused in plain words (D-12)", async () => {
+    const h = harness();
+    await h.signIn(email("maya"));
+    const sam = await h.req("POST", "/v1/people/invite", { json: { name: "Sam", email: email("sam"), order: 1 } });
+    expect(sam.status).toBe(201);
+    expect(PlanView.parse(await json(await h.req("GET", "/v1/plan"))).people).toEqual({ used: 2, limit: 2 });
+
+    const sent = h.deliver.sent.length;
+    const lee = await h.req("POST", "/v1/people/invite", { json: { name: "Lee", email: email("lee"), order: 2 } });
+    expect(lee.status).toBe(402);
+    expect((await json<{ error: { code: string; message: string } }>(lee)).error).toMatchObject({
+      code: "plan_limit",
+      message: "Free covers you and one backup. Upgrade to add more people.",
+    });
+    // Nothing was added or emailed.
+    expect(h.deliver.sent.length).toBe(sent);
+    const direct = await h.req("POST", "/v1/people", { json: { name: "Lee", email: email("lee"), order: 2 } });
+    expect(direct.status).toBe(402);
+    expect(PlanView.parse(await json(await h.req("GET", "/v1/plan"))).people.used).toBe(2);
+  });
+
   it("returns a webhook signing secret once and stores only its reference", async () => {
     const h = harness();
     const me = await h.signIn(email());
@@ -303,7 +324,10 @@ describe("dashboard views (apps/web shapes)", () => {
     me.acc.addProblem({ id: "prb_1", title: "Order emails stuck", state: "resolved", lastSeenAt: h.clock.t });
 
     expect(MeView.parse(await json(await h.req("GET", "/v1/me"))).hasPasskey).toBe(false);
-    expect(PlanView.parse(await json(await h.req("GET", "/v1/plan")))).toMatchObject({ plan: "free", people: 1 });
+    expect(PlanView.parse(await json(await h.req("GET", "/v1/plan")))).toMatchObject({
+      plan: "free",
+      people: { used: 1, limit: 2 },
+    });
     expect(WeeklyView.parse(await json(await h.req("GET", "/v1/reports/weekly")))).toEqual({
       fixed: 2,
       needed: 1,

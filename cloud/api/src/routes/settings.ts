@@ -17,6 +17,7 @@ import { newId, newSecret } from "../crypto.js";
 import { ApiError, badRequest, forbidden, notFound } from "../errors.js";
 import { sendAccountEmail } from "../mail.js";
 import { sealChannelConfig } from "../secrets.js";
+import { PLAN_LIMITS, planOf } from "./projects.js";
 
 // ------------------------------------------------------------------ rules
 
@@ -68,6 +69,17 @@ const InviteBody = z.object({
   phoneE164: Phone.default(null),
 });
 
+/** Free covers you and one backup (D-12); paid plans have no cap. */
+async function checkPeopleLimit(c: Ctx, accountId: string, peopleNow: number): Promise<void> {
+  const limit = PLAN_LIMITS[await planOf(c, accountId)].people;
+  if (limit !== null && peopleNow >= limit) {
+    throw new ApiError("plan_limit", "Free covers you and one backup. Upgrade to add more people.", {
+      people: peopleNow,
+      limit,
+    });
+  }
+}
+
 /** Adds a person to the escalation list and emails them a sign-in invite. */
 people.post("/invite", async (c) => {
   const a = await requireAccount(c, { ownerOnly: true });
@@ -75,8 +87,10 @@ people.post("/invite", async (c) => {
   const body = await readJson(c, InviteBody);
   const email = normalizeEmail(body.email);
   const acc = deps.account(a.accountId);
-  const existing = (await upstream(c, "load people", () => acc.listPeople())).find((p) => p.email === email);
+  const current = await upstream(c, "load people", () => acc.listPeople());
+  const existing = current.find((p) => p.email === email);
   if (existing) throw badRequest(`${existing.name} is already on this account.`);
+  await checkPeopleLimit(c, a.accountId, current.length);
   const at = deps.now();
   const person: Person = {
     id: newId(IdPrefix.person, at, deps.random),
@@ -150,9 +164,11 @@ people.post("/", async (c) => {
   const body = await readJson(c, InviteBody);
   const email = normalizeEmail(body.email);
   const acc = deps.account(a.accountId);
-  if ((await upstream(c, "load people", () => acc.listPeople())).some((p) => p.email === email)) {
+  const current = await upstream(c, "load people", () => acc.listPeople());
+  if (current.some((p) => p.email === email)) {
     throw new ApiError("conflict", "This person is already on this account.");
   }
+  await checkPeopleLimit(c, a.accountId, current.length);
   const person: Person = {
     id: newId(IdPrefix.person, deps.now(), deps.random),
     name: body.name,
