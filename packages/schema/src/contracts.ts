@@ -378,7 +378,17 @@ export class NotSupported extends Error {
 }
 
 /** Workflow params. */
-export type EscalateParams = { accountId: string; problemId: string };
+export type EscalateParams = {
+  accountId: string;
+  problemId: string;
+  /**
+   * Additive. "tell": send at tell level whatever the problem's level (quiet hours apply). Used by Fix
+   * when it couldn't confirm a fix for lack of traffic: a human should know, but not be woken.
+   */
+  level?: "tell";
+  /** Additive. Plain-words body to send instead of the problem's own copy (max 1000 chars). */
+  note?: string;
+};
 /**
  * `mode` "verify" (additive, default "act"): the fix was already done elsewhere (e.g. the customer's
  * agent reported it via action_report, action state "verifying"); Fix only watches the error rate,
