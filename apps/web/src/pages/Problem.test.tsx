@@ -177,7 +177,8 @@ describe("Problem page", () => {
   it("I'll handle it: rejects the fix, takes the problem over", async () => {
     const { fetchSpy } = renderApp("/problems/prb_payments");
     await userEvent.click(await screen.findByRole("button", { name: "I'll handle it" }));
-    expect(await screen.findByText("You're handling this.")).toBeInTheDocument();
+    expect(await screen.findByText("YOU TOOK IT PAYMENTS FAILING", { selector: ".sr-only" })).toBeInTheDocument();
+    expect(screen.getByText(/Calls stopped; helper won't act alone/)).toBeInTheDocument();
     expect(calls(fetchSpy).filter((c) => c.startsWith("POST"))).toEqual([
       "POST /v1/actions/act_undo/reject",
       "POST /v1/problems/prb_payments/ack",

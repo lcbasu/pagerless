@@ -2,10 +2,11 @@ import type { Action, ActionKind, FloorKind } from "@pagerless/schema";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { ApiError, type ProblemView } from "../api";
-import { Lcd } from "../components/Lcd";
+import { ScreenHead } from "../components/ScreenHead";
 import { ErrorNote, Loading, useShell } from "../components/Shell";
 import { useDeps, useResource } from "../context";
-import { clock, KIND_VERB, lcdDuration, problemPhase, shortClock } from "../lib/format";
+import { clock, KIND_VERB, problemPhase, shortClock } from "../lib/format";
+import { problemPager } from "../lib/pager";
 import { PasskeyCancelled, PasskeyUnavailable } from "../lib/passkey";
 
 const FLOOR_PHRASE: Record<FloorKind, string> = {
@@ -61,62 +62,60 @@ export function ProblemPage() {
   return <ProblemBody view={view.data} reload={reload} />;
 }
 
+const PHASE_WORDS = {
+  needs_you: "waiting for you",
+  on_it: "you're on it",
+  fixing: "being fixed",
+  watching: "helper is watching",
+  fixed: "fixed",
+} as const;
+
 function ProblemBody({ view, reload }: { view: ProblemView; reload: () => void }) {
   const { problem, actions, timeline, appName } = view;
   const waiting = actions.find((a) => a.state === "awaiting_approval") ?? null;
+  const running = actions.find((a) => ACTIVE.includes(a.state)) ?? null;
   const phase = problemPhase(problem, waiting !== null);
+  const humanApproved = actions.find((a) => a.approval !== null && a.state === "done");
+  // "You spent" runs from the moment we reached a person (the hot timeline entry) to their yes.
+  const pagedAt = timeline.find((t) => t.hot)?.at ?? problem.openedAt;
+  const spentMs = humanApproved?.approval ? humanApproved.approval.at - pagedAt : null;
+  const sub = `${appName} · ${clock(problem.openedAt)} · ${PHASE_WORDS[phase]}${
+    phase === "fixed" && problem.resolvedAt ? ` ${clock(problem.resolvedAt)}` : ""
+  }`;
 
   return (
     <>
       <title>{`${problem.title} · Pagerless`}</title>
-      {phase === "fixed" ? (
-        <FixedView view={view} />
-      ) : (
-        <>
-          <p className="crumb">
-            {appName} · started {clock(problem.openedAt)} ·{" "}
-            {phase === "needs_you"
-              ? "waiting for you"
-              : phase === "on_it"
-                ? "you're on it"
-                : phase === "fixing"
-                  ? "being fixed"
-                  : "helper is watching"}
+      <ScreenHead
+        pager={problemPager({ problem, phase, waiting, running, spentMs })}
+        title={problem.title}
+        sub={sub}
+        live
+      >
+        {phase === "needs_you" && waiting && <AskBox action={waiting} problemId={problem.id} onDone={reload} />}
+        {phase === "on_it" && (
+          <p className="muted" role="status" style={{ margin: 0 }}>
+            You took it{problem.ackedAt ? ` at ${clock(problem.ackedAt)}` : ""}. Calls stopped; helper won't act alone.
           </p>
-          <h1 className="h2" style={{ marginTop: 2 }}>
-            {problem.title}
-          </h1>
-          <div className="two wide-left">
-            <div>
-              <Explain view={view} />
-              {phase === "needs_you" && waiting && <AskBox action={waiting} problemId={problem.id} onDone={reload} />}
-              {phase === "on_it" && (
-                <div className="ask" role="status">
-                  <p>
-                    <b>You're handling this.</b>
-                  </p>
-                  <p className="muted">
-                    You took it over{problem.ackedAt ? ` at ${clock(problem.ackedAt)}` : ""}. We stopped the calls and
-                    your helper won't act on its own.
-                  </p>
-                </div>
-              )}
-              {phase === "fixing" && <Fixing actions={actions} />}
-              {phase === "watching" && (
-                <div className="box plain pad" style={{ marginTop: 14 }} role="status">
-                  <p className="muted" style={{ margin: 0 }}>
-                    {actions.some((a) => a.state === "rejected")
-                      ? "You said not now. We'll keep watching and ask again if it gets worse."
-                      : actions.some((a) => ACTIVE.includes(a.state))
-                        ? "Your helper is fixing this now."
-                        : "Your helper is looking into this. Nothing needs you yet."}
-                  </p>
-                </div>
-              )}
-            </div>
-            <Timeline items={timeline} />
-          </div>
-        </>
+        )}
+        {phase === "fixing" && <Fixing running={running} />}
+        {phase === "watching" && (
+          <p className="muted" role="status" style={{ margin: 0 }}>
+            {actions.some((a) => a.state === "rejected")
+              ? "You said not now. We'll ask again if it gets worse."
+              : running
+                ? "Your helper is fixing this now."
+                : "Nothing needs you yet."}
+          </p>
+        )}
+      </ScreenHead>
+      {phase === "fixed" ? (
+        <FixedView view={view} humanApproved={humanApproved ?? null} />
+      ) : (
+        <div className="two wide-left">
+          <Explain view={view} />
+          <Timeline items={timeline} />
+        </div>
       )}
     </>
   );
@@ -130,15 +129,15 @@ function Explain({ view }: { view: ProblemView }) {
   return (
     <div className="box plain pad">
       <p>
-        <b>What's happening.</b> {d?.what ?? `${problem.eventCount.toLocaleString("en-US")} errors so far.`}
+        <b>What:</b> {d?.what ?? `${problem.eventCount.toLocaleString("en-US")} errors so far.`}
       </p>
       <p>
-        <b>Why.</b> {d?.why ?? "Your helper is still working out why."}
+        <b>Why:</b> {d?.why ?? "Still working it out."}
       </p>
       {proposed && (
         <p>
-          <b>What your helper wants to do.</b> {proposed.title}.{effect ? ` ${effect}` : ""}
-          {proposed.reversible ? " Can be redone later." : " This can't be undone."}
+          <b>Fix:</b> {proposed.title}.{effect ? ` ${effect}` : ""}
+          {proposed.reversible ? " Can be reversed." : " Can't be undone."}
         </p>
       )}
     </div>
@@ -254,26 +253,18 @@ export function AskBox({ action, problemId, onDone }: { action: Action; problemI
         </p>
       )}
       <p className="note" style={{ margin: 0 }}>
-        {action.policy === "ask" ? `Your rule: ask before ${KIND_VERB[action.kind]}.` : "This fix needs your yes."}{" "}
-        You'll confirm with Face ID.
+        {action.policy === "ask" ? `Your rule: ask before ${KIND_VERB[action.kind]}` : "Needs your yes"} · Face ID
       </p>
     </section>
   );
 }
 
-function Fixing({ actions }: { actions: Action[] }) {
-  const running = actions.find((a) => ACTIVE.includes(a.state));
+function Fixing({ running }: { running: Action | null }) {
   return (
-    <div className="ask" role="status">
-      <p>
-        <b>{running ? `${running.title}: in progress.` : "Fixing now."}</b>
-      </p>
-      <p className="muted">
-        {running?.state === "verifying"
-          ? "Done. Checking it worked for a few minutes before we close this."
-          : "Your helper is on it. We'll tell you when it's checked."}
-      </p>
-    </div>
+    <p className="muted" role="status" style={{ margin: 0 }}>
+      <b>{running ? running.title : "Fixing now"}</b>
+      {running?.state === "verifying" ? " · done, checking it holds" : " · in progress"}
+    </p>
   );
 }
 
@@ -297,63 +288,45 @@ function Timeline({ items }: { items: ProblemView["timeline"] }) {
   );
 }
 
-/** Screen 9: fixed. LCD summary, what's still waiting, and the teach-the-rule prompt. */
-function FixedView({ view }: { view: ProblemView }) {
+/** Screen 9: fixed. The pager has the summary; then what's still waiting, and the teach-the-rule prompt. */
+function FixedView({ view, humanApproved }: { view: ProblemView; humanApproved: Action | null }) {
   const { problem, actions, timeline } = view;
-  const humanApproved = actions.find((a) => a.approval !== null && a.state === "done");
-  // "You spent" runs from the moment we reached a person (the hot timeline entry) to their yes.
-  const pagedAt = timeline.find((t) => t.hot)?.at ?? problem.openedAt;
-  const fixedIn = (problem.resolvedAt ?? problem.lastSeenAt) - problem.openedAt;
-  const lines = [`FIXED IN ${lcdDuration(fixedIn)}`];
-  if (humanApproved?.approval) lines.push(`YOU SPENT ${lcdDuration(humanApproved.approval.at - pagedAt)}`);
   const followUps = actions.filter((a) => a.state === "proposed" || a.state === "awaiting_approval");
 
   return (
-    <>
-      <p className="crumb">
-        {view.appName} · started {clock(problem.openedAt)} · fixed
-        {problem.resolvedAt ? ` ${clock(problem.resolvedAt)}` : ""}
-      </p>
-      <h1 className="h2" style={{ marginTop: 2 }}>
-        {problem.title}
-      </h1>
-      <div className="two">
-        <div>
-          <Lcd lines={lines} />
-          {problem.summary && (
-            <p className="muted" style={{ margin: "12px 0 0" }}>
-              {problem.summary}
-            </p>
-          )}
-          {followUps.length > 0 && (
-            <div className="box plain pad" style={{ marginTop: 14 }}>
-              <p>
-                <b>Waiting for you</b>
-              </p>
-              <ul style={{ margin: 0, paddingLeft: 18 }}>
-                {followUps.map((a) => (
-                  <li key={a.id}>
-                    {a.title}
-                    {a.kind === "email_customers" ? " (not sent)" : ""}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <div style={{ marginTop: 14 }}>
-            <Timeline items={timeline} />
-          </div>
-        </div>
-        <div>
-          {humanApproved && humanApproved.policy === "ask" && problem.decision.floor && (
-            <TeachRule action={humanApproved} floor={problem.decision.floor} />
-          )}
-          <p style={{ marginTop: 14 }}>
-            <Link to="/home">Back to home</Link>
+    <div className="two">
+      <div>
+        {problem.summary && (
+          <p className="muted" style={{ margin: "0 0 14px" }}>
+            {problem.summary}
           </p>
-        </div>
+        )}
+        {followUps.length > 0 && (
+          <div className="box plain pad" style={{ marginBottom: 14 }}>
+            <p>
+              <b>Waiting for you</b>
+            </p>
+            <ul style={{ margin: 0, paddingLeft: 18 }}>
+              {followUps.map((a) => (
+                <li key={a.id}>
+                  {a.title}
+                  {a.kind === "email_customers" ? " (not sent)" : ""}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        <Timeline items={timeline} />
       </div>
-    </>
+      <div>
+        {humanApproved && humanApproved.policy === "ask" && problem.decision.floor && (
+          <TeachRule action={humanApproved} floor={problem.decision.floor} />
+        )}
+        <p style={{ marginTop: 14 }}>
+          <Link to="/home">Back to home</Link>
+        </p>
+      </div>
+    </div>
   );
 }
 
@@ -381,7 +354,7 @@ function TeachRule({ action, floor }: { action: Action; floor: FloorKind }) {
           </b>
         </p>
         <p className="muted">
-          You'll get a message instead of a call. Change it any time in <Link to="/rules">Helper rules</Link>.
+          A message, not a call. Change it in <Link to="/rules">Helper rules</Link>.
         </p>
       </div>
     );
@@ -400,7 +373,7 @@ function TeachRule({ action, floor }: { action: Action; floor: FloorKind }) {
       </p>
       <p className="muted">
         Only when {FLOOR_PHRASE[floor]}
-        {action.kind === "undo_update" ? " right after an update" : ""}. You'll get a message instead of a call.
+        {action.kind === "undo_update" ? " right after an update" : ""}. A message, not a call.
       </p>
       <div className="btn-row">
         <button type="button" className="btn" onClick={learn} disabled={st === "saving"}>

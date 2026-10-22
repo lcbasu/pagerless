@@ -104,6 +104,24 @@ const undo: Action = {
   updatedAt: at(22, 3, 10),
 };
 
+/** A fix the helper ran alone (no one's yes): what makes a closed problem "handled alone". */
+function helperFix(id: string, problemId: string, kind: Action["kind"], title: string, doneAt: number): Action {
+  return {
+    ...undo,
+    id,
+    problemId,
+    kind,
+    title,
+    params: {},
+    target: null,
+    policy: "alone",
+    state: "done",
+    approval: null,
+    createdAt: doneAt,
+    updatedAt: doneAt,
+  };
+}
+
 function resolvedProblem(id: string, title: string, openedAt: number, minutes: number, summary: string): Problem {
   return {
     id,
@@ -179,7 +197,11 @@ export function seed(): MockState {
         "Helper restarted the email sender. 31 emails went out.",
       ),
     ],
-    actions: [undo],
+    actions: [
+      undo,
+      helperFix("act_slow", "prb_slow", "add_capacity", "Add capacity for 2 hours", at(21, 19, 41)),
+      helperFix("act_email_restart", "prb_email", "restart", "Restart the email sender", at(20, 11, 3)),
+    ],
     timelines: {
       prb_payments: [
         { at: at(22, 3, 8), text: "You (via your AI) updated the shop", hot: false },

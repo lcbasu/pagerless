@@ -1,8 +1,10 @@
 import { type ActionKind, ALWAYS_NEVER, type FloorKind, type PolicyMode, type PolicyRule } from "@pagerless/schema";
 import { useState } from "react";
+import { ScreenHead } from "../components/ScreenHead";
 import { Segmented, type SegmentOption } from "../components/Segmented";
 import { ErrorNote, Loading } from "../components/Shell";
 import { useDeps, useResource } from "../context";
+import { rulesPager } from "../lib/pager";
 import { presetOf } from "./Setup";
 
 export type RuleRow = {
@@ -60,8 +62,6 @@ function applyLocal(rules: PolicyRule[], rule: PolicyRule): PolicyRule[] {
   return rules.some(slot) ? rules.map((r) => (slot(r) ? rule : r)) : [...rules, rule];
 }
 
-const PRESET_NAME = { careful: "Careful", balanced: "Balanced", handsoff: "Hands-off" } as const;
-
 export function Rules() {
   const { api } = useDeps();
   const rules = useResource((a) => a.rules());
@@ -94,10 +94,14 @@ export function Rules() {
   return (
     <>
       <title>Helper rules · Pagerless</title>
-      <h1 className="h2">What your helper may do</h1>
-      <p className="muted" style={{ margin: "-6px 0 14px" }}>
-        {preset ? `You're on ${PRESET_NAME[preset]}. ` : ""}Your helper can never change these. Only you can.
-      </p>
+      <ScreenHead
+        pager={rulesPager(
+          RULE_ROWS.map((r) => modeFor(r, current)),
+          preset,
+        )}
+        title="What your helper may do"
+        sub="Only you can change these."
+      />
       {error && <ErrorNote error={error} />}
       <ul className="box" style={{ listStyle: "none", padding: 0, margin: 0 }}>
         {RULE_ROWS.map((row) => {
@@ -105,9 +109,9 @@ export function Rules() {
           const factor =
             row.kind === "add_capacity" ? generalRule(current, "add_capacity")?.when?.maxCapacityFactor : undefined;
           const detail = locked
-            ? "Always off. No one can turn it on."
+            ? "Always off. Locked."
             : row.irreversible
-              ? "Can't be undone, so your helper always asks first."
+              ? "Can't be undone: always asks"
               : factor
                 ? `Up to ${factor}× · costs extra while on`
                 : changed.has(row.id)

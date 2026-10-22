@@ -32,7 +32,7 @@ describe("setup step 2: people and channels", () => {
   it("lists Maya first and Sam as backup, and can invite someone", async () => {
     renderApp("/setup/people");
     expect(await screen.findByText("Maya")).toBeInTheDocument();
-    expect(screen.getByText(/If Maya doesn't answer in 10 minutes/)).toBeInTheDocument();
+    expect(screen.getByText(/If Maya doesn't answer in 10 min/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Add someone" }));
     await userEvent.type(screen.getByLabelText("Name"), "Ari");
     await userEvent.type(screen.getByLabelText("Email"), "ari@mayasshop.com");

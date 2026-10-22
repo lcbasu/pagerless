@@ -1,11 +1,22 @@
 import type { Channel, OutcomeCounts, Problem } from "@pagerless/schema";
 import { useState } from "react";
 import { Link } from "react-router";
-import type { FeedItem, Home as HomeData, Project } from "../api";
+import type { FeedItem, Home as HomeData, ProblemView, Project } from "../api";
 import { Pager } from "../components/Lcd";
+import { ScreenHead } from "../components/ScreenHead";
 import { ErrorNote, Loading, useShell } from "../components/Shell";
 import { useDeps, useResource } from "../context";
-import { clock, dayClock, greeting, homeLine, lcdDuration, shortClock } from "../lib/format";
+import { clock, dayClock, greeting, shortClock } from "../lib/format";
+import {
+  alertsPager,
+  appsPager,
+  CHANNEL_NAME,
+  homePager,
+  peoplePager,
+  planPager,
+  problemsPager,
+  weeklyPager,
+} from "../lib/pager";
 import { AskBox } from "./Problem";
 import { ChannelList, PeopleList } from "./Setup";
 
@@ -34,9 +45,17 @@ export function Home() {
   const name = me.status === "ok" ? me.data.person.name : "";
   const first = needsYou[0];
 
+  const openIds = new Set(needsYou.map((p) => p.id));
+  const total = week.resolved + h.stats.told;
+
   return (
     <>
       <title>Home · Pagerless</title>
+      <ScreenHead
+        pager={homePager({ needsYou: needsYou.length, fixedToday: h.fixedToday })}
+        title={`${greeting(now())}${name ? `, ${name}` : ""}`}
+        sub={h.upDays !== null ? `Apps up ${h.upDays} day${h.upDays === 1 ? "" : "s"}` : undefined}
+      />
       {first && (
         <NeedsYouCard
           problem={first}
@@ -48,26 +67,7 @@ export function Home() {
           }}
         />
       )}
-      <div className="hello">
-        <Pager
-          size="sm"
-          tone={first ? "red" : "green"}
-          lines={
-            first
-              ? [`${needsYou.length} NEEDS YOU`, `HELPER FIXED ${h.fixedToday} TODAY`]
-              : ["ALL GOOD", `HELPER FIXED ${h.fixedToday} TODAY`]
-          }
-        />
-        <div>
-          <h1 className="h2" style={{ margin: 0 }}>
-            {greeting(now())}
-            {name ? `, ${name}` : ""}
-          </h1>
-          <p className="muted" style={{ margin: "4px 0 0" }}>
-            {homeLine({ needsYouNow: needsYou.length, neededYouThisWeek: week.neededYou, upDays: h.upDays })}
-          </p>
-        </div>
-      </div>
+      <h2 className="h3">This week{total > 0 ? ` · ${total} ${total === 1 ? "problem" : "problems"}` : ""}</h2>
       <section className="stats" aria-label="This week">
         <div className="box">
           <span className="n">{week.fixedByHelper}</span>
@@ -75,98 +75,120 @@ export function Home() {
         </div>
         <div className="box">
           <span className="n">{h.stats.told}</span>
-          <span>told you, nothing to do</span>
+          <span>told you, no action</span>
         </div>
         <div className={`box${week.neededYou > 0 ? " hot" : ""}`}>
           <span className="n">{week.neededYou}</span>
           <span>needed you</span>
         </div>
       </section>
-      <h2 className="h3">This week</h2>
       {h.feed.length === 0 ? (
-        <p className="muted">Nothing yet. When your helper fixes something, it shows up here.</p>
+        <p className="muted">Nothing yet.</p>
       ) : (
-        <>
-          <p className="story-sum">{weekSentence(week, h.stats.told)}</p>
-          {groupFeed(h.feed).map((day) => (
-            <section key={day.label} className="story-day" aria-label={day.label}>
-              <h3 className="day">{day.label}</h3>
-              <ul className="story">
-                {day.groups.map((g) => (
-                  <li key={g.items[0]?.id ?? g.title} className="story-row">
-                    <time className="when" dateTime={new Date(g.last).toISOString()}>
-                      {g.items.length > 1 ? `${shortClock(g.first)}–${shortClock(g.last)}` : shortClock(g.last)}
-                    </time>
-                    <span className={`gly ${g.kind}`} aria-hidden="true" />
-                    <div>
-                      <b>
-                        {g.problemId ? (
-                          <Link to={`/problems/${g.problemId}`} className="quiet">
-                            {g.items.length > 1 ? `${g.title}, ${g.items.length} times` : g.title}
-                          </Link>
-                        ) : g.items.length > 1 ? (
-                          `${g.title}, ${g.items.length} times`
-                        ) : (
-                          g.title
-                        )}
-                      </b>
-                      <p className="muted">{g.detail}</p>
-                      {g.items.length > 1 && (
-                        <div className="ticks">
-                          {g.items.map((i) => (
-                            <span key={i.id}>{shortClock(i.at)}</span>
-                          ))}
-                        </div>
+        groupFeed(h.feed, openIds).map((day) => (
+          <section key={day.label} className="story-day" aria-label={day.label}>
+            <h3 className="day">{day.label}</h3>
+            <ul className="story">
+              {day.groups.map((g) => (
+                <li key={g.items[0]?.id ?? g.title} className="story-row">
+                  <time className="when" dateTime={new Date(g.last).toISOString()}>
+                    {g.items.length > 1 ? `${shortClock(g.first)}–${shortClock(g.last)}` : shortClock(g.last)}
+                  </time>
+                  <span className={`gly ${g.kind === "open" ? "needed" : g.kind}`} aria-hidden="true" />
+                  <div>
+                    <b>
+                      {g.problemId ? (
+                        <Link to={`/problems/${g.problemId}`} className="quiet">
+                          {g.items.length > 1 ? `${g.title}, ${g.items.length} times` : g.title}
+                        </Link>
+                      ) : g.items.length > 1 ? (
+                        `${g.title}, ${g.items.length} times`
+                      ) : (
+                        g.title
                       )}
-                    </div>
-                    <span className="outcome">{OUTCOME[g.kind]}</span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
-        </>
+                    </b>
+                    <p className="muted">{g.detail}</p>
+                    {g.items.length > 1 && (
+                      <div className="ticks">
+                        {g.items.map((i) => (
+                          <span key={i.id}>{shortClock(i.at)}</span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  {g.kind === "fixed" && g.problemId ? (
+                    <FixedOutcome problemId={g.problemId} />
+                  ) : (
+                    <span className="outcome">{outcomeLabel(g.kind, null)}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))
       )}
       <p style={{ marginTop: 16 }}>
-        <Link to="/weekly">See this week's report</Link>
+        <Link to="/weekly">Weekly report</Link>
       </p>
     </>
   );
 }
 
-const OUTCOME: Record<FeedItem["kind"], string> = {
-  fixed: "handled alone",
-  told: "told you",
-  needed: "needed you",
-};
+/** How a week row is shown: the server's outcome, except that an open problem needs you (bug a). */
+export type RowKind = FeedItem["kind"] | "open";
 
-/** One plain sentence for the week, from the same counts as the cards (bug #18). */
-export function weekSentence(w: OutcomeCounts, told: number): string {
-  const total = w.resolved + told;
-  if (total === 0) return "Nothing happened this week.";
-  const parts = [`${total} ${total === 1 ? "problem" : "problems"}.`];
-  if (w.neededYou > 0) parts.push(`You stepped in ${w.neededYou === 1 ? "once" : `${w.neededYou} times`}.`);
-  if (w.fixedByHelper > 0) parts.push(`Your helper handled ${w.fixedByHelper} alone.`);
-  if (w.neededYou === 0) parts.push("You weren't needed once.");
-  return parts.join(" ");
+/** Did the helper itself fix it? Only a fix it ran with nobody's yes counts; a hand close does not (bug c). */
+export function helperFixed(view: ProblemView): boolean {
+  return view.actions.some((a) => a.state === "done" && a.approval === null);
+}
+
+/** The word at the end of a week row. `helperDidIt` is null when unknown (no problem to check, or still loading). */
+export function outcomeLabel(kind: RowKind, helperDidIt: boolean | null): string {
+  switch (kind) {
+    case "open":
+      return "needs you";
+    case "needed":
+      return "needed you";
+    case "told":
+      return "told you";
+    case "fixed":
+      return helperDidIt === true ? "handled alone" : helperDidIt === false ? "closed" : "fixed";
+  }
+}
+
+/** The server marks any resolved problem nobody touched as "fixed"; check the fix log before saying "handled alone". */
+function FixedOutcome({ problemId }: { problemId: string }) {
+  const view = useResource((a) => a.problem(problemId), problemId);
+  return (
+    <span className="outcome">
+      {view.status === "ok" ? outcomeLabel("fixed", helperFixed(view.data)) : view.status === "error" ? "fixed" : ""}
+    </span>
+  );
 }
 
 type FeedGroup = {
-  kind: FeedItem["kind"];
+  kind: RowKind;
   title: string;
   detail: string;
   problemId: string | null;
   first: number;
   last: number;
-  items: FeedItem[];
+  items: Array<{ id: string; at: number }>;
 };
 
 /**
  * Tell the story, don't print the log (design rule 5): per day, consecutive items with the same title and
  * outcome collapse into one line with a count and their times. Newest day first; within a day newest first.
  */
-export function groupFeed(feed: FeedItem[]): Array<{ label: string; groups: FeedGroup[] }> {
-  const sorted = [...feed].sort((a, b) => b.at - a.at);
+export function groupFeed(
+  feed: FeedItem[],
+  openIds: ReadonlySet<string> = new Set(),
+): Array<{ label: string; groups: FeedGroup[] }> {
+  const sorted = [...feed]
+    .map((f): Omit<FeedItem, "kind"> & { kind: RowKind } =>
+      f.kind !== "needed" && f.problemId !== null && openIds.has(f.problemId) ? { ...f, kind: "open" } : f,
+    )
+    .sort((a, b) => b.at - a.at);
   const days: Array<{ label: string; groups: FeedGroup[] }> = [];
   for (const f of sorted) {
     const label = new Date(f.at).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
@@ -206,10 +228,13 @@ function NeedsYouCard({ problem, more, onDone }: { problem: Problem; more: numbe
       <p className="eyebrow">
         <i aria-hidden="true" />
         Needs you · since {clock(problem.openedAt)}
-        {more > 0 ? ` · and ${more} more` : ""}
+        {more > 0 ? ` · +${more} more` : ""}
       </p>
+      {/* The title always opens the problem, with or without the yes/no below (bug b). */}
       <h2 id="needs-h" className="needs-title">
-        {problem.title}
+        <Link to={`/problems/${problem.id}`} className="quiet">
+          {problem.title}
+        </Link>
       </h2>
       <p className="muted">{d?.what ?? `${problem.eventCount.toLocaleString("en-US")} errors so far.`}</p>
       {pending ? (
@@ -230,17 +255,23 @@ const STATE_LABEL: Record<Problem["state"], { text: string; cls: string }> = {
   resolved: { text: "Fixed", cls: "st ok" },
 };
 
+/** Open first, then the rest; newest first within each. */
+const STATE_ORDER: Record<Problem["state"], number> = { open: 0, acked: 1, fixing: 1, resolved: 2 };
+
 export function Problems() {
+  const { now } = useDeps();
   const problems = useResource((a) => a.problems());
   if (problems.status === "loading") return <Loading what="Loading problems" />;
   if (problems.status === "error") return <ErrorNote error={problems.error} retry={problems.reload} />;
-  const list = [...problems.data].sort((a, b) => b.lastSeenAt - a.lastSeenAt);
+  const list = [...problems.data].sort(
+    (a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || b.lastSeenAt - a.lastSeenAt,
+  );
   return (
     <>
       <title>Problems · Pagerless</title>
-      <h1 className="h2">Problems</h1>
+      <ScreenHead pager={problemsPager(list, now())} title="Problems" />
       {list.length === 0 ? (
-        <p className="muted">No problems. Your helper will list them here as they come and go.</p>
+        <p className="muted">No problems yet.</p>
       ) : (
         <ul className="box" style={{ listStyle: "none", padding: 0, margin: 0 }}>
           {list.map((p) => (
@@ -285,7 +316,7 @@ function appLine(p: Project, nowMs: number): string {
     case "paused":
       return "Paused by you";
     case "waiting":
-      return `Waiting for its first signal${host}`;
+      return `No signal yet${host}`;
   }
 }
 
@@ -297,7 +328,11 @@ export function Apps() {
   return (
     <>
       <title>Apps · Pagerless</title>
-      <h1 className="h2">Apps</h1>
+      <ScreenHead pager={appsPager(projects.data)} title="Apps">
+        <Link to="/setup" className="btn alt sm">
+          Add an app
+        </Link>
+      </ScreenHead>
       <ul className="box" style={{ listStyle: "none", padding: 0, margin: 0, maxWidth: 560 }}>
         {projects.data.map((p) => (
           <li key={p.id} className="row">
@@ -309,40 +344,21 @@ export function Apps() {
             <span />
           </li>
         ))}
-        <li className="row">
-          <span className="plus" aria-hidden="true">
-            +
-          </span>
-          <Link to="/setup">Add an app</Link>
-          <span />
-        </li>
       </ul>
     </>
   );
 }
 
-const CHANNEL_NAME: Record<Channel["kind"], string> = {
-  push_ios: "Phone",
-  push_android: "Phone",
-  web: "Browser",
-  slack: "Slack",
-  telegram: "Telegram",
-  email: "Email",
-  webhook: "Webhook",
-  call: "Call",
-};
-
-function lastTestLine(channels: Channel[], nowMs: number): string {
+/** "Phone, Call: OK today" · "Email failed. Fix it now." · "Not tested yet" */
+export function lastTestLine(channels: Channel[], nowMs: number): string {
   const tested = channels.filter((c) => c.levels.length > 0 && c.lastTestAt !== null);
-  if (tested.length === 0) return "Not tested yet. Send a test so you know it works.";
+  if (tested.length === 0) return "Not tested yet";
   const failed = tested.filter((c) => c.lastTestOk === false);
-  if (failed.length > 0)
-    return `${failed.map((c) => CHANNEL_NAME[c.kind]).join(", ")} failed the last test. Fix it now.`;
+  if (failed.length > 0) return `${failed.map((c) => CHANNEL_NAME[c.kind]).join(", ")} failed. Fix it now.`;
   const names = [...new Set(tested.map((c) => CHANNEL_NAME[c.kind]))];
   const latest = Math.max(...tested.map((c) => c.lastTestAt ?? 0));
   const today = new Date(latest).toDateString() === new Date(nowMs).toDateString();
-  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
-  return `${list} ${names.length > 1 ? "all " : ""}worked ${today ? "today" : `on ${new Date(latest).toDateString()}`}`;
+  return `${names.join(", ")}: OK ${today ? "today" : new Date(latest).toDateString()}`;
 }
 
 export function Alerts() {
@@ -368,48 +384,48 @@ export function Alerts() {
     }
   }
 
-  if (alerts.status === "loading") return <Loading what="Loading alerts" />;
+  if (alerts.status === "loading" || channels.status === "loading") return <Loading what="Loading alerts" />;
   if (alerts.status === "error") return <ErrorNote error={alerts.error} retry={alerts.reload} />;
+  if (channels.status === "error") return <ErrorNote error={channels.error} retry={channels.reload} />;
   const a = alerts.data;
   return (
     <>
       <title>Alerts · Pagerless</title>
-      <h1 className="h2">Alerts</h1>
+      <ScreenHead pager={alertsPager(channels.data, now())} title="Alerts">
+        <button type="button" className="btn alt sm" onClick={sendTest} disabled={test.s === "sending"}>
+          {test.s === "sending" ? "Sending…" : "Send a test"}
+        </button>
+        <div aria-live="polite">
+          {test.s === "done" && <p className="ok-msg">Test sent. Check your phone.</p>}
+          {test.s === "error" && <ErrorNote error={test.error} />}
+        </div>
+      </ScreenHead>
       <ul className="box" style={{ listStyle: "none", padding: 0, margin: 0, maxWidth: 560 }}>
         <li className="row two">
           <div>
             <b>Wake me for</b>
-            <p className="muted">{a.wakeFor.length > 0 ? a.wakeFor.join(", ") : "Only things your helper can't fix"}</p>
+            <p className="muted">{a.wakeFor.length > 0 ? a.wakeFor.join(", ") : "Only what your helper can't fix"}</p>
           </div>
         </li>
         <li className="row two">
           <div>
             <b>Quiet hours</b>
-            <p className="muted">
-              {a.quietHours ? `${a.quietHours.from} to ${a.quietHours.to}: only "wake me" problems` : "Off"}
-            </p>
+            <p className="muted">{a.quietHours ? `${a.quietHours.from}–${a.quietHours.to} · wake-me only` : "Off"}</p>
           </div>
         </li>
         <li className="row two">
           <div>
             <b>Morning summary</b>
-            <p className="muted">{a.summary ? `${a.summary.at} in ${a.summary.where}` : "Off"}</p>
+            <p className="muted">{a.summary ? `${a.summary.at} · ${a.summary.where}` : "Off"}</p>
           </div>
         </li>
         <li className="row two">
           <div>
             <b>Last test</b>
-            <p className="muted">{channels.status === "ok" ? lastTestLine(channels.data, now()) : "…"}</p>
+            <p className="muted">{lastTestLine(channels.data, now())}</p>
           </div>
-          <button type="button" className="btn alt sm" onClick={sendTest} disabled={test.s === "sending"}>
-            {test.s === "sending" ? "Sending…" : "Send a test"}
-          </button>
         </li>
       </ul>
-      <div aria-live="polite">
-        {test.s === "done" && <p className="ok-msg">Test sent. Check your phone.</p>}
-        {test.s === "error" && <ErrorNote error={test.error} />}
-      </div>
       <h2 className="h3">Where alerts go</h2>
       <div style={{ maxWidth: 560 }}>
         <ChannelList />
@@ -419,15 +435,19 @@ export function Alerts() {
 }
 
 export function People() {
+  const people = useResource((a) => a.people());
   return (
     <>
       <title>People · Pagerless</title>
-      <h1 className="h2">Who should we wake?</h1>
+      <ScreenHead
+        pager={people.status === "ok" ? peoplePager(people.data) : { lines: ["LOADING"], tone: "off" }}
+        title="Who should we wake?"
+      />
       <div className="two">
         <PeopleList />
         <div>
           <h2 className="h3" style={{ marginTop: 0 }}>
-            How should we reach you?
+            How we reach you
           </h2>
           <ChannelList />
         </div>
@@ -459,7 +479,18 @@ export function Plan() {
   return (
     <>
       <title>Plan · Pagerless</title>
-      <h1 className="h2">Plan</h1>
+      <ScreenHead
+        pager={planPager(p)}
+        title="Plan"
+        sub={`${p.people.used}${p.people.limit === null ? "" : ` of ${p.people.limit}`} ${p.people.used === 1 ? "person" : "people"} · ${p.apps} app${p.apps === 1 ? "" : "s"}`}
+      >
+        {p.plan === "free" && (
+          <button type="button" className="btn sm" onClick={upgrade} disabled={busy}>
+            {busy ? "Opening checkout…" : "Upgrade"}
+          </button>
+        )}
+        {error && <ErrorNote error={error} />}
+      </ScreenHead>
       <div style={{ maxWidth: 560 }}>
         <div className={`box planc${p.plan === "free" ? " on" : ""}`}>
           <b>Free</b>
@@ -468,21 +499,10 @@ export function Plan() {
         </div>
         <div className={`box planc${p.plan === "team" ? " on" : ""}`}>
           <b>Team</b>
-          <p className="muted">More people · pay per alert we send · no per-seat price</p>
-          {p.plan === "team" ? (
-            <span className="st ok">Your plan</span>
-          ) : (
-            <button type="button" className="btn alt sm" onClick={upgrade} disabled={busy}>
-              {busy ? "Opening checkout…" : "Upgrade"}
-            </button>
-          )}
+          <p className="muted">More people · pay per alert · no seat price</p>
+          {p.plan === "team" && <span className="st ok">Your plan</span>}
         </div>
-        {error && <ErrorNote error={error} />}
-        <p className="note">
-          You use {p.people.used}
-          {p.people.limit === null ? "" : ` of ${p.people.limit}`} {p.people.used === 1 ? "person" : "people"} and{" "}
-          {p.apps} app{p.apps === 1 ? "" : "s"}. Phone calls use your own Twilio account, so we never mark them up.
-        </p>
+        <p className="note">Calls use your own Twilio. No markup.</p>
       </div>
     </>
   );
@@ -494,21 +514,17 @@ export function Weekly() {
   if (weekly.status === "loading") return <Loading what="Loading this week" />;
   if (weekly.status === "error") return <ErrorNote error={weekly.error} retry={weekly.reload} />;
   const w = weekly.data;
-  const fixedByHelper = w.fixedByHelper ?? w.fixed;
-  const neededYou = w.neededYou ?? w.needed;
+  const pager = weeklyPager({
+    fixedByHelper: w.fixedByHelper ?? w.fixed,
+    neededYou: w.neededYou ?? w.needed,
+    secondsSpent: w.secondsSpent,
+  });
   return (
     <>
       <title>This week · Pagerless</title>
       <h1 className="h2">This week</h1>
       <div className="dark-stage">
-        <Pager
-          lines={[
-            "THIS WEEK",
-            `HELPER FIXED ${fixedByHelper}`,
-            `YOU WERE NEEDED ${neededYou}`,
-            neededYou > 0 ? `> ${lcdDuration(w.secondsSpent * 1000)}` : "> 0 WAKE-UPS",
-          ]}
-        />
+        <Pager lines={pager.lines} tone={pager.tone} />
       </div>
     </>
   );

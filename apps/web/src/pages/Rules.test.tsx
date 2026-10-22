@@ -49,7 +49,7 @@ describe("Helper rules page", () => {
     renderApp("/rules");
     expect(await screen.findByRole("radiogroup", { name: "Restart something that's stuck" })).toBeInTheDocument();
     expect(screen.getByText("Up to 2× · costs extra while on")).toBeInTheDocument();
-    expect(screen.getByText(/You're on Balanced/)).toBeInTheDocument();
+    expect(screen.getByText("HELPER: BALANCED 3 ALONE, 4 ASK", { selector: ".sr-only" })).toBeInTheDocument();
   });
 
   it("changes a rule with the keyboard and saves it", async () => {
@@ -74,7 +74,7 @@ describe("Helper rules page", () => {
     expect(within(group).getByRole("radio", { name: "Never" })).toBeChecked();
     expect(within(group).getByRole("radio", { name: "Just do it" })).toBeDisabled();
     expect(within(group).getByRole("radio", { name: "Ask me" })).toBeDisabled();
-    expect(group).toHaveAccessibleDescription("Always off. No one can turn it on.");
+    expect(group).toHaveAccessibleDescription("Always off. Locked.");
   });
 
   it("irreversible fixes can't be set to Just do it", async () => {
