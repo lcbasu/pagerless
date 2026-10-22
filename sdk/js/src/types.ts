@@ -15,7 +15,7 @@ export interface PagerlessOptions {
   /** Ingest key (write-only). Default: env PAGERLESS_KEY. No key means the SDK stays off. */
   key?: string;
   /**
-   * Full events URL. Default: env PAGERLESS_ENDPOINT, else https://in.pagerless.dev/v1/events.
+   * Full events URL. Default: env PAGERLESS_ENDPOINT, else https://events.pagerless.dev/v1/events.
    * Local dev: http://localhost:8787/ingest/v1/events. A bare origin gets `/v1/events` appended.
    */
   endpoint?: string;

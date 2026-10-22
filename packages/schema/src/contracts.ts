@@ -462,10 +462,10 @@ export const WorkflowIds = {
 
 /**
  * Canonical ingest address. SDKs default to `${baseUrl}${eventsPath}` with `Authorization: Bearer <key>`;
- * PAGERLESS_ENDPOINT overrides the full events URL. Codename domain until the final name (task 12).
+ * PAGERLESS_ENDPOINT overrides the full events URL. events.pagerless.dev is pl-prod-ingest's custom domain.
  */
 export const Ingest = {
-  baseUrl: "https://in.pagerless.dev",
+  baseUrl: "https://events.pagerless.dev",
   eventsPath: "/v1/events",
   heartbeatPath: "/v1/heartbeat",
   otlpLogsPath: "/v1/otlp/v1/logs",

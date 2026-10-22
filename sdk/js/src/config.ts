@@ -3,7 +3,7 @@ import type { OutgoingEvent, PagerlessOptions, Tags } from "./types.js";
 import { SDK_NAME, SDK_VERSION } from "./version.js";
 
 /** Copied from `Ingest` in @pagerless/schema (dev-only dependency); a test keeps them equal. */
-export const INGEST_BASE_URL = "https://in.pagerless.dev";
+export const INGEST_BASE_URL = "https://events.pagerless.dev";
 export const INGEST_PATH = "/v1/events";
 export const DEFAULT_EVENTS_URL: string = `${INGEST_BASE_URL}${INGEST_PATH}`;
 export const LOCAL_EVENTS_URL = "http://localhost:8787/ingest/v1/events";

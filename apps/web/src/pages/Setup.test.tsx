@@ -132,7 +132,7 @@ describe("where the app sends events (regression: prod setup pointed apps at a h
   });
 
   it("the built-in address needs no extra line", () => {
-    expect(ingestEndpoint("https://in.pagerless.dev")).toBeNull();
+    expect(ingestEndpoint("https://events.pagerless.dev")).toBeNull();
     expect(aiPrompt("k")).toBe("Add Pagerless to my app.\nMy key is k");
     expect(envLines("k", null)).toBe("PAGERLESS_KEY=k");
   });
