@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { FakeAccount } from "@pagerless/mcp/testing";
 import {
   AccountError,
+  type AccountSettings,
   type Action,
   type ApprovalChallenge,
   type ApprovalProof,
@@ -43,6 +44,15 @@ export class ApiFakeAccount extends FakeAccount {
   acks: Array<{ problemId: string; personId: string }> = [];
   stats: WeekStats | null = null;
   rpId = "localhost";
+  timeZone: string | null = null;
+
+  async getSettings(): Promise<AccountSettings> {
+    return { timeZone: this.timeZone };
+  }
+  async setTimeZone(timeZone: string, _personId: string): Promise<AccountSettings> {
+    this.timeZone = timeZone;
+    return { timeZone };
+  }
 
   override async listPeople(): Promise<Person[]> {
     return this.people;

@@ -503,6 +503,29 @@ describe("dashboard views (apps/web shapes)", () => {
   });
 });
 
+describe("account settings", () => {
+  it("the owner sets the account time zone; typos are refused; members can't change it", async () => {
+    const h = harness();
+    const maya = await h.signIn(email("maya"));
+    expect(await json(await h.req("GET", "/v1/settings"))).toEqual({ timeZone: null });
+    const put = await h.req("PUT", "/v1/settings", { json: { timeZone: "Asia/Kolkata" } });
+    expect(put.status).toBe(200);
+    expect(await json(put)).toEqual({ timeZone: "Asia/Kolkata" });
+    expect(maya.acc.timeZone).toBe("Asia/Kolkata");
+    expect(await json(await h.req("GET", "/v1/settings"))).toEqual({ timeZone: "Asia/Kolkata" });
+    expect((await h.req("PUT", "/v1/settings", { json: { timeZone: "Asia/Kolkatta" } })).status).toBe(400);
+    expect((await h.req("PUT", "/v1/settings", { json: {} })).status).toBe(400);
+    expect(maya.acc.timeZone).toBe("Asia/Kolkata");
+
+    const samEmail = email("sam");
+    await h.req("POST", "/v1/people/invite", { json: { name: "Sam", email: samEmail, order: 1 } });
+    h.jar.clear();
+    await h.signIn(samEmail);
+    expect((await h.req("PUT", "/v1/settings", { json: { timeZone: "UTC" } })).status).toBe(403);
+    expect(maya.acc.timeZone).toBe("Asia/Kolkata");
+  });
+});
+
 describe("agent tokens and MCP", () => {
   async function token(h: H): Promise<{ token: string; id: string }> {
     const r = await h.req("POST", "/v1/tokens", { json: { name: "Claude Code" } });

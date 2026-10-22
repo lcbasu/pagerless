@@ -1,4 +1,6 @@
 import {
+  AccountSettings,
+  AccountSettingsBody,
   AlertSettings,
   type AlertSettingsView,
   ChannelKind,
@@ -13,7 +15,7 @@ import {
 } from "@pagerless/schema";
 import { Hono } from "hono";
 import { z } from "zod";
-import { type AppEnv, type Ctx, readJson, requireAccount, upstream } from "../context.js";
+import { type AppEnv, type Ctx, personOf, readJson, requireAccount, upstream } from "../context.js";
 import { hmacSha1Hex, newId, newSecret, safeEqual } from "../crypto.js";
 import { ApiError, forbidden, notFound } from "../errors.js";
 import { readSecret } from "../secrets.js";
@@ -126,6 +128,27 @@ alerts.put("/", async (c) => {
   }
   const saved = await upstream(c, "save alert settings", () => acc.setAlertSettings(next, a.actor));
   return c.json(alertView(saved));
+});
+
+// ------------------------------------------------------------------ account settings
+
+export const settings = new Hono<AppEnv>();
+
+/** `{ timeZone }`: the zone people see times in ("the 10:02 update"); null until someone sets it. */
+settings.get("/", async (c) => {
+  const a = await requireAccount(c);
+  const s = await upstream(c, "load account settings", () => c.var.deps.account(a.accountId).getSettings());
+  return c.json(AccountSettings.parse(s));
+});
+
+/** Owner sets the account time zone, e.g. the browser's on sign-in. Body `{ timeZone: "Asia/Kolkata" }`. */
+settings.put("/", async (c) => {
+  const a = await requireAccount(c, { ownerOnly: true });
+  const body = await readJson(c, AccountSettingsBody);
+  const s = await upstream(c, "save the time zone", () =>
+    c.var.deps.account(a.accountId).setTimeZone(body.timeZone, personOf(a)),
+  );
+  return c.json(AccountSettings.parse(s));
 });
 
 // ------------------------------------------------------------------ setup step 1 (screen 3)

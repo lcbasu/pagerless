@@ -8,6 +8,8 @@ import {
   type AccountPasskeysApi,
   type AccountProblemsApi,
   type AccountSecretsApi,
+  type AccountSettings,
+  type AccountSettingsApi,
   type AccountStatusApi,
   type AccountTrafficApi,
   type Action,
@@ -54,6 +56,7 @@ import {
   QueueMessage,
   SECRET_REF_RE,
   type TimelineItem,
+  TimeZone,
   Timing,
   type WeekStats,
   WorkflowIds,
@@ -187,6 +190,7 @@ export class AccountDO
     AccountConnectionsApi,
     AccountProblemsApi,
     AccountAlertsApi,
+    AccountSettingsApi,
     AccountStatusApi,
     AccountTrafficApi
 {
@@ -275,24 +279,19 @@ export class AccountDO
     return zones;
   }
 
-  async getSettings(): Promise<{ timeZone: string | null }> {
+  async getSettings(): Promise<AccountSettings> {
     return { timeZone: this.timeZone() };
   }
 
-  async setTimeZone(timeZone: string, personId: string): Promise<{ timeZone: string }> {
-    try {
-      new Intl.DateTimeFormat("en-US", { timeZone });
-    } catch {
-      throw new AccountError("invalid_input", `unknown time zone ${String(timeZone).slice(0, 60)}`);
-    }
+  async setTimeZone(timeZone: string, personId: string): Promise<AccountSettings> {
+    const parsed = TimeZone.safeParse(timeZone);
+    if (!parsed.success) throw new AccountError("invalid_input", `unknown time zone ${String(timeZone).slice(0, 60)}`);
     this.tx(() => {
-      this.setMeta("time_zone", timeZone);
-      this.audit_(personId, "settings.time_zone", { timeZone });
+      this.setMeta("time_zone", parsed.data);
+      this.audit_(personId, "settings.time_zone", { timeZone: parsed.data });
     });
-    // Rebuild the AI clients with the new zone on next use.
-    this.decider = null;
-    this.helper = null;
-    return { timeZone };
+    // ai() rebuilds its clients on next use: the resolved zone changed.
+    return { timeZone: parsed.data };
   }
 
   async getAlertSettings(): Promise<AlertSettings> {

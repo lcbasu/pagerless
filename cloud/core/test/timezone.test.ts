@@ -1,3 +1,4 @@
+import { accountErrorCode } from "@pagerless/schema";
 import { describe, expect, it } from "vitest";
 import { clockTime } from "../src/plan.js";
 import { inDO, maya, uid } from "./fixtures.js";
@@ -43,6 +44,20 @@ describe("time zone for plain-words times", () => {
     });
     expect(out.fromChannel.timeZone).toBe("Asia/Kolkata");
     expect(out.set.timeZone).toBe("America/New_York");
+  });
+
+  it("setTimeZone trims and validates the zone", async () => {
+    const out = await inDO(uid("acc"), async (o) => {
+      const set = await o.setTimeZone(" Asia/Kolkata ", "per_maya");
+      const bad = await o.setTimeZone("Mars/Olympus", "per_maya").then(
+        () => null,
+        (e: unknown) => accountErrorCode(e),
+      );
+      return { set, bad, now: await o.getSettings() };
+    });
+    expect(out.set).toEqual({ timeZone: "Asia/Kolkata" });
+    expect(out.bad).toBe("invalid_input");
+    expect(out.now.timeZone).toBe("Asia/Kolkata");
   });
 
   it("clockTime names UTC when the zone is unknown, so it never reads as local", () => {
