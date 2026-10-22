@@ -3,7 +3,6 @@ import { Shell } from "./components/Shell";
 import { AuthVerify, Login, Signup } from "./pages/Auth";
 import { Connect } from "./pages/Connect";
 import { Alerts, Apps, Home, People, Plan, Problems, Weekly } from "./pages/Dashboard";
-import { Landing } from "./pages/Landing";
 import { ProblemPage } from "./pages/Problem";
 import { Rules } from "./pages/Rules";
 import { SetupConnect, SetupHelper, SetupPeople } from "./pages/Setup";
@@ -52,7 +51,8 @@ function ShortProblemLink() {
 export function App() {
   return (
     <Routes>
-      <Route path="/" element={<Landing />} />
+      {/* The marketing site is apps/site on pagerless.dev; the app's own root is the dashboard (or sign-in). */}
+      <Route path="/" element={<Navigate to="/home" replace />} />
       <Route path="/signup" element={<Signup />} />
       <Route path="/login" element={<Login />} />
       <Route path="/auth/verify" element={<AuthVerify />} />

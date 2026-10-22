@@ -9,7 +9,7 @@ import { renderApp } from "./test-utils";
 
 /** Smoke: every route renders its main heading on the mock api, with no error shown. */
 const HEADINGS: Record<(typeof ROUTES)[number], string | RegExp> = {
-  "/": "Your app has a night shift now.",
+  "/": /^(Hello|Good morning|Good afternoon|Good evening), Maya$/,
   "/signup": "Create your account",
   "/login": "Log in",
   "/auth/verify": "Sign in to Pagerless",
