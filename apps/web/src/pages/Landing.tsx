@@ -49,7 +49,7 @@ export function Landing() {
                 See a night at 3 a.m.
               </a>
             </div>
-            <p className="note">Free for one person. No card.</p>
+            <p className="note">Free for you and one backup. No card.</p>
           </div>
           <Pager lines={["THIS WEEK", "HELPER FIXED 213", "YOU WERE NEEDED 1", "> 9 SECONDS"]} />
         </section>

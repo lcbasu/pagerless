@@ -116,5 +116,5 @@ function page(title: string, token: string | null): string {
   const form = token
     ? `<form method="post" action="/v1/auth/email/verify"><input type="hidden" name="token" value="${escapeHtml(token)}"><button type="submit">Continue</button></form>`
     : `<p>Ask for a new link from the sign-in page.</p>`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>${escapeHtml(title)}</title><style>body{font-family:system-ui,sans-serif;max-width:420px;margin:15vh auto;padding:0 16px;text-align:center}button{font-size:1rem;padding:.75rem 1.5rem;border:1px solid #111;border-radius:8px;background:#111;color:#fff;cursor:pointer}</style></head><body><h1>${escapeHtml(title)}</h1>${form}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><title>${escapeHtml(title)}</title><style>body{font-family:system-ui,sans-serif;max-width:420px;margin:15vh auto;padding:0 16px;text-align:center}button{font-size:1rem;padding:.75rem 1.5rem;border:1px solid #111;border-radius:8px;background:#111;color:#fff;cursor:pointer}</style></head><body><h1>${escapeHtml(title)}</h1>${form}</body></html>`;
 }

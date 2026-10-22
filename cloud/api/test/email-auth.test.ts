@@ -69,7 +69,13 @@ describe("email sign-in link", () => {
     const token = h.deliver.lastLinkToken();
     const page = await h.req("GET", `/v1/auth/email/verify?token=${token}`);
     expect(page.status).toBe(200);
-    expect(await page.text()).toContain('method="post"');
+    const html = await page.text();
+    expect(html).toContain('method="post"');
+    // Regression (walkthrough, 22 Oct): "no-referrer" makes Chrome send `Origin: null` on the form POST,
+    // which our own CSRF check refuses, so nobody could sign in by email in a browser. "strict-origin"
+    // still never sends the token (path and query are dropped) but keeps a real Origin.
+    expect(html).not.toContain('content="no-referrer"');
+    expect(html).toContain('<meta name="referrer" content="strict-origin">');
     const form = await h.req("POST", "/v1/auth/email/verify", { form: { token }, origin: API });
     expect(form.status).toBe(303);
     expect(form.headers.get("location")).toBe(`${WEB}/setup`);
