@@ -1,6 +1,7 @@
 import type { ApprovalChallenge, ApprovalProof } from "@pagerless/schema";
 import {
   type AuthenticationResponseJSON,
+  browserSupportsWebAuthn,
   type PublicKeyCredentialCreationOptionsJSON,
   type PublicKeyCredentialRequestOptionsJSON,
   type RegistrationResponseJSON,
@@ -24,14 +25,33 @@ export class PasskeyCancelled extends Error {
   }
 }
 
-function mapError(err: unknown): never {
+/** This browser can't use a passkey at all (no WebAuthn, or no platform authenticator). */
+export class PasskeyUnavailable extends Error {
+  constructor(options?: { cause?: unknown }) {
+    super("This browser can't use a passkey.", options);
+    this.name = "PasskeyUnavailable";
+  }
+}
+
+/**
+ * WebAuthn errors by type. NotAllowedError is both "cancelled" and "no passkey here" (browsers hide
+ * which, on purpose); the screen tells them apart with `hasPasskey`.
+ */
+export function mapPasskeyError(err: unknown): Error {
   const name = err instanceof Error ? err.name : "";
-  if (name === "NotAllowedError" || name === "AbortError") throw new PasskeyCancelled({ cause: err });
-  throw err;
+  const message = err instanceof Error ? err.message : "";
+  if (name === "NotAllowedError" || name === "AbortError") return new PasskeyCancelled({ cause: err });
+  if (name === "NotSupportedError" || /not supported/i.test(message)) return new PasskeyUnavailable({ cause: err });
+  return err instanceof Error ? err : new Error(String(err));
+}
+
+function mapError(err: unknown): never {
+  throw mapPasskeyError(err);
 }
 
 export const webauthnPasskey: Passkey = {
   async approve(c, now) {
+    if (!browserSupportsWebAuthn()) throw new PasskeyUnavailable();
     const optionsJSON: PublicKeyCredentialRequestOptionsJSON = {
       challenge: c.challenge,
       userVerification: "required",

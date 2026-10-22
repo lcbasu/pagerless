@@ -2,7 +2,8 @@ import type { ApprovalProof } from "@pagerless/schema";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { type Passkey, PasskeyCancelled } from "../lib/passkey";
+import { type Passkey, PasskeyCancelled, PasskeyUnavailable } from "../lib/passkey";
+import { seed } from "../mock/data";
 import { renderApp } from "../test-utils";
 
 const proof: ApprovalProof = {
@@ -91,6 +92,34 @@ describe("Problem page", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Face ID was cancelled. Nothing was changed.");
     expect(calls(fetchSpy)).not.toContain("POST /v1/actions/act_undo/approve");
     expect(screen.getByRole("button", { name: "Yes, undo it" })).toBeEnabled();
+  });
+
+  it("a browser that can't do passkeys says so and points to People or the phone (bug #6)", async () => {
+    // Regression (walkthrough, 22 Oct): this said "Face ID was cancelled" when nothing was cancelled.
+    const approve = vi.fn<Passkey["approve"]>(async () => {
+      throw new PasskeyUnavailable();
+    });
+    const { fetchSpy } = renderApp("/problems/prb_payments", { deps: { passkey: passkeyWith(approve) } });
+    await userEvent.click(await screen.findByRole("button", { name: "Yes, undo it" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "This browser doesn't have your passkey yet. Add one in People, or approve from your phone.",
+    );
+    expect(alert).not.toHaveTextContent(/cancelled/);
+    expect(within(alert).getByRole("link", { name: "Add one in People" })).toHaveAttribute("href", "/setup/people");
+    expect(calls(fetchSpy)).not.toContain("POST /v1/actions/act_undo/approve");
+    expect(screen.getByRole("button", { name: "Yes, undo it" })).toBeEnabled();
+  });
+
+  it("'cancelled' from someone with no passkey at all means no passkey here, not a cancel (bug #6)", async () => {
+    const state = seed();
+    state.me = { ...state.me, hasPasskey: false };
+    const approve = vi.fn<Passkey["approve"]>(async () => {
+      throw new PasskeyCancelled();
+    });
+    renderApp("/problems/prb_payments", { deps: { passkey: passkeyWith(approve) }, mock: { state } });
+    await userEvent.click(await screen.findByRole("button", { name: "Yes, undo it" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("This browser doesn't have your passkey yet.");
   });
 
   it("an expired challenge shows the server's plain message", async () => {

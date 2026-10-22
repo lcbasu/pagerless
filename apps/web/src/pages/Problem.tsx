@@ -6,7 +6,7 @@ import { Lcd } from "../components/Lcd";
 import { ErrorNote, Loading, useShell } from "../components/Shell";
 import { useDeps, useResource } from "../context";
 import { clock, KIND_VERB, lcdDuration, problemPhase, shortClock } from "../lib/format";
-import { PasskeyCancelled } from "../lib/passkey";
+import { PasskeyCancelled, PasskeyUnavailable } from "../lib/passkey";
 
 const FLOOR_PHRASE: Record<FloorKind, string> = {
   payments_failing: "payments break",
@@ -39,7 +39,9 @@ type ApproveState =
   | { s: "asking" }
   | { s: "signing" }
   | { s: "sending" }
-  | { s: "error"; message: string };
+  | { s: "error"; message: string }
+  /** This browser has no passkey for this person: point to People or the phone. */
+  | { s: "no_passkey" };
 
 const ACTIVE: Action["state"][] = ["approved", "running", "verifying"];
 
@@ -143,6 +145,7 @@ function Explain({ view }: { view: ProblemView }) {
 
 function AskBox({ action, problemId, onDone }: { action: Action; problemId: string; onDone: () => void }) {
   const { api, passkey, now } = useDeps();
+  const me = useResource((a) => a.me());
   const [st, setSt] = useState<ApproveState>({ s: "idle" });
   const [other, setOther] = useState<null | "handle" | "notnow">(null);
   const busy = st.s === "asking" || st.s === "signing" || st.s === "sending" || other !== null;
@@ -158,6 +161,12 @@ function AskBox({ action, problemId, onDone }: { action: Action; problemId: stri
       setSt({ s: "idle" });
       onDone();
     } catch (e) {
+      // "Cancelled" for a person with no passkey at all means the browser had nothing to offer.
+      const hasPasskey = me.status === "ok" ? me.data.hasPasskey : true;
+      if (e instanceof PasskeyUnavailable || (e instanceof PasskeyCancelled && !hasPasskey)) {
+        setSt({ s: "no_passkey" });
+        return;
+      }
       setSt({
         s: "error",
         message:
@@ -219,6 +228,12 @@ function AskBox({ action, problemId, onDone }: { action: Action; problemId: stri
       {st.s === "error" && (
         <p className="err" role="alert">
           {st.message}
+        </p>
+      )}
+      {st.s === "no_passkey" && (
+        <p className="err" role="alert">
+          This browser doesn't have your passkey yet. <Link to="/setup/people">Add one in People</Link>, or approve from
+          your phone.
         </p>
       )}
       <p className="note" style={{ margin: 0 }}>
