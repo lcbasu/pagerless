@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clock, dayClock, greeting, lcdDuration, lcdSlug, lcdText, shortClock } from "./format";
+import { clock, dayClock, greeting, homeLine, lcdDuration, lcdSlug, lcdText, shortClock } from "./format";
 
 const t = (h: number, m: number) => new Date(2026, 9, 22, h, m).getTime();
 
@@ -18,6 +18,25 @@ describe("format", () => {
     expect(greeting(t(8, 0))).toBe("Good morning");
     expect(greeting(t(14, 0))).toBe("Good afternoon");
     expect(greeting(t(21, 0))).toBe("Good evening");
+  });
+
+  it("the home line agrees with the needed-you count (bug #4)", () => {
+    // Regression (walkthrough, 22 Oct): "You haven't been needed" next to a "needed you 3" stat.
+    expect(homeLine({ needsYouNow: 0, neededYouThisWeek: 3, upDays: 7 })).toBe(
+      "Nothing needs you now. You were needed 3 times this week.",
+    );
+    expect(homeLine({ needsYouNow: 0, neededYouThisWeek: 1, upDays: null })).toBe(
+      "Nothing needs you now. You were needed once this week.",
+    );
+    expect(homeLine({ needsYouNow: 1, neededYouThisWeek: 3, upDays: 7 })).toBe(
+      "Something needs a yes from you. Everything else is handled.",
+    );
+    expect(homeLine({ needsYouNow: 0, neededYouThisWeek: 0, upDays: 7 })).toBe(
+      "Your apps have been up all week. You haven't been needed.",
+    );
+    expect(homeLine({ needsYouNow: 0, neededYouThisWeek: 0, upDays: 2 })).toBe(
+      "Your apps are up. You haven't been needed.",
+    );
   });
 
   it("LCD text is upper-case ASCII the pager font can show", () => {

@@ -5,7 +5,7 @@ import type { FeedItem, Home as HomeData, Project } from "../api";
 import { Lcd, Pager } from "../components/Lcd";
 import { ErrorNote, Loading } from "../components/Shell";
 import { useDeps, useResource } from "../context";
-import { clock, dayClock, greeting } from "../lib/format";
+import { clock, dayClock, greeting, homeLine } from "../lib/format";
 import { ChannelList, PeopleList } from "./Setup";
 
 const FEED_LABEL: Record<FeedItem["kind"], { text: string; cls: string }> = {
@@ -67,11 +67,7 @@ export function Home() {
             {name ? `, ${name}` : ""}
           </h1>
           <p className="muted" style={{ margin: "4px 0 0" }}>
-            {allGood
-              ? h.upDays !== null && h.upDays >= 7
-                ? "Your apps have been up all week. You haven't been needed."
-                : "Your apps are up. You haven't been needed."
-              : "Something needs a yes from you. Everything else is handled."}
+            {homeLine({ needsYouNow: needsYou.length, neededYouThisWeek: week.neededYou, upDays: h.upDays })}
           </p>
         </div>
       </div>

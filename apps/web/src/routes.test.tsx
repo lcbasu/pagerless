@@ -65,6 +65,15 @@ describe("screens with data", () => {
     expect(screen.getByText("needed you").previousSibling).toHaveTextContent("3");
   });
 
+  it("home never says 'you haven't been needed' when the stats say you were (bug #4)", async () => {
+    const state = seed();
+    state.problems = state.problems.map((p) => ({ ...p, state: "resolved" as const }));
+    state.stats = { fixed: 1, told: 0, needed: 3, resolved: 4, fixedByHelper: 1, neededYou: 3 };
+    renderApp("/home", { mock: { state } });
+    expect(await screen.findByText("Nothing needs you now. You were needed 3 times this week.")).toBeInTheDocument();
+    expect(screen.queryByText(/haven't been needed/)).not.toBeInTheDocument();
+  });
+
   it("apps lists each app with its host", async () => {
     renderApp("/apps");
     expect(await screen.findByText("Maya's Shop")).toBeInTheDocument();
