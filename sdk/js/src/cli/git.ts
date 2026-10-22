@@ -23,7 +23,7 @@ async function git(run: Runner, args: string[], input?: string) {
 }
 
 /** Paths with uncommitted changes (porcelain v1, -z: renames carry a second path). */
-async function dirtyPaths(run: Runner): Promise<Set<string>> {
+export async function dirtyPaths(run: Runner): Promise<Set<string>> {
   const r = await git(run, ["status", "--porcelain", "-z", "--untracked-files=all"]);
   const out = new Set<string>();
   const parts = r.stdout.split("\0");
@@ -36,19 +36,42 @@ async function dirtyPaths(run: Runner): Promise<Set<string>> {
   return out;
 }
 
+/** A file as of the last commit; null when it isn't in HEAD (new, or not a git repo). */
+export async function headVersion(run: Runner, path: string): Promise<string | null> {
+  const r = await git(run, ["show", `HEAD:${path}`]);
+  return r.code === 0 ? r.stdout : null;
+}
+
+export async function isGitRepo(run: Runner): Promise<boolean> {
+  const r = await git(run, ["rev-parse", "--is-inside-work-tree"]);
+  return r.code === 0 && r.stdout.trim() === "true";
+}
+
 /**
  * Before anything is written: makes a fresh branch from where the person is. Returns why not when the
  * repo can't take a clean PR (not git, or a file connect edits already has the person's own changes).
  */
-export async function startBranch(run: Runner, editPaths: string[]): Promise<GitStart | { skip: string }> {
-  const inside = await git(run, ["rev-parse", "--is-inside-work-tree"]);
-  if (inside.code !== 0 || inside.stdout.trim() !== "true") return { skip: "not a git repo" };
+export async function startBranch(
+  run: Runner,
+  editPaths: string[],
+  /** Uncommitted files that hold only an earlier connect run's changes: they belong in this PR. */
+  owned: string[] = [],
+): Promise<GitStart | { skip: string }> {
+  if (!(await isGitRepo(run))) return { skip: "not a git repo" };
   const dirty = await dirtyPaths(run);
+  for (const p of owned) dirty.delete(p);
   const mixed = editPaths.filter((p) => dirty.has(p));
   if (mixed.length > 0)
     return { skip: `${mixed[0]} already has your own uncommitted changes, so the edits stay uncommitted` };
   const head = await git(run, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
-  const base = head.code === 0 && head.stdout.trim() ? head.stdout.trim() : null;
+  const current = head.code === 0 && head.stdout.trim() ? head.stdout.trim() : null;
+  // A rerun on connect's own branch keeps using it.
+  if (current && (current === BRANCH || current.startsWith(`${BRANCH}-`))) {
+    const up = await git(run, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]);
+    const fromUp = up.code === 0 ? up.stdout.trim().replace(/^origin\//, "") : "";
+    return { branch: current, base: fromUp && fromUp !== current ? fromUp : null, dirty };
+  }
+  const base = current;
   for (let n = 1; n <= 20; n++) {
     const branch = n === 1 ? BRANCH : `${BRANCH}-${n}`;
     const exists = await git(run, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
