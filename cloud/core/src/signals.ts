@@ -19,7 +19,7 @@ export const Floor = {
   http5xxMinRate: 0.05,
   /** …and at least this multiple of the usual (EWMA) count per bucket. */
   http5xxBaselineFactor: 3,
-  /** crash_loop wakes at this many process-start errors in one bucket. */
+  /** crash_loop wakes when startup errors or process exits span this many restarts in the window. */
   crashLoopMinStarts: 3,
   /** Default seconds without a heartbeat before app_silent (overridable by env). */
   silentAfterS: 300,
@@ -60,6 +60,30 @@ export function isStartupCrash(e: IngestEvent): boolean {
   if (e.type !== "error") return false;
   const phase = e.tags?.phase ?? e.tags?.lifecycle;
   return phase !== undefined && STARTUP_PHASES.has(phase.toLowerCase());
+}
+
+/** SDK convention (sdk/js): an uncaught error that ends the process carries tags.exit = "1". */
+export function isProcessExit(e: IngestEvent): boolean {
+  return e.type === "error" && e.tags?.exit === "1";
+}
+
+/**
+ * How many process restarts this event proves for crash_loop (0 or 1). A deploy marker never
+ * counts: a re-announced release is also every healthy restart and every serverless cold start,
+ * and ingest may drop it as a repeat. A process exit is one restart. A startup-phase error is one
+ * restart only as its process's first report of that error: SDKs send the first one at once
+ * (no window_s) and fold repeats from the same process into windowed counts (window_s set), so
+ * one boot that fails many times still counts once.
+ */
+export function crashRestarts(e: IngestEvent): 0 | 1 {
+  if (e.type !== "error") return 0;
+  if (isProcessExit(e)) return 1;
+  return isStartupCrash(e) && e.window_s === undefined ? 1 : 0;
+}
+
+/** crash_loop: crashes across at least `crashLoopMinStarts` restarts within the window (two buckets). */
+export function crashLoopOverThreshold(restartsInWindow: number): boolean {
+  return restartsInWindow >= Floor.crashLoopMinStarts;
 }
 
 export function is5xx(e: IngestEvent): boolean {

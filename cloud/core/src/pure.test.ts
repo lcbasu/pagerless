@@ -7,6 +7,8 @@ import { monthKey, priceMicroUsd } from "./meter.js";
 import { scrub, scrubRoute } from "./scrub.js";
 import {
   bucketStart,
+  crashLoopOverThreshold,
+  crashRestarts,
   fingerprintOf,
   http5xxOverThreshold,
   isPaymentEvent,
@@ -147,3 +149,27 @@ function input(floor: "payments_failing" | null) {
     samples: [],
   };
 }
+
+describe("crash_loop signals", () => {
+  it("a deploy marker (re-announced release) never counts as a crash restart", () => {
+    expect(crashRestarts(e({ type: "deploy", release: "v2" }))).toBe(0);
+    expect(crashRestarts(e({ type: "deploy", release: "v2", tags: { phase: "startup" } }))).toBe(0);
+  });
+
+  it("a startup-phase error counts once per process: the first report, not windowed repeats", () => {
+    expect(crashRestarts(e({ tags: { phase: "startup" } }))).toBe(1);
+    expect(crashRestarts(e({ tags: { phase: "startup" }, count: 30, window_s: 10 }))).toBe(0);
+    expect(crashRestarts(e({ tags: { phase: "request" } }))).toBe(0);
+    expect(crashRestarts(e())).toBe(0);
+  });
+
+  it("a process exit counts as one restart", () => {
+    expect(crashRestarts(e({ tags: { exit: "1" } }))).toBe(1);
+    expect(crashRestarts(e({ type: "custom", tags: { exit: "1" } }))).toBe(0);
+  });
+
+  it("wakes at 3 restarts in the window", () => {
+    expect(crashLoopOverThreshold(2)).toBe(false);
+    expect(crashLoopOverThreshold(3)).toBe(true);
+  });
+});

@@ -85,6 +85,8 @@ import { DATA_KEY_AAD, decodeText, encodeText, open, parseMasterKey, type Sealed
 import {
   bucketStart,
   type Counter,
+  crashLoopOverThreshold,
+  crashRestarts,
   FLOOR_TITLES,
   Floor,
   fingerprintOf,
@@ -93,6 +95,7 @@ import {
   is5xx,
   isPaymentEvent,
   isPaymentRoute,
+  isProcessExit,
   isRequestMetric,
   isStartupCrash,
   nextCadence,
@@ -483,8 +486,8 @@ export class AccountDO
         e.service,
       );
       if (last?.release === e.release) {
-        // Same release announced again: the process restarted. Repeated restarts are a crash loop.
-        this.bumpFloor(projectId, "crash_loop", e, at, e.count, touched);
+        // Same release announced again: a restart. On its own it never counts toward crash_loop
+        // (healthy restarts and cold starts look the same); see crashRestarts.
         return touched;
       }
       this.sql.exec(
@@ -514,8 +517,10 @@ export class AccountDO
       this.bumpFloor(projectId, "payments_failing", e, at, e.count, touched, fp);
       return touched;
     }
-    if (isStartupCrash(e)) {
-      this.bumpFloor(projectId, "crash_loop", e, at, e.count, touched, fp);
+    if (
+      (isStartupCrash(e) || isProcessExit(e)) &&
+      this.bumpFloor(projectId, "crash_loop", e, at, e.count, touched, fp)
+    ) {
       return touched;
     }
     if (is5xx(e)) {
@@ -705,7 +710,11 @@ export class AccountDO
     );
   }
 
-  /** Counts a floor-candidate event; the problem is "wake" once the floor threshold is crossed. */
+  /**
+   * Counts a floor-candidate event; the problem is "wake" once the floor threshold is crossed.
+   * Returns false when the event isn't this floor's to handle (a lone process exit mid-run is an
+   * ordinary error until exits repeat), so the caller groups it as a pattern instead.
+   */
   private bumpFloor(
     projectId: string,
     kind: Extract<FloorKind, "payments_failing" | "crash_loop">,
@@ -714,28 +723,22 @@ export class AccountDO
     n: number,
     touched: Map<string, boolean>,
     fp?: string,
-  ): void {
-    const signal = kind === "payments_failing" ? "payments" : "starts";
-    const c = this.addToCounter(projectId, signal, at, n);
+  ): boolean {
     let crossed: boolean;
     if (kind === "payments_failing") {
+      const c = this.addToCounter(projectId, "payments", at, n);
       crossed = paymentsOverThreshold(windowCount(c), windowCount(this.counter(projectId, "pay_req", at)));
-    } else if (e.type === "deploy") {
-      // A re-announced release is a process start. Serverless apps cold-start all the time, so
-      // restarts alone only count when they are well above the usual rate and errors come with them.
-      const usual = Floor.http5xxBaselineFactor * 2 * (c.ewma ?? 0);
-      crossed =
-        windowCount(c) >= Math.max(Floor.crashLoopMinStarts, usual) &&
-        windowCount(this.counter(projectId, "errors", at)) > 0;
     } else {
-      crossed = windowCount(c) >= Floor.crashLoopMinStarts;
+      // Restarts proven by crashes (startup errors, process exits), never by deploy markers.
+      const c = this.addToCounter(projectId, "crash_restarts", at, crashRestarts(e));
+      crossed = crashLoopOverThreshold(windowCount(c));
     }
     const key = floorKey(projectId, kind);
-    const existing = this.openProblemByKey(key);
-    if (!crossed && !existing && kind === "crash_loop" && e.type === "deploy") return; // one restart is normal
+    if (!crossed && kind === "crash_loop" && !isStartupCrash(e) && !this.openProblemByKey(key)) return false;
     this.openOrUpdate(projectId, key, FLOOR_TITLES[kind], at, n, fp ?? null, touched, {
       floor: crossed ? kind : null,
     });
+    return true;
   }
 
   private openProblemByKey(key: string): ProblemRow | null {

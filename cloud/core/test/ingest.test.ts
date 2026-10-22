@@ -149,17 +149,47 @@ describe("ingest: floor signals", () => {
   const deploy = (acc: string) =>
     msg(acc, event({ type: "deploy", release: "v2", error: undefined, route: undefined }));
 
-  it("crash_loop: the same release announced again and again (restarts) with errors wakes", async () => {
+  it("crash_loop: a re-announced release never counts, even with errors around it", async () => {
     const acc = uid("acc");
-    const out = await inDO(acc, async (o) => {
+    const problems = await inDO(acc, async (o) => {
       await o.ingest([deploy(acc)]);
-      const one = await o.ingest([deploy(acc)]);
+      await o.ingest([deploy(acc)]);
       await o.ingest([msg(acc, event({ error: { type: "Panic", message: "nil map" } })), deploy(acc), deploy(acc)]);
-      return { one, problems: await o.listProblems({}) };
+      await o.ingest(Array.from({ length: 10 }, () => deploy(acc)));
+      return o.listProblems({});
     });
-    expect(out.one.opened).toHaveLength(0);
-    const crash = out.problems.find((p) => p.decision.floor === "crash_loop");
-    expect(crash?.decision.level).toBe("wake");
+    expect(problems.map((p) => p.key).filter((k) => k.includes("crash_loop"))).toEqual([]);
+    expect(problems.map((p) => p.decision.floor)).not.toContain("crash_loop");
+  });
+
+  it("crash_loop: one boot failing many times at startup (windowed repeats) is one restart, not a loop", async () => {
+    const acc = uid("acc");
+    const problems = await inDO(acc, async (o) => {
+      await o.ingest([
+        deploy(acc),
+        msg(acc, event({ tags: { phase: "startup" } })),
+        msg(acc, event({ tags: { phase: "startup" }, count: 40, window_s: 10 })),
+        deploy(acc),
+        deploy(acc),
+      ]);
+      return o.listProblems({});
+    });
+    expect(problems.map((p) => p.decision.floor)).not.toContain("crash_loop");
+  });
+
+  it("crash_loop: process exits across 3 restarts wake; a single exit is an ordinary error", async () => {
+    const acc = uid("acc");
+    const exit = () =>
+      msg(acc, event({ error: { type: "TypeError", message: "x is undefined" }, tags: { exit: "1" } }));
+    const out = await inDO(acc, async (o) => {
+      await o.ingest([exit()]);
+      const after1 = await o.listProblems({});
+      await o.ingest([exit(), exit()]);
+      return { after1, after3: await o.listProblems({}) };
+    });
+    expect(out.after1.map((p) => p.decision.floor)).not.toContain("crash_loop");
+    expect(out.after1.map((p) => p.key).filter((k) => k.includes("crash_loop"))).toEqual([]);
+    expect(out.after3.find((p) => p.decision.floor === "crash_loop")?.decision.level).toBe("wake");
   });
 
   it("crash_loop: cold starts without errors (serverless) never page", async () => {
