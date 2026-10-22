@@ -2,6 +2,7 @@
  * `pagerless` for edge runtimes and browsers (Cloudflare Workers, Vercel Edge, and any bundle built
  * without the node condition). `init` starts the client; nothing global is patched.
  */
+import { checkIn, monitor } from "./checkin.js";
 import type { Client } from "./client.js";
 import { withPagerless } from "./edge.js";
 import { capture, close, event, flush, init as initClient } from "./global.js";
@@ -21,6 +22,8 @@ const pagerless: {
   flush: typeof flush;
   close: typeof close;
   withPagerless: typeof withPagerless;
-} = { init, capture, event, flush, close, withPagerless };
+  checkIn: typeof checkIn;
+  monitor: typeof monitor;
+} = { init, capture, event, flush, close, withPagerless, checkIn, monitor };
 
 export default pagerless;
