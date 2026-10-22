@@ -1045,7 +1045,8 @@ export class AccountDO
       confidence: d.confidence,
       plan: d.plan.map((s) => s.kind),
     });
-    this.event_(problemId, "diagnosis", `Likely cause: ${d.what}`);
+    // The cause is `why`; `what` is the symptom, already in the title. A placeholder has no cause to name.
+    this.event_(problemId, "diagnosis", d.model === "none" ? d.why : `Likely cause: ${d.why}`);
     // Each host fix the helper suggests becomes an action; policy decides alone / ask / never.
     for (const p of proposals) {
       const dup = this.first<{ id: string }>(
