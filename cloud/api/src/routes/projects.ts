@@ -1,4 +1,6 @@
 import {
+  CheckInEdit,
+  CheckInSlug,
   type HeartbeatStatus,
   hashIngestKey,
   IdPrefix,
@@ -128,6 +130,41 @@ projects.patch("/:id", async (c) => {
   const p = await c.var.deps.directory.updateProject(a.accountId, c.req.param("id"), patch, c.var.deps.now());
   if (!p) throw notFound("We couldn't find this app.");
   return c.json({ project: p });
+});
+
+// ------------------------------------------------------------------ scheduled-job check-ins
+
+/** The app's check-ins: name, last run, next due, state. Jobs appear on their first check-in. */
+projects.get("/:id/checkins", async (c) => {
+  const a = await requireAccount(c);
+  const p = await c.var.deps.directory.getProject(a.accountId, c.req.param("id"));
+  if (!p) throw notFound("We couldn't find this app.");
+  const checkins = await upstream(c, "load scheduled jobs", () => c.var.deps.account(a.accountId).listCheckIns(p.id));
+  return c.json({ checkins });
+});
+
+/** Creates or edits a check-in. From then on the schedule the SDK sends no longer changes it. */
+projects.put("/:id/checkins/:slug", async (c) => {
+  const a = await requireAccount(c, { ownerOnly: true });
+  const slug = CheckInSlug.safeParse(c.req.param("slug"));
+  if (!slug.success) throw notFound("We couldn't find this job.");
+  const edit = await readJson(c, CheckInEdit);
+  const p = await c.var.deps.directory.getProject(a.accountId, c.req.param("id"));
+  if (!p) throw notFound("We couldn't find this app.");
+  const checkin = await upstream(c, "save this job", () =>
+    c.var.deps.account(a.accountId).setCheckIn(p.id, slug.data, edit, a.actor),
+  );
+  return c.json({ checkin });
+});
+
+projects.delete("/:id/checkins/:slug", async (c) => {
+  const a = await requireAccount(c, { ownerOnly: true });
+  const p = await c.var.deps.directory.getProject(a.accountId, c.req.param("id"));
+  if (!p) throw notFound("We couldn't find this app.");
+  await upstream(c, "stop watching this job", () =>
+    c.var.deps.account(a.accountId).removeCheckIn(p.id, c.req.param("slug"), a.actor),
+  );
+  return c.json({ removed: true });
 });
 
 // ------------------------------------------------------------------ ingest keys (write-only, per project)
