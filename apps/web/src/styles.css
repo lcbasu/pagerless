@@ -938,45 +938,58 @@ a:hover {
   border-radius: 50%;
   background: #4a4f54;
 }
-.pager .keys .led::after {
-  content: "";
-  position: absolute;
-  inset: 3px 9px;
-  border-radius: 4px;
-  background: transparent;
+/* Light colours: one meaning everywhere (red = needs you, amber = watching, green = good, off = quiet).
+   The whole right key is the light: lit plastic with a glow, like a real beeper. */
+.tone-red {
+  --lit: #ff4b2b;
+  --lit-hi: #ff8a6b;
+  --lit-dim: #6a2a20;
 }
-/* Light colours: one meaning everywhere (red = needs you, amber = watching, green = good, off = quiet). */
+.tone-amber {
+  --lit: #f4b740;
+  --lit-hi: #ffd88a;
+  --lit-dim: #5e4a22;
+}
+.tone-green {
+  --lit: #6fc35e;
+  --lit-hi: #a8e39a;
+  --lit-dim: #2f4a2a;
+}
 .tone-red .pchip-led,
-.tone-red .keys .led::after {
-  background: #ff4b2b;
-  box-shadow: 0 0 10px 2px rgba(255, 75, 43, 0.7);
-  animation: pg-pulse 1.1s ease-in-out infinite;
-}
 .tone-amber .pchip-led,
-.tone-amber .keys .led::after {
-  background: #f4b740;
-  box-shadow: 0 0 8px 1px rgba(244, 183, 64, 0.55);
-}
 .tone-green .pchip-led,
-.tone-green .keys .led::after {
-  background: #7bc86c;
-  box-shadow: 0 0 8px 1px rgba(123, 200, 108, 0.5);
+.tone-red .keys .led,
+.tone-amber .keys .led,
+.tone-green .keys .led {
+  background: radial-gradient(ellipse at 50% 35%, var(--lit-hi), var(--lit) 70%);
+  box-shadow:
+    0 0 12px 2px color-mix(in srgb, var(--lit) 65%, transparent),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.25);
+}
+.tone-red .pchip-led,
+.tone-red .keys .led {
+  animation: pg-pulse 1.1s ease-in-out infinite;
 }
 .pager.tone-off .lcd {
   filter: saturate(0.6) brightness(0.92);
 }
+/* Blink between lit and the unlit tinted plastic, so the key never vanishes. */
 @keyframes pg-pulse {
   0%,
   100% {
-    opacity: 1;
+    background: radial-gradient(ellipse at 50% 35%, var(--lit-hi), var(--lit) 70%);
+    box-shadow:
+      0 0 12px 2px color-mix(in srgb, var(--lit) 65%, transparent),
+      inset 0 -2px 0 rgba(0, 0, 0, 0.25);
   }
   50% {
-    opacity: 0.25;
+    background: var(--lit-dim);
+    box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.45);
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .tone-red .pchip-led,
-  .tone-red .keys .led::after {
+  .tone-red .keys .led {
     animation: none;
   }
 }
@@ -1000,9 +1013,6 @@ a:hover {
 .pager.sm .keys span {
   width: 28px;
   height: 11px;
-}
-.pager.sm .keys .led::after {
-  inset: 2px 7px;
 }
 
 .needs {
