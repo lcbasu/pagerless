@@ -20,3 +20,17 @@ Locked on 7 October 2026. A change to any of these updates this file and
 
 Hard floor (AI can never silence): app silent, crash loop, 5xx above
 threshold, payments failing.
+
+## Agent loop (answered 22 October 2026)
+
+| # | Area | Decision |
+|---|------|----------|
+| D-1 | Agents | Both: our built-in helper plus MCP (and REST, signed webhooks) for the customer's own agent. |
+| D-2 | Approval | Passkey (Face ID / fingerprint) for every risky fix. |
+| D-3 | Who acts | Built-in safe fixes (undo an update, restart, add capacity) through host APIs; everything else goes to the customer's agent. |
+| D-4 | State | One Durable Object per customer, after a load test. |
+| D-5 | Watchdog | Same Cloudflare account, separate region. Accepted risk: a Cloudflare-wide outage silences both. |
+| D-6 | Look | "Pager": warm paper, charcoal, LCD green, signal orange, hairline borders. |
+| D-7 | Helper AI | Claude Opus 5.5, effort tuned per step; Jev stays the cheap first filter. |
+| D-8 | Free AI | Free plan includes a monthly helper allowance; after it, the helper pauses to "tell me". Size open. |
+| D-9 | Hosts | Top 25 hosts on launch day; list and API checks in docs/artifacts/pagerless.html#hosts. |

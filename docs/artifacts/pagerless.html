@@ -319,7 +319,7 @@ details.appendix>summary .small{display:block;font-family:var(--sans);font-size:
 <div class="wrap">
 
 <header>
-  <div class="kicker">Pagerless (codename) · version 7.1 · 22 October 2026</div>
+  <div class="kicker">Pagerless (codename) · version 8 · 22 October 2026</div>
   <h1>The human loop for <mark>software that agents run</mark></h1>
   <p class="lede">Add one package. Agents watch and fix your app; Pagerless pulls in a human only when it truly needs one, and makes that moment take seconds.</p>
   <nav class="toc2">
@@ -331,6 +331,7 @@ details.appendix>summary .small{display:block;font-family:var(--sans);font-size:
     <a href="#resilient">Resilient</a>
     <a href="#scale">Scale</a>
     <a href="#decisions">Decisions</a>
+    <a href="#hosts">Launch hosts</a>
     <a href="#tasks">Tasks</a>
     <a href="#risks">Risks</a>
     <a href="#evidence">Evidence</a>
@@ -697,7 +698,7 @@ flowchart LR
     CH["Slack · Telegram · webhook"]
     TW["Customer's Twilio"]
   end
-  WD["Watchdog&lt;br/&gt;second provider"]
+  WD["Watchdog&lt;br/&gt;other Cloudflare region"]
   SDK --> ING
   OT --> ING
   WH --> ING
@@ -751,13 +752,13 @@ flowchart LR
   A -->|Jev down| B["Haiku decides"]
   B -->|all AI down| R["Rules only&lt;br/&gt;unsure = Tell, never Log"]
   R -->|core down| P["Passthrough:&lt;br/&gt;floor signals pushed raw"]
-  P -->|Cloudflare down| W["Watchdog on a second provider&lt;br/&gt;calls you directly"]
+  P -->|region down| W["Watchdog in another region&lt;br/&gt;calls you directly"]
   style W fill:#F8E4E1,stroke:#B0372B
   style R fill:#FFF3D6,stroke:#9A5F07
   </pre></div>
   <ul class="ruled">
     <li><b>Every step degrades to louder, never quieter.</b> A failure can make Pagerless noisier; it can't make it silent.</li>
-    <li><b>Watching ourselves.</b> A watchdog on a second provider sends a canary every minute and calls the on-call human if it isn't delivered in 60 s.</li>
+    <li><b>Watching ourselves.</b> A watchdog in a separate Cloudflare region (D-5) sends a canary every minute and calls the on-call human if it isn't delivered in 60 s.</li>
     <li><b>Channels.</b> Every channel tested daily; a broken one is reported on a working one.</li>
     <li><b>Target.</b> 99.99%, p99 under 30 s from event to first delivery attempt.<span class="src">Decision 11 · high</span></li>
     <li><b>Drills.</b> Monthly chaos drill: kill a region, kill the AI tier, revoke a channel; publish the results.</li>
@@ -777,17 +778,54 @@ flowchart LR
 </section>
 
 <section id="decisions">
-  <h2>Decisions needed from you</h2>
-  <p class="small">Locked decisions 1–12 stay as recorded in docs/DECISIONS.md. These are new for the agent loop.</p>
+  <h2>Decisions</h2>
+  <p class="small">Answered 22 October 2026. Decisions 1–12 are in docs/DECISIONS.md.</p>
   <div class="tbl"><table>
-    <tr><th>#</th><th>Question</th><th>Options</th><th>Recommended</th></tr>
-    <tr><td class="w-id">D-1</td><td>How do agents connect?</td><td>MCP + REST + webhooks · our own agent only · humans only</td><td><span class="pill p-good">MCP + REST + webhooks</span></td></tr>
-    <tr><td class="w-id">D-2</td><td>How does a human approve a critical action?</td><td>Passkey (Face ID) · one tap · tap + typed code</td><td><span class="pill p-good">Passkey</span></td></tr>
-    <tr><td class="w-id">D-3</td><td>Who runs the action?</td><td>Customer's agent only · built-in safe actions (rollback, restart, scale) + agent for the rest · Pagerless does everything</td><td><span class="pill p-good">Built-in safe actions + agent</span></td></tr>
-    <tr><td class="w-id">D-4</td><td>Where does incident state live?</td><td>Durable Object per tenant · Postgres with row-level security · D1</td><td><span class="pill p-good">Durable Object per tenant</span></td></tr>
-    <tr><td class="w-id">D-5</td><td>Where does the watchdog run?</td><td>Second provider (Fly.io or a separate AWS account) · same Cloudflare account · none</td><td><span class="pill p-good">Second provider</span></td></tr>
-    <tr class="new"><td class="w-id">D-6</td><td>Product look</td><td>"Pager": warm paper, charcoal plastic, LCD green, signal orange, plain words · dark "Phosphor" (dropped in v7)</td><td><span class="pill p-good">Pager</span></td></tr>
+    <tr><th>#</th><th>Question</th><th>Recommended</th><th>Decided</th></tr>
+    <tr class="new"><td class="w-id">D-1</td><td>How do AI helpers connect?</td><td>MCP + REST + webhooks</td><td><span class="pill p-good">Both: our built-in helper + MCP for their own agent</span></td></tr>
+    <tr class="new"><td class="w-id">D-2</td><td>How does a human approve a risky fix?</td><td>Passkey</td><td><span class="pill p-good">Passkey (Face ID / fingerprint)</span></td></tr>
+    <tr class="new"><td class="w-id">D-3</td><td>Who performs the fix?</td><td>Built-in safe fixes + their agent</td><td><span class="pill p-good">Built-in safe fixes + their agent</span></td></tr>
+    <tr class="new"><td class="w-id">D-4</td><td>Where does state live?</td><td>Durable Object per customer</td><td><span class="pill p-good">Durable Object per customer</span> <span class="small">load test first (task 3)</span></td></tr>
+    <tr class="new"><td class="w-id">D-5</td><td>Where does the watchdog run?</td><td>Second provider</td><td><span class="pill p-warn">Same Cloudflare account, other region</span><span class="src">Risk: a Cloudflare-wide outage silences product and watchdog together. See Risks.</span></td></tr>
+    <tr class="new"><td class="w-id">D-6</td><td>Product look</td><td>Pager</td><td><span class="pill p-good">Pager, hairline borders (v7.1)</span></td></tr>
+    <tr class="new"><td class="w-id">D-7</td><td>What powers the built-in helper?</td><td>Claude Opus 5.5, effort per step</td><td><span class="pill p-good">Claude Opus 5.5, effort per step</span><span class="src">$4 / $20 per million input / output tokens · Claude API skill model table, cached 25 Sep 2026 · high</span></td></tr>
+    <tr class="new"><td class="w-id">D-8</td><td>Who pays for helper AI on the free plan?</td><td>Monthly allowance, then "tell me"</td><td><span class="pill p-good">Monthly allowance, then "tell me"</span> <span class="small">size of allowance: open</span></td></tr>
+    <tr class="new"><td class="w-id">D-9</td><td>Which hosts get built-in safe fixes at launch?</td><td>Vercel first</td><td><span class="pill p-good">Top 25 hosts, all on launch day</span> <span class="small">see Launch hosts</span></td></tr>
   </table></div>
+</section>
+
+<section id="hosts">
+  <h2>Launch hosts (D-9)</h2>
+  <p class="small">Candidate list, not yet ranked by data. Alerts work on every host from day one (package or OpenTelemetry). Built-in fixes need each host's API; every cell is unverified until task 14 checks it.</p>
+  <div class="tbl"><table>
+    <tr><th>#</th><th>Host</th><th>Kind</th><th>Undo update</th><th>Restart</th><th>Add capacity</th></tr>
+    <tr><td class="w-id">1</td><td>Vercel</td><td>Frontend + functions</td><td>verify</td><td>n/a</td><td>verify</td></tr>
+    <tr><td class="w-id">2</td><td>Netlify</td><td>Frontend + functions</td><td>verify</td><td>n/a</td><td>n/a</td></tr>
+    <tr><td class="w-id">3</td><td>Cloudflare Workers / Pages</td><td>Edge</td><td>verify</td><td>n/a</td><td>n/a</td></tr>
+    <tr><td class="w-id">4</td><td>Railway</td><td>App platform</td><td>verify</td><td>verify</td><td>verify</td></tr>
+    <tr><td class="w-id">5</td><td>Render</td><td>App platform</td><td>verify</td><td>verify</td><td>verify</td></tr>
+    <tr><td class="w-id">6</td><td>Fly.io</td><td>App platform</td><td>verify</td><td>verify</td><td>verify</td></tr>
+    <tr><td class="w-id">7</td><td>Heroku</td><td>App platform</td><td>verify</td><td>verify</td><td>verify</td></tr>
+    <tr><td class="w-id">8</td><td>Supabase</td><td>Database + functions</td><td>verify</td><td>verify</td><td>verify</td></tr>
+    <tr><td class="w-id">9</td><td>Firebase</td><td>Hosting + functions</td><td>verify</td><td>n/a</td><td>n/a</td></tr>
+    <tr><td class="w-id">10</td><td>Google Cloud Run</td><td>Containers</td><td>verify</td><td>verify</td><td>verify</td></tr>
+    <tr><td class="w-id">11</td><td>AWS Amplify</td><td>Frontend + functions</td><td>verify</td><td>n/a</td><td>n/a</td></tr>
+    <tr><td class="w-id">12</td><td>AWS App Runner / ECS / Lambda</td><td>Containers, functions</td><td>verify</td><td>verify</td><td>verify</td></tr>
+    <tr><td class="w-id">13</td><td>Azure App Service / Container Apps</td><td>App platform</td><td>verify</td><td>verify</td><td>verify</td></tr>
+    <tr><td class="w-id">14</td><td>DigitalOcean App Platform</td><td>App platform</td><td>verify</td><td>verify</td><td>verify</td></tr>
+    <tr><td class="w-id">15</td><td>Replit Deployments</td><td>AI builder hosting</td><td>verify</td><td>verify</td><td>verify</td></tr>
+    <tr><td class="w-id">16</td><td>Lovable</td><td>AI builder hosting</td><td>verify</td><td>verify</td><td>n/a</td></tr>
+    <tr><td class="w-id">17</td><td>Bolt (bolt.new)</td><td>AI builder hosting</td><td>verify</td><td>verify</td><td>n/a</td></tr>
+    <tr><td class="w-id">18</td><td>Deno Deploy</td><td>Edge</td><td>verify</td><td>n/a</td><td>n/a</td></tr>
+    <tr><td class="w-id">19</td><td>Koyeb</td><td>App platform</td><td>verify</td><td>verify</td><td>verify</td></tr>
+    <tr><td class="w-id">20</td><td>Northflank</td><td>App platform</td><td>verify</td><td>verify</td><td>verify</td></tr>
+    <tr><td class="w-id">21</td><td>Coolify</td><td>Self-hosted platform</td><td>verify</td><td>verify</td><td>verify</td></tr>
+    <tr><td class="w-id">22</td><td>Convex</td><td>Backend</td><td>verify</td><td>n/a</td><td>n/a</td></tr>
+    <tr><td class="w-id">23</td><td>Appwrite Cloud</td><td>Backend</td><td>verify</td><td>verify</td><td>n/a</td></tr>
+    <tr><td class="w-id">24</td><td>Neon</td><td>Database</td><td>verify (branch restore)</td><td>verify</td><td>verify</td></tr>
+    <tr><td class="w-id">25</td><td>Expo EAS (mobile updates)</td><td>Mobile releases</td><td>verify</td><td>n/a</td><td>n/a</td></tr>
+  </table></div>
+  <p class="small">Where a host has no API for a fix, the built-in helper hands it to the customer's agent or asks the human; the alert still works.</p>
 </section>
 
 <section id="tasks">
@@ -814,7 +852,9 @@ flowchart LR
     <li><b>An agent action makes things worse.</b> Policy gates, reversible-first actions, automatic verify-or-roll-back, and the never-list.</li>
     <li><b>Jev confidently wrong on a non-floor incident.</b> Hard floor grows during dogfooding; demotions audited; calibration tracked live.</li>
     <li><b>Apple doesn't grant Critical Alerts.</b> Time-Sensitive push plus the call fallback; the call is what guarantees waking.</li>
-    <li><b>Durable Object home region outage.</b> Watchdog on a second provider pages directly; incident state rebuilt from the audit log.</li>
+    <li><b>Watchdog on the same Cloudflare account (D-5).</b> A Cloudflare-wide outage stops the product and its watchdog together, so nobody is called; customers are left with only their host's own alerts. Cheapest fix if this changes: a second provider for a few dollars a month.</li>
+    <li><b>25 hosts on day one (D-9).</b> Each connector is its own integration to build, test and keep working as host APIs change. Launch slips if any host lags; mitigated by shipping alerts for all 25 and fixes where verified.</li>
+    <li><b>Durable Object home region outage.</b> Watchdog in another region pages directly; incident state rebuilt from the audit log.</li>
     <li><b>Sentry, PostHog or Better Stack ship the same loop.</b> They own SDKs already; our edge is the agent-plus-human loop and staying small. Speed matters.</li>
     <li><b>Focus away from Rivane.</b> Dogfood-first timing (Decision 8) holds.</li>
   </ul>
@@ -893,16 +933,16 @@ flowchart LR
   ];
   var STATUSES = ["To do", "In progress", "Needs your decision", "Blocked", "Done", "Moved"];
   var TASKS = [
-    { id: 1, s: "decide", st: "Needs your decision", size: "S", t: "Answer D-1 to D-6",
-      what: "Agent interface, approval method, who acts, state store, watchdog host, palette.", why: "They shape the first code.", how: "Pick per row in Decisions.", done: "Recorded in docs/DECISIONS.md and this doc.", ref: "" },
+    { id: 1, s: "decide", st: "Done", size: "S", t: "Answer D-1 to D-9",
+      what: "Agent interface, approval, who acts, state store, watchdog, look, helper model, free AI, launch hosts.", why: "They shape the first code.", how: "Answered 22 Oct 2026.", done: "Recorded in docs/DECISIONS.md and this doc.", ref: "" },
     { id: 2, s: "now", st: "To do", size: "M", t: "Ingest Workers + write-only keys",
       what: "OTLP and JSON ingest at the edge, idempotency keys, per-project write-only keys.", why: "Everything starts here.", how: "Workers + Queues; Terraform for Cloudflare.", done: "A test event from three regions lands once, with p99 under 1 s to the queue.", ref: "" },
     { id: 3, s: "now", st: "To do", size: "M", t: "Incident Durable Object + load test",
       what: "Per-tenant incident state, grouping, hard-floor rules.", why: "Single writer for agent, human and timers.", how: "DO with SQLite storage; synthetic storm test.", done: "10,000 errors become 1 incident; load test numbers recorded.", ref: "" },
     { id: 4, s: "now", st: "To do", size: "M", t: "pagerless/auto (JS/TS)",
       what: "Thin OTel wrapper: group, scrub, heartbeat, edge runtimes.", why: "The one-line install.", how: "Node, Vercel Edge, Workers targets.", done: "Install to first event under 5 minutes on a fresh Next.js app.", ref: "" },
-    { id: 5, s: "now", st: "To do", size: "S", t: "Watchdog on a second provider",
-      what: "Canary every minute; calls directly if undelivered in 60 s.", why: "Pagerless must never fail silently.", how: "Per D-5.", done: "Cloudflare path disabled in a drill: call arrives within 2 minutes.", ref: "" },
+    { id: 5, s: "now", st: "To do", size: "S", t: "Watchdog in a separate Cloudflare region",
+      what: "Canary every minute; calls directly via Twilio if undelivered in 60 s.", why: "Pagerless must never fail silently.", how: "Per D-5: same account, separate Worker and region.", done: "Main pipeline disabled in a drill: call arrives within 2 minutes.", ref: "" },
     { id: 6, s: "next", st: "To do", size: "M", t: "Decide: floor, baseline, Jev, Claude",
       what: "The decision cascade with live calibration.", why: "Cheap for most, smart for rare.", how: "Jev typed output; Claude Opus 5.5 when unsure; Haiku 4.5 fallback.", done: "Every decision logged with confidence; fallback chain tested.", ref: "" },
     { id: 7, s: "next", st: "To do", size: "M", t: "Escalation Workflows + Slack + your Twilio",
@@ -919,6 +959,14 @@ flowchart LR
       what: "Name with .com free and a clean trademark search.", why: "Pagerless .com and .ai are taken.", how: "Shortlist, check, decide.", done: "Domain registered; package name reserved.", ref: "" },
     { id: 13, s: "later", st: "To do", size: "M", t: "Public launch after Neo is live",
       what: "Site, status page, docs, free tier.", why: "Decision 8.", how: "Launch to solo devs and AI-built apps.", done: "First 50 external projects connected.", ref: "" }
+    ,{ id: 14, s: "next", st: "To do", size: "M", t: "Rank and verify the 25 launch hosts",
+      what: "Rank hosts by real usage among AI-built apps; check each API for undo, restart, add capacity.", why: "D-9 commits to all 25 on day one.", how: "Public usage data + each host's API docs; fill the Launch hosts table with sources.", done: "Every cell is yes / no with a source link.", ref: "" },
+    { id: 15, s: "next", st: "To do", size: "L", t: "Host connectors for all 25",
+      what: "OAuth or token connect + the fixes each host supports.", why: "Built-in safe fixes (D-3).", how: "One connector interface; contract tests per host against a sandbox account.", done: "Each connector passes undo/restart/scale tests where the host supports them.", ref: "" },
+    { id: 16, s: "next", st: "To do", size: "M", t: "Built-in helper on Claude Opus 5.5",
+      what: "Diagnosis and safe-fix planning; effort per step; free monthly allowance then 'tell me'.", why: "D-1, D-7, D-8.", how: "Prompt caching on the stable system prompt; typed outputs; metering per account.", done: "Diagnoses the sample payment outage correctly; allowance stops AI, not alerts.", ref: "" },
+    { id: 17, s: "decide", st: "Needs your decision", size: "S", t: "Size of the free helper allowance",
+      what: "How many AI diagnoses per month are free.", why: "D-8 left the number open.", how: "Measure cost per diagnosis during dogfood, then set it.", done: "Number on the plan page.", ref: "" }
   ];
   var stageLabel = {}; STAGES.forEach(function (s) { stageLabel[s.k] = s.label; });
   var fStage = null, fStatus = null, open = {};
