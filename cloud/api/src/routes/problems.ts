@@ -148,6 +148,20 @@ export function notAwaitingYes(state: Action["state"]): ApiError {
 }
 
 /**
+ * A passkey AccountDO doesn't have for this person (another device, removed, never copied): a typed
+ * 403 the clients can show as is, checked here so AccountDO never throws (workerd logs that as
+ * uncaught).
+ */
+export function passkeyUnknown(): ApiError {
+  return new ApiError(
+    "forbidden",
+    "This device's passkey isn't saved for you. Save one, then try again.",
+    {},
+    { code: "passkey_unknown", status: 403 },
+  );
+}
+
+/**
  * AccountDO is the authority on state; this pre-check only keeps the common repeat (a second yes)
  * from becoming a thrown error inside AccountDO, which workerd logs as uncaught.
  */
@@ -248,9 +262,14 @@ actions.post("/:id/approve", async (c) => {
       signature: body.signature,
     };
   }
-  // No pre-check here: AccountDO's replay and challenge checks answer a repeated proof precisely.
+  // No state pre-check here: AccountDO's replay and challenge checks answer a repeated proof precisely.
   const acc = c.var.deps.account(a.accountId);
   const actionId = c.req.param("id");
+  if (proof.method === "passkey") {
+    const credentialId = proof.credentialId;
+    const saved = await upstream(c, "check your passkey", () => acc.listPasskeys(personOf(a)));
+    if (!saved.some((k) => k.id === credentialId)) throw passkeyUnknown();
+  }
   const action = await explainInvalidState(acc, actionId, () =>
     upstream(c, "approve this fix", () => acc.approve(actionId, personOf(a), proof)),
   );
