@@ -89,5 +89,16 @@ describe("presetOf", () => {
     expect(presetOf(PRESETS.balanced)).toBe("balanced");
     expect(presetOf(PRESETS.handsoff)).toBe("handsoff");
     expect(presetOf([...PRESETS.balanced, { kind: "undo_update", mode: "alone" }])).toBeNull();
+    // A payments-only rule that differs from the general one is custom.
+    expect(
+      presetOf([...PRESETS.balanced, { kind: "undo_update", mode: "alone", when: { floor: ["payments_failing"] } }]),
+    ).toBeNull();
+  });
+
+  it("14: switching a row away and back reads as the preset again", () => {
+    // Regression (walkthrough): Ask me → Just do it → Ask me left a payments-only "ask" rule behind, and the
+    // pager said HELPER: CUSTOM though every row matched Balanced.
+    const back = [...PRESETS.balanced, { kind: "undo_update", mode: "ask", when: { floor: ["payments_failing"] } }];
+    expect(presetOf(back)).toBe("balanced");
   });
 });

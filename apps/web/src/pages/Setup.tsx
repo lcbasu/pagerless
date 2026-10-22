@@ -496,11 +496,24 @@ const PRESET_CARDS: Array<{ id: PolicyPreset; title: string; body: string; rec?:
   { id: "handsoff", title: "Hands-off", body: "Fix anything that can be undone. Tell me after." },
 ];
 
-/** Which preset the current rules equal, if any. */
-export function presetOf(rules: ReadonlyArray<{ kind: string; mode: string }>): PolicyPreset | null {
-  const key = (rs: ReadonlyArray<{ kind: string; mode: string }>) =>
-    rs
-      .map((r) => `${r.kind}:${r.mode}`)
+type RuleLike = { kind: string; mode: string; when?: { floor?: readonly string[] } };
+
+/**
+ * Which preset the current rules equal, if any. A rule scoped to a floor signal that says the same as the
+ * kind's general rule (or the default "ask") changes nothing, so it doesn't break the match: switching a
+ * row away and back again still reads as the preset (bug 14).
+ */
+export function presetOf(rules: ReadonlyArray<RuleLike>): PolicyPreset | null {
+  const general = (rs: ReadonlyArray<RuleLike>, kind: string) =>
+    rs.find((r) => r.kind === kind && !r.when?.floor)?.mode ?? "ask";
+  const key = (rs: ReadonlyArray<RuleLike>) =>
+    [
+      ...new Set(
+        rs
+          .filter((r) => !(r.when?.floor && r.mode === general(rs, r.kind)))
+          .map((r) => `${r.kind}:${r.when?.floor ? `${[...r.when.floor].sort().join("+")}:` : ""}${r.mode}`),
+      ),
+    ]
       .sort()
       .join(",");
   const k = key(rules);
