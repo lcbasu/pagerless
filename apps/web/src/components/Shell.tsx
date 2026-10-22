@@ -1,7 +1,10 @@
+import type { Person } from "@pagerless/schema";
 import { type ReactNode, useEffect, useRef } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useOutletContext } from "react-router";
 import { ApiError } from "../api";
-import { useResource } from "../context";
+import { useDeps, useResource } from "../context";
+import { chipStatus } from "../lib/pager";
+import { browserTimeZone, zoneToSave } from "../lib/timeZone";
 import { PagerChip } from "./Lcd";
 import { Wordmark } from "./Wordmark";
 
@@ -59,11 +62,40 @@ function useStatusFavicon(needed: boolean) {
   }, [needed]);
 }
 
+/**
+ * Once per signed-in session: an owner's browser sets the account time zone when the account has none
+ * or a different one, so alerts and summaries use the owner's local times. Members never do; a 403 is
+ * expected then and ignored. Other failures are logged, never shown: nothing on screen depends on it.
+ */
+function useAccountTimeZone(role: Person["role"] | null) {
+  const { api, timeZone } = useDeps();
+  const done = useRef(false);
+  useEffect(() => {
+    if (role === null || done.current) return;
+    done.current = true;
+    if (role !== "owner") return;
+    void (async () => {
+      try {
+        const zone = zoneToSave({
+          role,
+          accountZone: (await api.settings()).timeZone,
+          browserZone: (timeZone ?? browserTimeZone)(),
+        });
+        if (zone) await api.setTimeZone(zone);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 403) return;
+        console.warn("Couldn't set the account time zone", e);
+      }
+    })();
+  }, [api, timeZone, role]);
+}
+
 /** Signed-in layout: a paper top bar; the pager chip is the only status display (design v2). */
 export function Shell() {
   const location = useLocation();
   const me = useResource((api) => api.me());
-  const open = useResource((api) => api.problems("open"), location.pathname);
+  // All problems, not just open ones: a fix still running or being checked is not "all good" (bug f).
+  const problems = useResource((api) => api.problems(), location.pathname);
   const navRef = useRef<HTMLElement>(null);
 
   // On phones the nav scrolls sideways; keep the current page in view.
@@ -75,9 +107,12 @@ export function Shell() {
     });
   }, [location.pathname]);
 
-  const openCount = open.status === "ok" ? open.data.length : 0;
+  const list = problems.status === "ok" ? problems.data : [];
+  const openCount = list.filter((p) => p.state === "open").length;
+  const chip = chipStatus(list);
   // Hooks before any early return.
   useStatusFavicon(openCount > 0);
+  useAccountTimeZone(me.status === "ok" ? me.data.person.role : null);
 
   if (me.status === "error" && me.error instanceof ApiError && me.error.status === 401) {
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;
@@ -101,14 +136,17 @@ export function Shell() {
           ))}
         </nav>
         <Link
-          to={openCount > 0 ? "/problems" : "/home"}
+          to={chip.tone === "green" ? "/home" : "/problems"}
           className="pchip-link"
-          aria-label={openCount > 0 ? `Problems, ${openCount} open` : "Status: all good"}
+          aria-label={
+            openCount > 0
+              ? `Problems, ${openCount} open`
+              : chip.tone === "green"
+                ? "Status: all good"
+                : `Status: ${chip.text.toLowerCase()}`
+          }
         >
-          <PagerChip
-            tone={openCount > 0 ? "red" : "green"}
-            text={openCount > 0 ? `${openCount} NEEDS YOU` : "ALL GOOD"}
-          />
+          <PagerChip tone={chip.tone} text={chip.text} />
         </Link>
         <span className="avatar" title={me.status === "ok" ? me.data.person.name : undefined} aria-hidden="true">
           {initial}
@@ -116,7 +154,7 @@ export function Shell() {
       </header>
       <main id="main" className="main" tabIndex={-1}>
         {me.status === "error" && <ErrorNote error={me.error} retry={me.reload} />}
-        <Outlet context={{ refreshBadge: open.reload } satisfies ShellContext} />
+        <Outlet context={{ refreshBadge: problems.reload } satisfies ShellContext} />
       </main>
     </div>
   );

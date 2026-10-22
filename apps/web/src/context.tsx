@@ -11,6 +11,8 @@ export type Deps = {
   copy: (text: string) => Promise<void>;
   /** Full-page navigation for OAuth and checkout redirects. */
   redirect: (url: string) => void;
+  /** The browser's IANA time zone (injected so tests are deterministic). Defaults to Intl. */
+  timeZone?: () => string | undefined;
 };
 
 const Ctx = createContext<Deps | null>(null);

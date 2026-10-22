@@ -2,23 +2,23 @@ import type { Channel, OutcomeCounts, Problem } from "@pagerless/schema";
 import { useState } from "react";
 import { Link } from "react-router";
 import type { FeedItem, Home as HomeData, ProblemView, Project } from "../api";
-import { Pager } from "../components/Lcd";
 import { ScreenHead } from "../components/ScreenHead";
 import { ErrorNote, Loading, useShell } from "../components/Shell";
 import { useDeps, useResource } from "../context";
-import { clock, dayClock, greeting, shortClock } from "../lib/format";
+import { clock, dayClock, greeting, lcdDuration, shortClock } from "../lib/format";
 import {
   alertsPager,
   appsPager,
   CHANNEL_NAME,
   homePager,
+  LOADING_PAGER,
   peoplePager,
   planPager,
   problemsPager,
   weeklyPager,
 } from "../lib/pager";
 import { AskBox } from "./Problem";
-import { ChannelList, PeopleList } from "./Setup";
+import { ChannelList, PeopleAndChannels } from "./Setup";
 
 /** The week's counts, with one meaning everywhere (bug #18). Older servers only send fixed/needed. */
 export function weekCounts(h: HomeData): OutcomeCounts {
@@ -34,14 +34,16 @@ export function Home() {
   const { now } = useDeps();
   const me = useResource((a) => a.me());
   const home = useResource((a) => a.home());
-  const open = useResource((a) => a.problems("open"));
+  const all = useResource((a) => a.problems());
   const { refreshBadge } = useShell();
 
   if (home.status === "loading") return <Loading what="Loading your week" />;
   if (home.status === "error") return <ErrorNote error={home.error} retry={home.reload} />;
   const h = home.data;
   const week = weekCounts(h);
-  const needsYou = open.status === "ok" ? open.data : [];
+  const problems = all.status === "ok" ? all.data : [];
+  const needsYou = problems.filter((p) => p.state === "open");
+  const inProgress = problems.filter((p) => p.state === "fixing" || p.state === "acked").length;
   const name = me.status === "ok" ? me.data.person.name : "";
   const first = needsYou[0];
 
@@ -52,7 +54,12 @@ export function Home() {
     <>
       <title>Home · Pagerless</title>
       <ScreenHead
-        pager={homePager({ needsYou: needsYou.length, fixedToday: h.fixedToday })}
+        pager={homePager({
+          needsYou: needsYou.length,
+          inProgress,
+          helperToday: h.fixedToday,
+          youToday: h.today ? h.today.resolved - h.today.fixedByHelper : 0,
+        })}
         title={`${greeting(now())}${name ? `, ${name}` : ""}`}
         sub={h.upDays !== null ? `Apps up ${h.upDays} day${h.upDays === 1 ? "" : "s"}` : undefined}
       />
@@ -61,7 +68,7 @@ export function Home() {
           problem={first}
           more={needsYou.length - 1}
           onDone={() => {
-            open.reload();
+            all.reload();
             home.reload();
             refreshBadge();
           }}
@@ -77,7 +84,7 @@ export function Home() {
           <span className="n">{h.stats.told}</span>
           <span>told you, no action</span>
         </div>
-        <div className={`box${week.neededYou > 0 ? " hot" : ""}`}>
+        <div className="box">
           <span className="n">{week.neededYou}</span>
           <span>needed you</span>
         </div>
@@ -94,7 +101,7 @@ export function Home() {
                   <time className="when" dateTime={new Date(g.last).toISOString()}>
                     {g.items.length > 1 ? `${shortClock(g.first)}–${shortClock(g.last)}` : shortClock(g.last)}
                   </time>
-                  <span className={`gly ${g.kind === "open" ? "needed" : g.kind}`} aria-hidden="true" />
+                  <span className={`gly ${g.kind}`} aria-hidden="true" />
                   <div>
                     <b>
                       {g.problemId ? (
@@ -107,7 +114,7 @@ export function Home() {
                         g.title
                       )}
                     </b>
-                    <p className="muted">{g.detail}</p>
+                    <p className="muted">{g.items.length > 1 ? `Latest: ${g.detail}` : g.detail}</p>
                     {g.items.length > 1 && (
                       <div className="ticks">
                         {g.items.map((i) => (
@@ -116,8 +123,8 @@ export function Home() {
                       </div>
                     )}
                   </div>
-                  {g.kind === "fixed" && g.problemId ? (
-                    <FixedOutcome problemId={g.problemId} />
+                  {g.kind === "fixed" && groupProblemIds(g).length > 0 ? (
+                    <FixedOutcome problemIds={groupProblemIds(g)} />
                   ) : (
                     <span className="outcome">{outcomeLabel(g.kind, null)}</span>
                   )}
@@ -127,7 +134,7 @@ export function Home() {
           </section>
         ))
       )}
-      <p style={{ marginTop: 16 }}>
+      <p className="h3">
         <Link to="/weekly">Weekly report</Link>
       </p>
     </>
@@ -156,12 +163,29 @@ export function outcomeLabel(kind: RowKind, helperDidIt: boolean | null): string
   }
 }
 
+/**
+ * A grouped "fixed" row speaks for every problem in it, never just the first (bug j):
+ * all helper fixes → "handled alone"; none → "closed"; a mix says both counts.
+ */
+export function groupOutcome(helperDid: boolean[]): string {
+  const alone = helperDid.filter(Boolean).length;
+  const closed = helperDid.length - alone;
+  if (closed === 0) return outcomeLabel("fixed", true);
+  if (alone === 0) return outcomeLabel("fixed", false);
+  return `${alone} alone, ${closed} closed`;
+}
+
+/** The distinct problems behind a row. */
+function groupProblemIds(g: FeedGroup): string[] {
+  return [...new Set(g.items.map((i) => i.problemId).filter((id): id is string => id !== null))];
+}
+
 /** The server marks any resolved problem nobody touched as "fixed"; check the fix log before saying "handled alone". */
-function FixedOutcome({ problemId }: { problemId: string }) {
-  const view = useResource((a) => a.problem(problemId), problemId);
+function FixedOutcome({ problemIds }: { problemIds: string[] }) {
+  const views = useResource((a) => Promise.all(problemIds.map((id) => a.problem(id))), problemIds.join(","));
   return (
     <span className="outcome">
-      {view.status === "ok" ? outcomeLabel("fixed", helperFixed(view.data)) : view.status === "error" ? "fixed" : ""}
+      {views.status === "ok" ? groupOutcome(views.data.map(helperFixed)) : views.status === "error" ? "fixed" : ""}
     </span>
   );
 }
@@ -173,7 +197,7 @@ type FeedGroup = {
   problemId: string | null;
   first: number;
   last: number;
-  items: Array<{ id: string; at: number }>;
+  items: Array<{ id: string; at: number; problemId: string | null }>;
 };
 
 /**
@@ -273,7 +297,7 @@ export function Problems() {
       {list.length === 0 ? (
         <p className="muted">No problems yet.</p>
       ) : (
-        <ul className="box" style={{ listStyle: "none", padding: 0, margin: 0 }}>
+        <ul className="box list">
           {list.map((p) => (
             <li key={p.id} className="row feed">
               <span className={STATE_LABEL[p.state].cls}>{STATE_LABEL[p.state].text}</span>
@@ -333,7 +357,7 @@ export function Apps() {
           Add an app
         </Link>
       </ScreenHead>
-      <ul className="box" style={{ listStyle: "none", padding: 0, margin: 0, maxWidth: 560 }}>
+      <ul className="box list">
         {projects.data.map((p) => (
           <li key={p.id} className="row">
             <span className={`dot${p.state === "up" ? " up" : p.state === "down" ? " down" : ""}`} aria-hidden="true" />
@@ -400,7 +424,7 @@ export function Alerts() {
           {test.s === "error" && <ErrorNote error={test.error} />}
         </div>
       </ScreenHead>
-      <ul className="box" style={{ listStyle: "none", padding: 0, margin: 0, maxWidth: 560 }}>
+      <ul className="box list">
         <li className="row two">
           <div>
             <b>Wake me for</b>
@@ -427,9 +451,7 @@ export function Alerts() {
         </li>
       </ul>
       <h2 className="h3">Where alerts go</h2>
-      <div style={{ maxWidth: 560 }}>
-        <ChannelList />
-      </div>
+      <ChannelList />
     </>
   );
 }
@@ -440,18 +462,10 @@ export function People() {
     <>
       <title>People · Pagerless</title>
       <ScreenHead
-        pager={people.status === "ok" ? peoplePager(people.data) : { lines: ["LOADING"], tone: "off" }}
+        pager={people.status === "ok" ? peoplePager(people.data) : LOADING_PAGER}
         title="Who should we wake?"
       />
-      <div className="two">
-        <PeopleList />
-        <div>
-          <h2 className="h3" style={{ marginTop: 0 }}>
-            How we reach you
-          </h2>
-          <ChannelList />
-        </div>
-      </div>
+      <PeopleAndChannels />
     </>
   );
 }
@@ -491,7 +505,7 @@ export function Plan() {
         )}
         {error && <ErrorNote error={error} />}
       </ScreenHead>
-      <div style={{ maxWidth: 560 }}>
+      <div className="two peers">
         <div className={`box planc${p.plan === "free" ? " on" : ""}`}>
           <b>Free</b>
           <p className="muted">You + 1 backup · 3 apps · unlimited fixes</p>
@@ -502,8 +516,8 @@ export function Plan() {
           <p className="muted">More people · pay per alert · no seat price</p>
           {p.plan === "team" && <span className="st ok">Your plan</span>}
         </div>
-        <p className="note">Calls use your own Twilio. No markup.</p>
       </div>
+      <p className="note">Calls use your own Twilio. No markup.</p>
     </>
   );
 }
@@ -514,18 +528,20 @@ export function Weekly() {
   if (weekly.status === "loading") return <Loading what="Loading this week" />;
   if (weekly.status === "error") return <ErrorNote error={weekly.error} retry={weekly.reload} />;
   const w = weekly.data;
-  const pager = weeklyPager({
-    fixedByHelper: w.fixedByHelper ?? w.fixed,
-    neededYou: w.neededYou ?? w.needed,
-    secondsSpent: w.secondsSpent,
-  });
+  const neededYou = w.neededYou ?? w.needed;
+  const pager = weeklyPager({ fixedByHelper: w.fixedByHelper ?? w.fixed, neededYou });
   return (
     <>
       <title>This week · Pagerless</title>
-      <h1 className="h2">This week</h1>
-      <div className="dark-stage">
-        <Pager lines={pager.lines} tone={pager.tone} />
-      </div>
+      <ScreenHead
+        pager={pager}
+        title="This week"
+        sub={
+          neededYou > 0
+            ? `Time from page to your answer: ${lcdDuration(w.secondsSpent * 1000).toLowerCase()} in total.`
+            : undefined
+        }
+      />
     </>
   );
 }

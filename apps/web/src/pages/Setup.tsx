@@ -6,7 +6,8 @@ import { ScreenHead } from "../components/ScreenHead";
 import { ErrorNote, Loading } from "../components/Shell";
 import { Wordmark } from "../components/Wordmark";
 import { useDeps, useResource } from "../context";
-import { connectPager, type PagerView, peoplePager, setupHelperPager } from "../lib/pager";
+import { passkeyHere, savePasskeyHere } from "../lib/devicePasskey";
+import { connectPager, LOADING_PAGER, type PagerView, peoplePager, setupHelperPager } from "../lib/pager";
 
 function SetupFrame({
   step,
@@ -37,7 +38,7 @@ function SetupFrame({
               Step {step} of 3
             </span>
           </div>
-          <main id="main" className="pad" style={{ padding: "22px 24px" }}>
+          <main id="main" className="pad" style={{ padding: "var(--s5)" }}>
             <ScreenHead pager={pager} title={title} live />
             {children}
           </main>
@@ -256,18 +257,10 @@ export function SetupPeople() {
     <SetupFrame
       step={2}
       title="Who should we wake?"
-      pager={people.status === "ok" ? peoplePager(people.data) : { lines: ["LOADING"], tone: "off" }}
+      pager={people.status === "ok" ? peoplePager(people.data) : LOADING_PAGER}
     >
-      <div className="two">
-        <PeopleList />
-        <div>
-          <h2 className="h3" style={{ marginTop: 0 }}>
-            How we reach you
-          </h2>
-          <ChannelList />
-        </div>
-      </div>
-      <div className="btn-row" style={{ marginTop: 20 }}>
+      <PeopleAndChannels />
+      <div className="btn-row" style={{ marginTop: "var(--s5)" }}>
         <button type="button" className="btn alt" onClick={() => navigate("/setup")}>
           Back
         </button>
@@ -276,6 +269,26 @@ export function SetupPeople() {
         </button>
       </div>
     </SetupFrame>
+  );
+}
+
+/** People in call order beside how we reach them: two columns, same headings, same top edge. */
+export function PeopleAndChannels() {
+  return (
+    <div className="two">
+      <section aria-labelledby="who-h">
+        <h2 id="who-h" className="h3" style={{ marginTop: 0 }}>
+          In this order
+        </h2>
+        <PeopleList />
+      </section>
+      <section aria-labelledby="how-h">
+        <h2 id="how-h" className="h3" style={{ marginTop: 0 }}>
+          How we reach you
+        </h2>
+        <ChannelList />
+      </section>
+    </div>
   );
 }
 
@@ -288,6 +301,8 @@ export function PeopleList() {
   const [email, setEmail] = useState("");
   const [err, setErr] = useState<Error | null>(null);
   const [savingKey, setSavingKey] = useState(false);
+  // Re-read after saving, so the row updates without a reload.
+  const [savedHere, setSavedHere] = useState(0);
 
   async function invite(e: FormEvent) {
     e.preventDefault();
@@ -307,8 +322,9 @@ export function PeopleList() {
     setSavingKey(true);
     setErr(null);
     try {
-      const options = await api.passkeyRegisterOptions();
-      await api.passkeyRegisterVerify(await passkey.register(options));
+      if (me.status !== "ok") return;
+      await savePasskeyHere(api, passkey, me.data.person.id);
+      setSavedHere((n) => n + 1);
       me.reload();
     } catch (x) {
       setErr(x instanceof Error ? x : new Error(String(x)));
@@ -322,10 +338,12 @@ export function PeopleList() {
   const sorted = [...people.data].sort((a, b) => a.order - b.order);
   const myId = me.status === "ok" ? me.data.person.id : null;
   const first = sorted[0];
+  // The server only knows "has a passkey somewhere"; only this browser knows if one is here (bug e).
+  const here = myId !== null && savedHere >= 0 && passkeyHere(myId);
 
   return (
     <div>
-      <ul className="box" style={{ listStyle: "none", padding: 0, margin: 0 }}>
+      <ul className="box list">
         {sorted.map((p, i) => (
           <li key={p.id} className="row">
             <span className="av" aria-hidden="true">
@@ -335,13 +353,24 @@ export function PeopleList() {
               <b>{p.name}</b>
               <p className="muted">
                 {i === 0 ? "First" : `If ${first?.name ?? "they"} doesn't answer in 10 min`}
-                {p.id === myId && me.status === "ok" && me.data.hasPasskey ? " · passkey saved" : ""}
+                {p.id === myId && me.status === "ok"
+                  ? here
+                    ? " · passkey on this device"
+                    : me.data.hasPasskey
+                      ? " · passkey on another device"
+                      : " · no passkey yet"
+                  : ""}
               </p>
             </div>
             {p.id === myId && me.status === "ok" ? (
               // Always offered: people approve from several devices, and a passkey lives on one device.
-              <button type="button" className="btn sm" onClick={savePasskey} disabled={savingKey}>
-                {savingKey ? "Waiting…" : me.data.hasPasskey ? "Add a passkey for this device" : "Save a passkey"}
+              <button
+                type="button"
+                className={`btn sm${here ? " alt" : ""}`}
+                onClick={savePasskey}
+                disabled={savingKey}
+              >
+                {savingKey ? "Waiting…" : here ? "Add again" : "Add one for this device"}
               </button>
             ) : (
               <span className={`st${p.id === myId || p.role === "owner" ? " ok" : ""}`}>
@@ -423,7 +452,7 @@ export function ChannelList() {
 
   return (
     <div>
-      <ul className="box" style={{ listStyle: "none", padding: 0, margin: 0 }}>
+      <ul className="box list">
         {CHANNEL_CHOICES.map((choice) => {
           const matching = channels.data.filter((c) => choice.kinds.includes(c.kind));
           const on = matching.some(channelOn);
@@ -543,7 +572,7 @@ export function SetupHelper() {
         <button type="button" className="btn alt" onClick={() => navigate("/setup/people")}>
           Back
         </button>
-        <button type="button" className="btn hot" onClick={finish} disabled={busy}>
+        <button type="button" className="btn" onClick={finish} disabled={busy}>
           {busy ? "Saving…" : "Finish, go to my dashboard"}
         </button>
       </div>

@@ -1,4 +1,5 @@
 import {
+  AccountSettings,
   Action,
   AlertSettingsView,
   type ApprovalChallenge,
@@ -57,6 +58,8 @@ import { z } from "zod";
  *   GET  /v1/alerts                          → AlertSettings
  *   GET  /v1/plan                            → PlanInfo
  *   POST /v1/plan/checkout                   → { url }
+ *   GET  /v1/settings                        → { timeZone }
+ *   PUT  /v1/settings                        { timeZone } → { timeZone } (owner only)
  * Errors: non-2xx with { error: { code, message } }; message is plain words safe to show.
  */
 
@@ -226,6 +229,9 @@ export function createApi({ fetch: doFetch, base = "" }: ApiOptions) {
     alerts: () => call("GET", "/v1/alerts", AlertSettings),
     plan: () => call("GET", "/v1/plan", PlanInfo),
     checkout: () => call("POST", "/v1/plan/checkout", z.object({ url: z.string().url() }), {}),
+
+    settings: () => call("GET", "/v1/settings", AccountSettings),
+    setTimeZone: (timeZone: string) => call("PUT", "/v1/settings", AccountSettings, { timeZone }),
   };
 }
 

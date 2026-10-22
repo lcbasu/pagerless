@@ -56,7 +56,7 @@ describe("screens with data", () => {
     expect(screen.queryByRole("link", { name: "Open" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Problems, 1 open" })).toBeInTheDocument();
     // The pager leads with what needs you; the week heading carries the total.
-    expect(screen.getAllByText("1 NEEDS YOU 12 FIXED TODAY", { selector: ".sr-only" })).toHaveLength(1);
+    expect(screen.getAllByText("1 NEEDS YOU HELPER FIXED 12 TODAY", { selector: ".sr-only" })).toHaveLength(1);
     expect(screen.getByRole("heading", { name: "This week · 152 problems" })).toBeInTheDocument();
   });
 
@@ -76,9 +76,31 @@ describe("screens with data", () => {
     state.problems = state.problems.map((p) => ({ ...p, state: "resolved" as const }));
     state.stats = { fixed: 1, told: 0, needed: 3, resolved: 4, fixedByHelper: 1, neededYou: 3 };
     renderApp("/home", { mock: { state } });
-    expect(await screen.findByText("ALL GOOD 12 FIXED TODAY", { selector: ".sr-only" })).toBeInTheDocument();
+    expect(await screen.findByText("ALL GOOD HELPER FIXED 12 TODAY", { selector: ".sr-only" })).toBeInTheDocument();
     expect(screen.getByText("needed you").previousSibling).toHaveTextContent("3");
     expect(screen.queryByText(/haven't been needed/)).not.toBeInTheDocument();
+  });
+
+  it("f: the top-bar pager says FIXING NOW, not ALL GOOD, while a fix runs", async () => {
+    const state = seed();
+    state.problems = state.problems.map((p) => (p.id === "prb_payments" ? { ...p, state: "fixing" as const } : p));
+    renderApp("/apps", { mock: { state } });
+    expect(await screen.findByRole("link", { name: "Status: fixing now" })).toHaveTextContent("FIXING NOW");
+    expect(screen.queryByRole("link", { name: "Status: all good" })).not.toBeInTheDocument();
+  });
+
+  it("an owner's browser sets the account time zone once; a member's never does", async () => {
+    const { server, fetchSpy } = renderApp("/home", { deps: { timeZone: () => "Asia/Kolkata" } });
+    await waitFor(() => expect(server.state.settings.timeZone).toBe("Asia/Kolkata"));
+    const puts = () => fetchSpy.mock.calls.filter(([u, i]) => String(u) === "/v1/settings" && i?.method === "PUT");
+    expect(puts()).toHaveLength(1);
+
+    const state = seed();
+    state.me = { ...state.me, person: { ...state.me.person, role: "member" } };
+    const member = renderApp("/home", { mock: { state }, deps: { timeZone: () => "Asia/Kolkata" } });
+    await screen.findAllByText(/NEEDS YOU/);
+    expect(member.server.state.settings.timeZone).toBeNull();
+    expect(member.fetchSpy.mock.calls.some(([u]) => String(u) === "/v1/settings")).toBe(false);
   });
 
   it("apps lists each app with its host", async () => {
@@ -98,17 +120,16 @@ describe("screens with data", () => {
   it("weekly report is one pager", async () => {
     renderApp("/weekly");
     expect(
-      await screen.findByText("HELPER FIXED 213 NEEDED YOU 1X SPENT 9 SEC", { selector: ".sr-only" }),
+      await screen.findByText("HELPER FIXED 213 YOU ANSWERED 1 PAGE", { selector: ".sr-only" }),
     ).toBeInTheDocument();
+    expect(screen.getByText("Time from page to your answer: 9 sec in total.")).toBeInTheDocument();
   });
 
   it("weekly report shows time spent as minutes and seconds (bug #15)", async () => {
     const state = seed();
     state.weekly = { ...state.weekly, secondsSpent: 411 };
     renderApp("/weekly", { mock: { state } });
-    expect(
-      await screen.findByText("HELPER FIXED 213 NEEDED YOU 1X SPENT 6 MIN 51 SEC", { selector: ".sr-only" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Time from page to your answer: 6 min 51 sec in total.")).toBeInTheDocument();
   });
 
   it("plan says Free is you + 1 backup and shows people used of the cap (D-12)", async () => {

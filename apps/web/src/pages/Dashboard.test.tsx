@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { FeedItem } from "../api";
 import { SEED_NOW, seed } from "../mock/data";
 import { renderApp } from "../test-utils";
-import { groupFeed, outcomeLabel } from "./Dashboard";
+import { groupFeed, groupOutcome, outcomeLabel } from "./Dashboard";
 
 const at = (h: number, m: number) => new Date(2026, 9, 22, h, m).getTime();
 const item = (id: string, title: string, kind: FeedItem["kind"], when: number): FeedItem => ({
@@ -117,5 +117,31 @@ describe("home bugs from the live demo (22 Oct)", () => {
     expect(hand).not.toHaveTextContent("handled alone");
     const slow = await outcomeOf("Shop got slow during a sale");
     await waitFor(() => expect(slow).toHaveTextContent("handled alone"));
+  });
+
+  it("j: a grouped row's outcome speaks for every member, not just the first", async () => {
+    expect(groupOutcome([true, true])).toBe("handled alone");
+    expect(groupOutcome([false])).toBe("closed");
+    expect(groupOutcome([true, false, false])).toBe("1 alone, 2 closed");
+    const state = seed();
+    const hand = { ...(state.problems[1] as Problem), id: "prb_hand", summary: "Closed by make e2e" };
+    state.problems.push(hand);
+    // Same title, same "fixed" kind, same day: the server sends both; the row groups them.
+    state.feed = [
+      {
+        id: "prb_hand",
+        kind: "fixed",
+        title: hand.title,
+        detail: "Closed by make e2e",
+        at: hand.openedAt + 60_000,
+        problemId: "prb_hand",
+      },
+      ...state.feed,
+    ];
+    renderApp("/home", { mock: { state } });
+    const link = await screen.findByRole("link", { name: `${hand.title}, 2 times` });
+    const row = link.closest("li");
+    await waitFor(() => expect(row?.querySelector(".outcome")).toHaveTextContent("1 alone, 1 closed"));
+    expect(row).toHaveTextContent("Latest: Closed by make e2e");
   });
 });
