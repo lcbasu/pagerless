@@ -89,7 +89,7 @@ export function problemPager(n: {
     case "needs_you":
       return view(n.waiting ? askLine(n.waiting.title) : "NEEDS YOU", what, "red");
     case "on_it":
-      return view("YOURE ON IT", what, "amber");
+      return view("YOU TOOK IT", what, "amber");
     case "fixing":
       return view(n.running?.state === "verifying" ? "CHECKING THE FIX" : "FIXING NOW", what, "amber");
     case "watching":
