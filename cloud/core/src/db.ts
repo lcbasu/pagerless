@@ -237,6 +237,16 @@ UPDATE heartbeats SET first_at = COALESCE((SELECT p.created_at FROM projects p W
 INSERT INTO problem_events (problem_id, at, kind, text, hot) SELECT id, opened_at, 'opened', substr('Problem opened: ' || title, 1, 300), 0 FROM problems;
 INSERT INTO problem_events (problem_id, at, kind, text, hot) SELECT id, resolved_at, 'resolved', 'Resolved', 0 FROM problems WHERE resolved_at IS NOT NULL;
 `,
+  // 5: one connection per (project, host, resource). Re-connecting used to add a row each time;
+  // keep the newest (the one connectionFor already picked) and enforce the key from now on.
+  `
+DELETE FROM connections WHERE EXISTS (
+  SELECT 1 FROM connections n
+  WHERE n.project_id = connections.project_id AND n.host_id = connections.host_id AND n.resource = connections.resource
+    AND (n.created_at > connections.created_at OR (n.created_at = connections.created_at AND n.id > connections.id))
+);
+CREATE UNIQUE INDEX connections_key ON connections(project_id, host_id, resource);
+`,
 ];
 
 /** Runs pending migrations. Must be called inside blockConcurrencyWhile. */

@@ -1025,33 +1025,48 @@ export class AccountDO
 
   // ───────────────────────────── connections ─────────────────────────────
 
+  /**
+   * One connection per (projectId, hostId, resource). Connecting the same app to the same host
+   * resource again updates that connection in place (keeps its id, takes the new secret ref) and
+   * returns it, so callers must use the returned id.
+   */
   async upsertConnection(c: HostConnection, actor: string): Promise<HostConnection> {
     const parsed = HostConnection.safeParse(c);
     if (!parsed.success) throw new AccountError("invalid_input", "connection does not match the schema");
+    const d = parsed.data;
     return this.tx(() => {
-      const existing = this.first<ConnectionRow>("SELECT * FROM connections WHERE id = ?", parsed.data.id);
-      if (existing && existing.project_id !== parsed.data.projectId) {
+      const byId = this.first<ConnectionRow>("SELECT * FROM connections WHERE id = ?", d.id);
+      if (byId && byId.project_id !== d.projectId) {
         throw new AccountError("invalid_input", "a connection can't move to another project");
       }
+      const byKey = this.first<ConnectionRow>(
+        "SELECT * FROM connections WHERE project_id = ? AND host_id = ? AND resource = ?",
+        d.projectId,
+        d.hostId,
+        d.resource,
+      );
+      if (byId && byKey && byKey.id !== byId.id) {
+        throw new AccountError("invalid_input", "this app is already connected to that host resource");
+      }
+      const existing = byKey ?? byId;
+      const id = existing?.id ?? d.id;
       this.sql.exec(
         `INSERT OR REPLACE INTO connections (id, project_id, host_id, resource, secret_ref, created_at)
          VALUES (?, ?, ?, ?, ?, ?)`,
-        parsed.data.id,
-        parsed.data.projectId,
-        parsed.data.hostId,
-        parsed.data.resource,
-        parsed.data.secretRef,
-        existing?.created_at ?? parsed.data.createdAt,
+        id,
+        d.projectId,
+        d.hostId,
+        d.resource,
+        d.secretRef,
+        existing?.created_at ?? d.createdAt,
       );
       this.audit_(actor, "connection.upserted", {
-        connectionId: parsed.data.id,
-        projectId: parsed.data.projectId,
-        hostId: parsed.data.hostId,
-        secretRef: parsed.data.secretRef,
+        connectionId: id,
+        projectId: d.projectId,
+        hostId: d.hostId,
+        secretRef: d.secretRef,
       });
-      return toConnection(
-        this.first<ConnectionRow>("SELECT * FROM connections WHERE id = ?", parsed.data.id) as ConnectionRow,
-      );
+      return toConnection(this.first<ConnectionRow>("SELECT * FROM connections WHERE id = ?", id) as ConnectionRow);
     });
   }
 

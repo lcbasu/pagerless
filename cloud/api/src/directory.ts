@@ -585,9 +585,22 @@ export class DirectoryDO extends DurableObject {
       createdAt: num(r, "created_at"),
     };
   }
-  async createConnection(x: Connection): Promise<void> {
+  /**
+   * Routing entry for one connection, keyed like AccountDO's (account, project, host, resource):
+   * replaces the entry with the same id and drops stale entries for the same key (left by
+   * re-connects before connections were idempotent), so old webhook addresses stop routing.
+   */
+  async upsertConnection(x: Connection): Promise<void> {
     this.sql.exec(
-      `INSERT INTO connections (id, account_id, project_id, host_id, resource, base_url, token_ref, webhook_ref, created_at)
+      "DELETE FROM connections WHERE account_id = ? AND project_id = ? AND host_id = ? AND resource = ? AND id != ?",
+      x.accountId,
+      x.projectId,
+      x.hostId,
+      x.resource,
+      x.id,
+    );
+    this.sql.exec(
+      `INSERT OR REPLACE INTO connections (id, account_id, project_id, host_id, resource, base_url, token_ref, webhook_ref, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       x.id,
       x.accountId,

@@ -179,15 +179,22 @@ const ConnectionBody = z.object({
 /**
  * Connects a host by token (OAuth hosts redirect through /:host/start once their apps exist).
  * Returns the deploy-webhook address and its signing secret once, for the host's settings.
+ *
+ * Idempotent per (projectId, hostId, resource): connecting the same app to the same host resource
+ * again keeps the connection's id, replaces its access token and issues a new webhook secret
+ * (returned once, like the first time). 201 when created, 200 when updated.
  */
 connections.post("/", async (c) => {
   const a = await requireAccount(c, { ownerOnly: true });
   const deps = c.var.deps;
   const body = await readJson(c, ConnectionBody);
   if (!(await deps.directory.getProject(a.accountId, body.projectId))) throw notFound("We couldn't find this app.");
-  const id = newId(IdPrefix.connection, deps.now(), deps.random);
-  const webhookSecret = newSecret(WEBHOOK_SECRET_PREFIX, deps.random);
   const acc = deps.account(a.accountId);
+  const existing = (await upstream(c, "load connections", () => acc.listConnections(body.projectId))).find(
+    (x) => x.hostId === body.hostId && x.resource === body.resource,
+  );
+  const id = existing?.id ?? newId(IdPrefix.connection, deps.now(), deps.random);
+  const webhookSecret = newSecret(WEBHOOK_SECRET_PREFIX, deps.random);
   const [tokenRef, webhookRef] = await upstream(c, "save the connection", () =>
     Promise.all([
       acc.putSecret(HOST_TOKEN_SECRET, id, body.accessToken, a.actor),
@@ -204,9 +211,10 @@ connections.post("/", async (c) => {
   };
   // AccountDO owns the connection (helper targeting, Fix tokens); the directory keeps the routing
   // index for unauthenticated deploy webhooks (connection id → account, webhook secret, base URL).
+  // AccountDO enforces the key too: under a race it returns the connection that won, so its id is used.
   const saved = await upstream(c, "save the connection", () => acc.upsertConnection(hostConnection, a.actor));
-  await deps.directory.createConnection({
-    ...hostConnection,
+  await deps.directory.upsertConnection({
+    ...saved,
     accountId: a.accountId,
     baseUrl: body.baseUrl ?? null,
     tokenRef,
@@ -215,11 +223,11 @@ connections.post("/", async (c) => {
   await deps.directory.updateProject(a.accountId, body.projectId, { host: body.hostId }, deps.now());
   return c.json(
     {
-      id,
+      id: saved.id,
       connection: { ...saved, baseUrl: body.baseUrl ?? null },
-      webhook: { url: `${deps.config.apiOrigin}/v1/hooks/hosts/${id}`, secret: webhookSecret },
+      webhook: { url: `${deps.config.apiOrigin}/v1/hooks/hosts/${saved.id}`, secret: webhookSecret },
     },
-    201,
+    existing ? 200 : 201,
   );
 });
 

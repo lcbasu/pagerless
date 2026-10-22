@@ -12,6 +12,7 @@ import {
   WeeklyView,
 } from "@pagerless/schema";
 import { describe, expect, it, vi } from "vitest";
+import { depsFromEnv } from "../src/env.js";
 import { twilioSignature, verifyTwilioSignature } from "../src/routes/twilio.js";
 import { email, harness, WEB } from "./harness.js";
 
@@ -586,6 +587,55 @@ describe("host connections and deploy webhooks", () => {
         event: expect.objectContaining({ type: "deploy", release: "dpl_v2", service: "mayas-shop" }),
       }),
     ]);
+  });
+
+  it("is idempotent per (app, host, resource): reconnecting rotates the token and webhook secret, keeps one", async () => {
+    const h = harness();
+    const me = await h.signIn(email());
+    const prj = await project(h);
+    const connect = (accessToken: string, resource = "prj_shop") =>
+      h.req("POST", "/v1/connections", {
+        json: { projectId: prj, hostId: "fake-host", resource, accessToken, baseUrl: "http://localhost:3200" },
+      });
+    const first = await connect("fh_token_1");
+    expect(first.status).toBe(201);
+    const a = await json<{ id: string; webhook: { secret: string } }>(first);
+    const again = await connect("fh_token_2");
+    expect(again.status).toBe(200);
+    const b = await json<{ id: string; webhook: { url: string; secret: string } }>(again);
+
+    expect(b.id).toBe(a.id);
+    expect(b.webhook.url).toBe(`http://localhost:8787/v1/hooks/hosts/${a.id}`);
+    expect(b.webhook.secret).not.toBe(a.webhook.secret);
+    expect(me.acc.connections.map((c) => c.id)).toEqual([a.id]);
+    expect(await me.acc.connectionAccessToken(a.id)).toBe("fh_token_2");
+    expect((await depsFromEnv(h.env).directory.listConnections(me.accountId)).map((c) => c.id)).toEqual([a.id]);
+
+    const body = JSON.stringify({
+      id: "evt_654321",
+      type: "deployment.succeeded",
+      createdAt: 1_700_000_000_000,
+      payload: { project: { id: "prj_shop" }, id: "dpl_v3", name: "mayas-shop" },
+    });
+    const post = (secret: string) =>
+      h.app.request(
+        `http://localhost:8787/v1/hooks/hosts/${a.id}`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-vercel-signature": createHmac("sha1", secret).update(body).digest("hex"),
+          },
+          body,
+        },
+        h.env,
+      );
+    expect((await post(a.webhook.secret)).status).toBe(403);
+    expect((await post(b.webhook.secret)).status).toBe(202);
+
+    // A different resource on the same host is a second connection.
+    expect((await connect("fh_token_3", "prj_other")).status).toBe(201);
+    expect(me.acc.connections).toHaveLength(2);
   });
 });
 

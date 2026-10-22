@@ -2,6 +2,7 @@ import { env, introspectWorkflowInstance } from "cloudflare:test";
 import { accountErrorCode, type Diagnosis, type Helper, type HostConnection, WorkflowIds } from "@pagerless/schema";
 import { describe, expect, it } from "vitest";
 import type { AccountDO } from "../src/account.js";
+import { migrate } from "../src/db.js";
 import { accountCredentials } from "../src/flows.js";
 import { planActions } from "../src/plan.js";
 import { event, inDO, maya, msg, T0, uid } from "./fixtures.js";
@@ -140,6 +141,76 @@ describe("host connections", () => {
     expect(out.gone).toBe("not_found");
     expect(out.audit).toContain("secret:host_token:con_fakehost");
     expect(out.audit).not.toContain("tok-fake");
+  });
+
+  it("one connection per (project, host, resource): reconnecting updates it in place and keeps its id", async () => {
+    const acc = uid("acc");
+    const out = await inDO(acc, async (o) => {
+      const ref1 = await o.putSecret("host_token", "con_first", "tok-1", "per_maya");
+      const first = await o.upsertConnection(conn({ id: "con_first", secretRef: ref1 }), "per_maya");
+      const ref2 = await o.putSecret("host_token", "con_second", "tok-2", "per_maya");
+      const again = await o.upsertConnection(
+        conn({ id: "con_second", secretRef: ref2, createdAt: T0 + 1000 }),
+        "per_maya",
+      );
+      const other = await o.upsertConnection(conn({ id: "con_other", resource: "other-shop" }), "per_maya");
+      let clash: string | null = null;
+      try {
+        // Moving con_other onto the key con_first already holds would make two.
+        await o.upsertConnection(conn({ id: "con_other", resource: "maya-shop" }), "per_maya");
+      } catch (err) {
+        clash = accountErrorCode(err);
+      }
+      return {
+        first,
+        again,
+        other,
+        clash,
+        listed: await o.listConnections("prj_shop"),
+        token: await o.connectionAccessToken("con_first"),
+      };
+    });
+    expect(out.again).toEqual({ ...out.first, secretRef: "secret:host_token:con_second" });
+    expect(out.listed.map((c) => c.id)).toEqual(["con_first", "con_other"]);
+    expect(out.token).toBe("tok-2");
+    expect(out.clash).toBe("invalid_input");
+  });
+
+  it("migration 5 removes duplicate connections, keeping the newest, and enforces the key", async () => {
+    const acc = uid("acc");
+    const out = await inDO(acc, async (_o, { state }) => {
+      const sql = state.storage.sql;
+      sql.exec("DROP INDEX connections_key");
+      const add = (id: string, at: number, resource = "maya-shop") =>
+        sql.exec(
+          "INSERT INTO connections (id, project_id, host_id, resource, secret_ref, created_at) VALUES (?, 'prj_shop', 'fake-host', ?, ?, ?)",
+          id,
+          resource,
+          `secret:host_token:${id}`,
+          at,
+        );
+      add("con_a", T0);
+      add("con_b", T0 + 2);
+      add("con_c", T0 + 1);
+      add("con_x", T0, "other-shop");
+      sql.exec("UPDATE meta SET v = '4' WHERE k = 'schema_version'");
+      migrate(sql, state.storage);
+      let dup = false;
+      try {
+        add("con_d", T0 + 3);
+      } catch {
+        dup = true;
+      }
+      return {
+        ids: sql
+          .exec<{ id: string }>("SELECT id FROM connections ORDER BY id")
+          .toArray()
+          .map((r) => r.id),
+        dup,
+      };
+    });
+    expect(out.ids).toEqual(["con_b", "con_x"]);
+    expect(out.dup).toBe(true);
   });
 
   it("Fix credentials read the account's connection; unknown connections fall back to env and then fail", async () => {
