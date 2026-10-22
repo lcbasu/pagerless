@@ -1,0 +1,25 @@
+{
+  "name": "@pagerless/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "make e2e (Maya's night, asserted step by step) and make drill (AI down, core down, channel revoked) against the local stack.",
+  "scripts": {
+    "e2e": "vitest run --config vitest.e2e.config.ts",
+    "drill": "vitest run --config vitest.drill.config.ts",
+    "browsers": "playwright install chromium",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run --config vitest.config.ts"
+  },
+  "dependencies": {
+    "@pagerless/schema": "workspace:*",
+    "@pagerless/sample-shop": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "playwright": "1.64.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
+  }
+}

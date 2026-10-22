@@ -21,7 +21,7 @@ fmt:
 
 ## Maya's night, scripted and asserted. Needs `make dev` running.
 e2e:
-	pnpm --filter @pagerless/e2e test
+	pnpm --filter @pagerless/e2e e2e
 
 ## Failure drills: AI down, core down, channel revoked.
 drill:
