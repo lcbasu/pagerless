@@ -1,6 +1,7 @@
 import { Link, Navigate, Route, Routes, useParams } from "react-router";
 import { Shell } from "./components/Shell";
 import { AuthVerify, Login, Signup } from "./pages/Auth";
+import { Connect } from "./pages/Connect";
 import { Alerts, Apps, Home, People, Plan, Problems, Weekly } from "./pages/Dashboard";
 import { Landing } from "./pages/Landing";
 import { ProblemPage } from "./pages/Problem";
@@ -13,6 +14,7 @@ export const ROUTES = [
   "/signup",
   "/login",
   "/auth/verify",
+  "/connect?code=BCDF-GHJK",
   "/setup",
   "/setup/people",
   "/setup/helper",
@@ -55,6 +57,7 @@ export function App() {
       <Route path="/login" element={<Login />} />
       <Route path="/auth/verify" element={<AuthVerify />} />
       <Route path="/p/:id" element={<ShortProblemLink />} />
+      <Route path="/connect" element={<Connect />} />
       <Route path="/setup" element={<SetupConnect />} />
       <Route path="/setup/people" element={<SetupPeople />} />
       <Route path="/setup/helper" element={<SetupHelper />} />

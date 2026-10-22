@@ -6,6 +6,8 @@ import {
   type ApprovalProof,
   Channel,
   ChannelTestView,
+  CliGrantView,
+  CliReportView,
   FeedItem as FeedItemSchema,
   HomeView,
   MeView,
@@ -234,6 +236,16 @@ export function createApi({ fetch: doFetch, base = "" }: ApiOptions) {
     alerts: () => call("GET", "/v1/alerts", AlertSettings),
     plan: () => call("GET", "/v1/plan", PlanInfo),
     checkout: () => call("POST", "/v1/plan/checkout", z.object({ url: z.string().url() }), {}),
+
+    /** `npx pagerless connect`: the terminal waiting behind a code, and the owner's answer. */
+    cliGrant: (code: string) => call("GET", `/v1/cli/authorize/${enc(code)}`, CliGrantView),
+    cliOptions: (code: string) => call("POST", `/v1/cli/authorize/${enc(code)}/options`, WebAuthnOptions, {}),
+    cliApprove: (code: string, response: unknown) =>
+      call("POST", `/v1/cli/authorize/${enc(code)}/approve`, z.object({ ok: z.boolean() }), { response }),
+    cliDeny: (code: string) => call("POST", `/v1/cli/authorize/${enc(code)}/deny`, z.object({ ok: z.boolean() }), {}),
+    /** What the terminal last connected (the setup screen shows it). */
+    cliReport: () =>
+      call("GET", "/v1/cli/report", z.object({ report: CliReportView.nullable() })).then((r) => r.report),
 
     settings: () => call("GET", "/v1/settings", AccountSettings),
     setTimeZone: (timeZone: string) => call("PUT", "/v1/settings", AccountSettings, { timeZone }),

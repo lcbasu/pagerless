@@ -13,6 +13,7 @@ const HEADINGS: Record<(typeof ROUTES)[number], string | RegExp> = {
   "/signup": "Create your account",
   "/login": "Log in",
   "/auth/verify": "Sign in to Pagerless",
+  "/connect?code=BCDF-GHJK": "Connect proofsource?",
   "/setup": "Connect your app",
   "/setup/people": "Who should we wake?",
   "/setup/helper": "How much can your helper do without asking?",

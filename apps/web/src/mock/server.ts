@@ -1,3 +1,4 @@
+import type { CliReportView } from "@pagerless/schema";
 import {
   AccountSettingsBody,
   type Action,
@@ -23,6 +24,10 @@ export type MockOptions = {
   /** Artificial latency, so loading states are visible in the browser. */
   delayMs?: number;
   state?: MockState;
+  /** What `npx pagerless connect` last reported (setup screen). */
+  cliReport?: CliReportView | null;
+  /** The /connect code has expired. */
+  cliExpired?: boolean;
 };
 
 type Handler = (req: { params: Record<string, string>; body: unknown; query: URLSearchParams }) => Response;
@@ -36,6 +41,7 @@ export function createMockServer(opts: MockOptions = {}) {
   const onlineAfter = opts.onlineAfterPolls ?? 2;
   const state = opts.state ?? seed();
   let polls = 0;
+  const cliStates = new Map<string, "pending" | "approved" | "denied">();
   let challenges = new Map<string, { challenge: string; expiresAt: number }>();
 
   const problemById = (id: string) => state.problems.find((p) => p.id === id);
@@ -150,6 +156,47 @@ export function createMockServer(opts: MockOptions = {}) {
       () => json({ stats: state.stats, fixedToday: state.fixedToday, today: state.today, upDays: 7, feed: state.feed }),
     ],
     ["GET", "/v1/reports/weekly", () => json(state.weekly)],
+    [
+      "GET",
+      "/v1/cli/authorize/:code",
+      ({ params }) =>
+        opts.cliExpired
+          ? fail(404, "not_found", "This code has expired. Run npx pagerless connect again.")
+          : json({
+              userCode: params.code,
+              host: "lokesh-mbp",
+              repo: "proofsource",
+              client: "pagerless-cli/0.1.0",
+              state: cliStates.get(params.code ?? "") ?? "pending",
+              createdAt: now(),
+              expiresAt: now() + 600_000,
+            }),
+    ],
+    [
+      "POST",
+      "/v1/cli/authorize/:code/options",
+      () =>
+        state.me.hasPasskey
+          ? json({ challenge: "cli-challenge", userVerification: "required" })
+          : fail(403, "passkey_required", "Add a passkey first. Connecting code needs Face ID or your fingerprint."),
+    ],
+    [
+      "POST",
+      "/v1/cli/authorize/:code/approve",
+      ({ params }) => {
+        cliStates.set(params.code ?? "", "approved");
+        return json({ ok: true, state: "approved" });
+      },
+    ],
+    [
+      "POST",
+      "/v1/cli/authorize/:code/deny",
+      ({ params }) => {
+        cliStates.set(params.code ?? "", "denied");
+        return json({ ok: true, state: "denied" });
+      },
+    ],
+    ["GET", "/v1/cli/report", () => json({ report: opts.cliReport ?? null })],
     ["GET", "/v1/projects", () => json({ projects: state.projects })],
     ["POST", "/v1/setup/connect", () => json({ project: state.projects[0] ?? null, key: state.ingestKey })],
     [

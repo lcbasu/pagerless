@@ -309,5 +309,34 @@ export function connectPager(n: { online: boolean; name: string | null }): Pager
     : view("WAITING FOR", "YOUR APP", "amber");
 }
 
+/** /connect: a terminal waiting for the owner's Allow. The code is the headline: it must match the terminal. */
+export function cliConnectPager(n: {
+  code: string | null;
+  state: "pending" | "approved" | "denied" | "used" | "expired" | "error";
+}): PagerView {
+  switch (n.state) {
+    case "pending":
+      return view(
+        pick(`CODE ${n.code ?? ""}`, n.code ?? "", "CHECK THE CODE"),
+        pick("ALLOW TERMINAL?", "ALLOW?"),
+        "amber",
+      );
+    case "approved":
+    case "used":
+      return view("TERMINAL", "CONNECTED", "green");
+    case "denied":
+      return view("TERMINAL", "NOT ALLOWED", "off");
+    case "expired":
+      return view("CODE EXPIRED", "RUN IT AGAIN", "off");
+    case "error":
+      return view("CAN'T CHECK", "THE CODE", "red");
+  }
+}
+
+/** Setup: the terminal connected things; the first signal is still to come. */
+export function cliSetupPager(n: { services: number }): PagerView {
+  return view(pick(`${plural(n.services, "SERVICE")} SET UP`, "SET UP"), "WAITING FOR DEPLOY", "amber");
+}
+
 /** While a screen's data loads. */
 export const LOADING_PAGER: PagerView = { lines: ["LOADING", "ONE MOMENT"], tone: "off" };

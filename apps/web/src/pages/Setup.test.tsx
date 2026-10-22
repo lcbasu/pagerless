@@ -6,9 +6,10 @@ import { renderApp } from "../test-utils";
 import { aiPrompt, envLines, foundLine, ingestEndpoint, presetOf } from "./Setup";
 
 describe("setup step 1: connect", () => {
-  it("shows the ask-your-AI prompt with the key, then goes live when the first event arrives", async () => {
+  it("asks your AI to run npx pagerless connect (no key in the prompt), then goes live on the first event", async () => {
     const { deps } = renderApp("/setup", { mock: { onlineAfterPolls: 2 } });
-    expect(await screen.findByText(/My key is pl_live_8f2c…a91/)).toBeInTheDocument();
+    expect(await screen.findByText(/Run npx pagerless connect/)).toBeInTheDocument();
+    expect(screen.queryByText(/My key is/)).not.toBeInTheDocument();
     expect(screen.getByText("WAITING FOR YOUR APP", { selector: ".sr-only" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
 
@@ -29,10 +30,21 @@ describe("setup step 1: connect", () => {
   it("copies the ask-your-AI prompt while waiting", async () => {
     const { deps } = renderApp("/setup", { mock: { onlineAfterPolls: 1000 } });
     await userEvent.click((await screen.findAllByRole("button", { name: "Copy" }))[0] as HTMLElement);
-    expect(deps.copy).toHaveBeenCalledWith(
-      aiPrompt("pl_live_8f2c4e7d1b9a0c3e5f6a7b8c9d0e1a91", ingestEndpoint(window.location.origin)),
-    );
+    expect(deps.copy).toHaveBeenCalledWith(aiPrompt(window.location.origin));
     expect(await screen.findByText("Copied. Paste it into your AI.")).toBeInTheDocument();
+  });
+
+  it("shows what the terminal connected while it waits for the first signal", async () => {
+    renderApp("/setup", {
+      mock: {
+        onlineAfterPolls: 1000,
+        cliReport: { projectId: "prj_shop", units: [], services: 7, alarms: 4, jobs: 7, at: 1, repo: "proofsource" },
+      },
+    });
+    expect(
+      await screen.findByText(/Connected 7 services · 4 alarms · 7 jobs from proofsource\. Deploy as usual/),
+    ).toBeInTheDocument();
+    expect(screen.getByText("7 SERVICES SET UP WAITING FOR DEPLOY", { selector: ".sr-only" })).toBeInTheDocument();
   });
 
   it("one-click connect sends the browser to the host's connect flow", async () => {
@@ -123,8 +135,8 @@ describe("where the app sends events (regression: prod setup pointed apps at a h
   it("a deploy that isn't the built-in address tells the app its ingest URL", () => {
     const e = ingestEndpoint("https://pl-prod-web.lokesh-4ec.workers.dev");
     expect(e).toBe("https://pl-prod-web.lokesh-4ec.workers.dev/ingest/v1/events");
-    expect(aiPrompt("pl_live_x", e)).toContain(
-      "Send events to https://pl-prod-web.lokesh-4ec.workers.dev/ingest/v1/events",
+    expect(aiPrompt("https://pl-prod-web.lokesh-4ec.workers.dev")).toBe(
+      "Run npx pagerless connect --api https://pl-prod-web.lokesh-4ec.workers.dev in this repo and follow what it asks.",
     );
     expect(envLines("pl_live_x", e)).toBe(
       "PAGERLESS_KEY=pl_live_x\nPAGERLESS_ENDPOINT=https://pl-prod-web.lokesh-4ec.workers.dev/ingest/v1/events",
@@ -135,7 +147,9 @@ describe("where the app sends events (regression: prod setup pointed apps at a h
     expect(ingestEndpoint("https://app.pagerless.dev")).toBeNull();
     expect(ingestEndpoint("https://pagerless.dev")).toBeNull();
     expect(ingestEndpoint("https://evilpagerless.dev")).not.toBeNull();
-    expect(aiPrompt("k")).toBe("Add Pagerless to my app.\nMy key is k");
+    expect(aiPrompt("https://app.pagerless.dev")).toBe(
+      "Run npx pagerless connect in this repo and follow what it asks.",
+    );
     expect(envLines("k", null)).toBe("PAGERLESS_KEY=k");
   });
 });

@@ -1,4 +1,12 @@
-import { type Channel, type ChannelKind, Ingest, type PolicyPreset, PRESETS } from "@pagerless/schema";
+import {
+  type Channel,
+  type ChannelKind,
+  type CliReportView,
+  connectedLine,
+  Ingest,
+  type PolicyPreset,
+  PRESETS,
+} from "@pagerless/schema";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import type { Project, ProjectStatus } from "../api";
@@ -7,7 +15,14 @@ import { ErrorNote, Loading } from "../components/Shell";
 import { Wordmark } from "../components/Wordmark";
 import { useDeps, useResource } from "../context";
 import { passkeyHere, savePasskeyHere } from "../lib/devicePasskey";
-import { connectPager, LOADING_PAGER, type PagerView, peoplePager, setupHelperPager } from "../lib/pager";
+import {
+  cliSetupPager,
+  connectPager,
+  LOADING_PAGER,
+  type PagerView,
+  peoplePager,
+  setupHelperPager,
+} from "../lib/pager";
 
 function SetupFrame({
   step,
@@ -59,8 +74,16 @@ export function ingestEndpoint(origin: string): string | null {
   return host === product || host.endsWith(`.${product}`) ? null : `${origin}/ingest${Ingest.eventsPath}`;
 }
 
-export function aiPrompt(key: string, endpoint: string | null = null): string {
-  return `Add Pagerless to my app.\nMy key is ${key}${endpoint ? `\nSend events to ${endpoint} (PAGERLESS_ENDPOINT)` : ""}`;
+/**
+ * What to tell your AI (or type yourself): one command that signs in, finds every service and asks
+ * before changing anything. No key in the prompt: the command puts keys where they belong.
+ */
+export function connectCommand(origin: string): string {
+  return `npx pagerless connect${ingestEndpoint(origin) ? ` --api ${origin}` : ""}`;
+}
+
+export function aiPrompt(origin: string): string {
+  return `Run ${connectCommand(origin)} in this repo and follow what it asks.`;
 }
 
 /** The environment lines to paste into the app's settings. */
@@ -111,6 +134,32 @@ export function foundLine(name: string | null, status: ProjectStatus | null): st
   return `Found ${name ?? "your app"}${parts.length > 0 ? `: ${parts.join(", ")}` : ""}. Nothing to set up.`;
 }
 
+/** What `npx pagerless connect` set up, polled until the app is online. */
+function useCliReport(online: boolean): CliReportView | null {
+  const { api, pollMs } = useDeps();
+  const [report, setReport] = useState<CliReportView | null>(null);
+  useEffect(() => {
+    if (online) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      try {
+        const r = await api.cliReport();
+        if (live) setReport(r);
+      } catch {
+        // The first-event poll already shows connection trouble; this one stays quiet.
+      }
+      if (live) timer = setTimeout(tick, pollMs * 4);
+    };
+    void tick();
+    return () => {
+      live = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [api, pollMs, online]);
+  return report;
+}
+
 function useFirstEvent(projectId: string | null): { status: ProjectStatus | null; error: Error | null } {
   const { api, pollMs } = useDeps();
   const [status, setStatus] = useState<ProjectStatus | null>(null);
@@ -150,6 +199,7 @@ export function SetupConnect() {
   const project: Project | null = conn.status === "ok" ? conn.data.project : null;
   const { status, error } = useFirstEvent(project?.id ?? null);
   const online = status?.online === true;
+  const cli = useCliReport(online);
 
   if (conn.status === "loading")
     return (
@@ -172,9 +222,9 @@ export function SetupConnect() {
       title: "Ask your AI to do it",
       body: (
         <>
-          <p>Paste into Cursor, Lovable, Bolt or Claude.</p>
-          <pre className="code">{aiPrompt(maskKey(key), endpoint)}</pre>
-          <CopyButton text={aiPrompt(key, endpoint)} />
+          <p>Paste into Claude, Cursor or your terminal. It finds every service and asks before changing anything.</p>
+          <pre className="code">{aiPrompt(window.location.origin)}</pre>
+          <CopyButton text={aiPrompt(window.location.origin)} />
         </>
       ),
     },
@@ -221,7 +271,9 @@ export function SetupConnect() {
     <SetupFrame
       step={1}
       title={online ? `${project?.name ?? "Your app"} is connected` : "Connect your app"}
-      pager={connectPager({ online, name: project?.name ?? status?.service ?? null })}
+      pager={
+        !online && cli ? cliSetupPager(cli) : connectPager({ online, name: project?.name ?? status?.service ?? null })
+      }
     >
       {/* Once the app is found, the ways to connect are done with: only the confirmation and Next remain (bug 10). */}
       {!online && (
@@ -249,9 +301,16 @@ export function SetupConnect() {
             </p>
           ) : (
             <>
-              <p className="muted" style={{ margin: 0 }}>
-                Updates by itself when your app sends its first signal.
-              </p>
+              {cli ? (
+                <p className="muted" style={{ margin: 0 }}>
+                  {connectedLine(cli)}
+                  {cli.repo ? ` from ${cli.repo}` : ""}. Deploy as usual; this updates when the first one checks in.
+                </p>
+              ) : (
+                <p className="muted" style={{ margin: 0 }}>
+                  Updates by itself when your app sends its first signal.
+                </p>
+              )}
               {error && <ErrorNote error={error} />}
             </>
           )}
