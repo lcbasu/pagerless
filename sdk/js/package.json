@@ -27,7 +27,9 @@
     "electron",
     "react-native",
     "expo",
-    "react"
+    "react",
+    "browser-extension",
+    "chrome-extension"
   ],
   "homepage": "https://pagerless.dev",
   "license": "MIT",
@@ -154,6 +156,16 @@
       "require": {
         "types": "./dist/browser.d.cts",
         "default": "./dist/browser.cjs"
+      }
+    },
+    "./extension": {
+      "import": {
+        "types": "./dist/extension.d.ts",
+        "default": "./dist/extension.js"
+      },
+      "require": {
+        "types": "./dist/extension.d.cts",
+        "default": "./dist/extension.cjs"
       }
     },
     "./next": {

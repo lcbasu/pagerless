@@ -23,6 +23,16 @@ export function getClient(): Client | undefined {
 }
 
 /**
+ * Swaps in a client built by an entry point with its own wiring (`pagerless/extension`), or removes
+ * the current one (undefined). The previous client is not flushed: the caller decides.
+ */
+export function setClient(client: Client | undefined): void {
+  const s = store();
+  if (client) s[CLIENT] = client;
+  else delete s[CLIENT];
+}
+
+/**
  * True when this error object was already reported. A framework hook and a process hook can both see
  * the same error (Next's onRequestError, then an unhandled rejection): it is sent once. Shared by
  * every build through globalThis, like the client.

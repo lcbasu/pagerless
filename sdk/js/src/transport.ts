@@ -16,6 +16,10 @@ export interface TransportOptions {
    * the ingest CORS preflight does not allow (the SDK name is in every event's tags anyway).
    */
   browser?: boolean;
+  /** Cap on the queue's total JSON size (persisted queues); the oldest waiting events go first. */
+  maxBytes?: number;
+  /** Called after the queue changes, so a persisted copy can follow it. Must not throw. */
+  onChange?: () => void;
 }
 
 export type TransportState = "ok" | "backoff" | "disabled";
@@ -57,8 +61,69 @@ export class Transport {
   private _dropped = 0;
   private _state: TransportState = "ok";
   private sent = 0;
+  private readonly sizes = new WeakMap<OutgoingEvent, number>();
 
   constructor(private readonly opts: TransportOptions) {}
+
+  private changed(): void {
+    try {
+      this.opts.onChange?.();
+    } catch {
+      // A persistence hook must never break sending.
+    }
+  }
+
+  private sizeOf(ev: OutgoingEvent): number {
+    let n = this.sizes.get(ev);
+    if (n === undefined) {
+      n = JSON.stringify(ev).length + 1;
+      this.sizes.set(ev, n);
+    }
+    return n;
+  }
+
+  /** Drops the oldest waiting events (never in-flight ones) while over the count or byte cap. */
+  private enforceCaps(): void {
+    const maxBytes = this.opts.maxBytes;
+    while (this.queue.length > this.opts.maxQueue && this.queue.length > this.inFlightCount) {
+      this.queue.splice(this.inFlightCount, 1);
+      this._dropped++;
+    }
+    if (maxBytes === undefined) return;
+    let bytes = 0;
+    for (const ev of this.queue) bytes += this.sizeOf(ev);
+    while (bytes > maxBytes && this.queue.length > this.inFlightCount) {
+      const [gone] = this.queue.splice(this.inFlightCount, 1);
+      if (gone) bytes -= this.sizeOf(gone);
+      this._dropped++;
+    }
+  }
+
+  /** A copy of everything waiting (in-flight events included: they are not delivered yet). */
+  snapshot(): OutgoingEvent[] {
+    return this.queue.slice();
+  }
+
+  /**
+   * Puts events saved by an earlier run back, ahead of anything queued since (they are older);
+   * events already queued (same id) are skipped. `dropped` adds to the drop counter.
+   */
+  restore(events: readonly OutgoingEvent[], dropped = 0): void {
+    if (this._state === "disabled") return;
+    const have = new Set(this.queue.map((e) => e.id));
+    const fresh = events.filter((e) => !have.has(e.id));
+    this.queue.splice(this.inFlightCount, 0, ...fresh);
+    if (dropped > 0) this._dropped += Math.floor(dropped);
+    this.enforceCaps();
+    this.changed();
+  }
+
+  /** Forgets everything waiting and the drop counter (opt-out). */
+  clear(): void {
+    this.queue.splice(this.inFlightCount);
+    this._dropped = 0;
+    this.changed();
+  }
 
   get dropped(): number {
     return this._dropped;
@@ -96,6 +161,8 @@ export class Transport {
       this.queue.splice(this.inFlightCount, 1);
     }
     this.queue.push(event);
+    if (this.opts.maxBytes !== undefined) this.enforceCaps();
+    this.changed();
   }
 
   /**
@@ -131,6 +198,7 @@ export class Transport {
             if (outcome === "ok") this.sent += batch.length;
             else if (outcome === "reject" || outcome === "unauthorized") this._dropped += batch.length;
             else for (const ev of batch) this.enqueue(ev);
+            this.changed();
           },
           () => undefined,
         );
@@ -211,6 +279,7 @@ export class Transport {
       .finally(() => {
         this.inFlight = null;
         this.inFlightCount = 0;
+        if (result || this._state === "disabled") this.changed();
       });
     this.inFlight = p;
     return p.then(() => result);

@@ -17,6 +17,8 @@ export type Runtime =
   | "electron"
   | "react-native"
   | "browser"
+  /** Browser extensions (set by `pagerless/extension`, never detected). */
+  | "extension"
   | "unknown";
 
 export interface Config {
@@ -178,5 +180,6 @@ export function resolveConfig(options: PagerlessOptions = {}): Config | null {
 }
 
 export function sdkTags(runtime: Runtime): Tags {
+  if (runtime === "extension") return { sdk: `${SDK_NAME}/${SDK_VERSION} (extension)`, runtime };
   return { sdk: `${SDK_NAME}/${SDK_VERSION}`, runtime };
 }

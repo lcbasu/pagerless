@@ -124,6 +124,25 @@ revoke it on its own.
 React: wrap parts of the page in `<PagerlessErrorBoundary fallback={…}>` from `pagerless/react`, or
 on React 19 pass `onUncaughtError: reactErrorHandler()` to `createRoot`.
 
+### Browser extensions (MV3)
+
+Call `init` at the top of the background service worker, each content script and each extension
+page (popup, options, side panel), with a client key (`pl_pub_…`):
+
+```js
+import { init } from "pagerless/extension";
+
+init({ key: "pl_pub_…" });
+```
+
+The background reports uncaught errors and unhandled rejections and owns the queue: it is kept in
+`storage.local` (200 events, 512 KB, oldest dropped first), so a worker stopped mid-send loses
+nothing; it is sent again when the worker starts, and every minute with the `alarms` permission.
+Content scripts report only the extension's own errors, never the page's, and send no page URLs;
+they and extension pages pass events to the background by message (no host permission needed).
+`service` and `release` default to the manifest's name and version. `setEnabled(false)` turns
+reporting off for the install, in every part of the extension, and deletes what is waiting.
+
 ## Report things yourself
 
 ```js
@@ -166,6 +185,7 @@ process. Add your own with `scrubPatterns`, keep values with `allow`, or edit ea
 | `pagerless/auto` | Workers, Vercel Edge | starts from env when visible, reports failing outbound `fetch` |
 | `pagerless/auto` | Bun, Deno | starts from env, process / global error hooks, serve handlers, `fetch` |
 | `pagerless/browser` | browsers | `init({ key })` plus window error and `fetch` hooks |
+| `pagerless/extension` | browser extensions | `init({ key })` in the background, content scripts and pages; `setEnabled` |
 | `pagerless/<framework>` | as above | one-line hooks for the frameworks listed in Setup |
 | `pagerless/react` | browsers, React Native | error boundary and React 19 root error handlers |
 

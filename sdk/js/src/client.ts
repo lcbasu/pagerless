@@ -12,6 +12,14 @@ export interface ClientDeps {
   random: () => number;
   /** Event ids. Default: crypto.randomUUID, else hex from `random`. */
   id?: () => string;
+  /** Persisted queues (browser extensions): byte cap and a change hook; see TransportOptions. */
+  maxQueueBytes?: number;
+  onQueueChange?: () => void;
+  /**
+   * Report the drop count as tag `dropped` on the next error or custom event (for clients without
+   * heartbeats, which otherwise carry it). Default false.
+   */
+  droppedOnEvents?: boolean;
 }
 
 export interface HttpRecord {
@@ -189,7 +197,9 @@ export class Client {
       maxQueue: config.maxQueue,
       timeoutMs: config.timeoutMs,
       warn: (m) => this.warn(m),
-      browser: config.runtime === "browser",
+      browser: config.runtime === "browser" || config.runtime === "extension",
+      ...(deps.maxQueueBytes !== undefined ? { maxBytes: deps.maxQueueBytes } : {}),
+      ...(deps.onQueueChange ? { onChange: deps.onQueueChange } : {}),
     });
   }
 
@@ -346,6 +356,37 @@ export class Client {
     }
   }
 
+  /** Everything waiting to send, for a persisted copy. */
+  queueSnapshot(): OutgoingEvent[] {
+    return this.transport.snapshot();
+  }
+
+  /** Puts events saved by an earlier run back in the queue (see Transport.restore). Never throws. */
+  restoreQueue(events: readonly OutgoingEvent[], dropped = 0): void {
+    this.guard("restoreQueue", () => this.transport.restore(events, dropped));
+  }
+
+  /**
+   * Queues events that were already built, scrubbed and checked elsewhere (an extension's content
+   * script hands its events to the background). They skip grouping and beforeSend. Never throws.
+   */
+  forward(events: readonly OutgoingEvent[]): void {
+    this.guard("forward", () => {
+      for (const ev of events) this.transport.enqueue(ev);
+      this.scheduleFlush();
+    });
+  }
+
+  /** Turns this client off without sending anything: timers stop and the queue is emptied. */
+  discard(): void {
+    this.guard("discard", () => {
+      this.closed = true;
+      if (this.interval !== undefined) clearInterval(this.interval);
+      if (this.soon !== undefined) clearTimeout(this.soon);
+      this.transport.clear();
+    });
+  }
+
   get stats(): ClientStats {
     return {
       queued: this.transport.queued,
@@ -459,7 +500,11 @@ export class Client {
         ev = event;
       }
     }
-    if (ev) this.transport.enqueue(ev);
+    if (!ev) return;
+    if (this.deps.droppedOnEvents && (ev.type === "error" || ev.type === "custom") && this.transport.dropped > 0) {
+      ev = { ...ev, tags: { ...ev.tags, dropped: String(this.transport.takeDropped()) } };
+    }
+    this.transport.enqueue(ev);
   }
 
   private scheduleFlush(): void {
