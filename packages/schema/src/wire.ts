@@ -187,6 +187,12 @@ export const Problem = z.object({
   ackedBy: z.string().nullable(),
   resolvedAt: z.number().int().nullable(),
   summary: z.string().max(2000).nullable(),
+  /**
+   * When a person first acked it or approved a fix for it (epoch ms); survives reopen, which clears
+   * the ack. Non-null means "needed you"; resolved with null means "fixed by your helper" (bug #18).
+   * Additive: optional so older servers' problems still parse.
+   */
+  firstHumanAt: z.number().int().nullable().optional(),
 });
 export type Problem = z.infer<typeof Problem>;
 
