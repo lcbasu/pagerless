@@ -1154,3 +1154,7 @@ a.quiet:hover {
     padding: 18px;
   }
 }
+/* <main tabindex=-1> receives programmatic focus after navigation (for screen readers); no visible ring for that. */
+.main:focus {
+  outline: none;
+}
