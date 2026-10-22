@@ -6,6 +6,7 @@ import {
   HumanAnswer,
   ProblemState,
   type ProblemView,
+  problemNeedsYou,
 } from "@pagerless/schema";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -50,7 +51,7 @@ problems.get("/:id", async (c) => {
   const detail = await upstream(c, "load this problem", () => deps.account(a.accountId).problemDetail(id, q.limit));
   if (!detail) throw notFound("We couldn't find this problem.");
   const project = await deps.directory.getProject(a.accountId, detail.problem.projectId);
-  const view: ProblemView = { ...detail, appName: project?.name ?? "Your app" };
+  const view: ProblemView = { ...detail, appName: project?.name ?? "Your app", needsYou: problemNeedsYou(detail) };
   return c.json(view);
 });
 
