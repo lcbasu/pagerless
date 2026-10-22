@@ -57,9 +57,9 @@ func isSDK(f runtime.Frame) bool {
 	return strings.HasPrefix(f.Function, sdkPkg) && !strings.HasSuffix(f.File, "_test.go")
 }
 
-// isFramework marks frames that are never the cause: stdlib plumbing below user handlers.
+// isFramework marks frames that are never the cause: stdlib and router plumbing below user handlers.
 func isFramework(f frame) bool {
-	for _, p := range []string{"runtime.", "net/http.", "testing.", "reflect."} {
+	for _, p := range []string{"runtime.", "net/http.", "testing.", "reflect.", "github.com/gin-gonic/gin."} {
 		if strings.HasPrefix(f.Function, p) {
 			return true
 		}
