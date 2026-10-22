@@ -1206,30 +1206,19 @@ a.quiet:hover {
   letter-spacing: 0.02em;
   line-height: 1;
 }
-/* A brushed-metal nameplate set into the bezel, the wordmark stamped into it (dark cut, lit lower lip). */
+/* Engraved into the bezel: a touch lighter than the plastic, recessed (dark lip on top, faint catch-light below). */
 .wordmark.engraved {
   display: inline-block;
-  font-size: 14px;
-  font-weight: 700;
-  padding: 4px 10px 3px;
-  border-radius: 3px;
-  color: #2b2f33;
-  /* Stamped: the cut is dark; its lower edge catches light off the plate. */
-  text-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.55),
-    0 -1px 0 rgba(0, 0, 0, 0.25);
-  /* Brushed steel: fine horizontal grain over a soft top-to-bottom sheen. */
-  background:
-    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.05) 0 1px, rgba(0, 0, 0, 0.04) 1px 2px, transparent 2px 3px),
-    linear-gradient(180deg, #e9ebed 0%, #c9cdd1 45%, #b4b9be 55%, #d6d9dc 100%);
-  /* Set into the plastic: a dark seat around it, a bevel on the plate edge. */
-  box-shadow:
-    0 0 0 1px rgba(0, 0, 0, 0.7),
-    0 1px 0 1px rgba(255, 255, 255, 0.06),
-    inset 0 1px 0 rgba(255, 255, 255, 0.7),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.25);
+  font-size: 19px;
+  /* Brushed silver filled into the cut: light at the top, a touch darker at the base. */
+  color: #c9cdd2;
+  background: linear-gradient(180deg, #e4e7ea 0%, #c3c8cd 55%, #9aa0a6 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  /* Recessed: shadow on the upper lip of the cut, a faint catch of light on the lower lip. */
+  filter: drop-shadow(0 -1px 0 rgba(0, 0, 0, 0.9)) drop-shadow(0 1px 0 rgba(255, 255, 255, 0.12));
 }
 .pager.sm .wordmark.engraved {
-  font-size: 12px;
-  padding: 3px 8px 2px;
+  font-size: 16px;
 }
