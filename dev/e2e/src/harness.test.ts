@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { stripDrillBlock } from "./drill/api-session.js";
 import { HttpFailure } from "./http.js";
 import { WaitTimeout, waitFor } from "./poll.js";
 import { checkStack, formatMissing, type Piece } from "./stack.js";
@@ -89,5 +90,20 @@ describe("HttpFailure", () => {
     const e = new HttpFailure("GET", "http://localhost:8787/v1/x", 404, body, "cloud/api");
     expect(e.message).toMatch(/route missing\? owner: cloud\/api/);
     expect(e.apiError).toEqual({ code: "challenge_used", reason: "r" });
+  });
+});
+
+describe("drill vars block", () => {
+  it("removes only the marked block and leaves the developer's own vars", () => {
+    const text = [
+      "SECRETS_MASTER_KEY=abc",
+      "# >>> make drill (removed when the drill ends)",
+      "AI=live",
+      "# <<< make drill",
+      "OTHER=1",
+      "",
+    ].join("\n");
+    expect(stripDrillBlock(text)).toBe("SECRETS_MASTER_KEY=abc\nOTHER=1\n");
+    expect(stripDrillBlock("A=1\n")).toBe("A=1\n");
   });
 });

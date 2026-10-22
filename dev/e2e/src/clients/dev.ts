@@ -31,6 +31,10 @@ export class FakeHost {
     );
     return { id: r.deployment.id, live: r.live };
   }
+  /** Back to only v1 live (keeps the deploy webhook). */
+  async reset(): Promise<void> {
+    await this.http.post("/_control/reset", z.looseObject({}));
+  }
   /** Signed deploy webhooks the host sent (to Pagerless's host hook). */
   async webhooks() {
     const D = z.looseObject({

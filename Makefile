@@ -23,7 +23,8 @@ fmt:
 e2e:
 	pnpm --filter @pagerless/e2e e2e
 
-## Failure drills: AI down, core down, channel revoked.
+## Failure drills: AI down, core down, channel revoked. Needs `make dev` and a seeded account.
+## Freezes the api session for ~1 min and restarts it twice (log: dev/e2e/.data/api-session.log).
 drill:
 	pnpm --filter @pagerless/e2e drill
 

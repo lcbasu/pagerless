@@ -38,6 +38,8 @@ export type SeededEnv = {
   connectionId: string;
   mayaPersonId: string;
   samPersonId: string;
+  /** The shop's ingest key (Bearer for /ingest/v1/events). */
+  ingestKey: string;
 };
 
 /** What the seed wrote to dev/.env.local for the shop and for this harness. */
@@ -54,5 +56,6 @@ export function readSeededEnv(path = ENV_LOCAL): SeededEnv {
     connectionId: need("SEED_CONNECTION_ID"),
     mayaPersonId: need("SEED_MAYA_PERSON_ID"),
     samPersonId: need("SEED_SAM_PERSON_ID"),
+    ingestKey: need("PAGERLESS_KEY"),
   };
 }

@@ -15,6 +15,7 @@ export const AuditVerify = z.object({ ok: z.boolean(), brokenAt: z.number().int(
 
 const Me = z.looseObject({
   user: z.looseObject({ id: z.string(), email: z.string() }),
+  accounts: z.array(z.looseObject({ accountId: z.string() })),
   passkeys: z.array(z.looseObject({ id: z.string() })),
 });
 
@@ -88,6 +89,11 @@ export class Api {
   }
   testChannel(id: string) {
     return this.http.post(`/v1/channels/${encodeURIComponent(id)}/test`, z.looseObject({ ok: z.boolean() }));
+  }
+
+  putSecret(name: string, scope: string, value: string) {
+    const path = `/v1/secrets/${encodeURIComponent(name)}/${encodeURIComponent(scope)}`;
+    return this.http.json("PUT", path, z.looseObject({}), { value });
   }
 
   // ---- report and audit ----
