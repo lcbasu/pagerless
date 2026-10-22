@@ -1,0 +1,28 @@
+// Pagerless iOS build settings. Override any of these in Config/Local.xcconfig (gitignored),
+// e.g. your Apple team ID, a real bundle id, or a LAN api URL for a physical phone.
+
+PAGERLESS_BUNDLE_ID = dev.pagerless.app
+PAGERLESS_DEVELOPMENT_TEAM =
+
+// api base URL. `$()` keeps xcconfig from reading `//` as a comment.
+// localhost:8787 is cloud/api under `wrangler dev`, reachable from the Simulator.
+PAGERLESS_API_BASE_URL = http:/$()/localhost:8787
+
+// WebAuthn relying party id; must match the `webcredentials:` associated domain below and the
+// api's RP id. Placeholder until the production domain is final (D-9: name is a codename).
+PAGERLESS_PASSKEY_RP_ID = pagerless.dev
+PAGERLESS_APP_HOSTS = app.pagerless.dev pagerless.dev
+PAGERLESS_ASSOCIATED_DOMAIN = pagerless.dev
+
+// "development" (sandbox APNs) or "production".
+PAGERLESS_APNS_ENV = development
+
+// Critical Alerts: only when Apple has granted the entitlement (D-5). Set to YES in
+// Local.xcconfig to build with Pagerless-Critical.entitlements and ask for .criticalAlert.
+PAGERLESS_CRITICAL_ALERTS = NO
+PAGERLESS_ENTITLEMENTS_NO = Config/Pagerless.entitlements
+PAGERLESS_ENTITLEMENTS_YES = Config/Pagerless-Critical.entitlements
+PAGERLESS_SWIFT_FLAGS_NO =
+PAGERLESS_SWIFT_FLAGS_YES = CRITICAL_ALERTS
+
+#include? "Local.xcconfig"
