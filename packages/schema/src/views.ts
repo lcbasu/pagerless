@@ -63,6 +63,8 @@ export const ProjectStatusView = z.object({
   service: z.string().max(100).nullable(),
   /** Plain-words list of what we can see: "checkout", "payments (Stripe)". */
   found: z.array(z.string().max(100)),
+  /** Days since the app's last outage (or its first heartbeat); null before any heartbeat. Additive. */
+  upDays: z.number().int().nonnegative().nullable().optional(),
 });
 export type ProjectStatusView = z.infer<typeof ProjectStatusView>;
 
@@ -86,7 +88,8 @@ export type ProblemView = z.infer<typeof ProblemView>;
 
 export const AlertSettingsView = z.object({
   wakeFor: z.array(z.string().max(100)),
-  quietHours: z.object({ from: z.string(), to: z.string() }).nullable(),
+  /** `tz` is additive: the IANA zone the times are in. */
+  quietHours: z.object({ from: z.string(), to: z.string(), tz: z.string().optional() }).nullable(),
   summary: z.object({ at: z.string(), where: z.string() }).nullable(),
 });
 export type AlertSettingsView = z.infer<typeof AlertSettingsView>;

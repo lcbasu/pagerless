@@ -1,11 +1,15 @@
+import type { TimelineItem } from "./views.js";
 import type {
   Action,
   ActionKind,
   ActionTarget,
+  AlertSettings,
   AuditEntry,
   Channel,
+  ChannelKind,
   Decision,
   Diagnosis,
+  HeartbeatStatus,
   HostConnection,
   Level,
   PasskeyCredential,
@@ -160,6 +164,57 @@ export interface AccountConnectionsApi {
   removeConnection(connectionId: string, actor: string): Promise<void>;
   /** Internal (Fix flow only, never exposed by api or MCP): the connection's token, via its secretRef. */
   connectionAccessToken(connectionId: string): Promise<string>;
+}
+
+/** One delivery attempt Escalate made, reported to AccountDO after each send. */
+export type DeliveryRecord = {
+  personId: string;
+  channelKind: ChannelKind;
+  ok: boolean;
+  /** Epoch ms of the send. */
+  at: number;
+  /** Idempotency key (workflow instance + step + channel), so a retried report counts once. */
+  key?: string;
+};
+
+/** The problem screen in one read: actions, plain-words timeline and when a person was first paged. */
+export type ProblemDetail = {
+  problem: Problem;
+  actions: Action[];
+  timeline: TimelineItem[];
+  /** First successful delivery to a person; null when nobody was paged. */
+  pagedAt: number | null;
+};
+
+/**
+ * Per-problem reads and writes, beside AccountApi so existing fakes still compile. Reads use
+ * indexed per-problem tables (actions by problem, a per-problem event table), never an audit scan.
+ */
+export interface AccountProblemsApi {
+  /**
+   * "I'll handle it": turns down every fix still waiting (proposed / awaiting approval) and marks the
+   * problem as the person's, in one transaction. Idempotent. Returns the rejected actions.
+   */
+  handleProblem(problemId: string, personId: string): Promise<{ problem: Problem; actions: Action[] }>;
+  /** Actions for one problem, oldest first. */
+  listActions(problemId: string): Promise<Action[]>;
+  /** Plain-words timeline, oldest first: the newest `limit` entries (default 100, max 500). */
+  problemTimeline(problemId: string, limit?: number): Promise<TimelineItem[]>;
+  /** Problem, actions, timeline and pagedAt in one call; null when the problem does not exist. */
+  problemDetail(problemId: string, timelineLimit?: number): Promise<ProblemDetail | null>;
+  /** Escalate reports each send; the first ok delivery sets the problem's pagedAt. */
+  recordDelivery(problemId: string, d: DeliveryRecord): Promise<void>;
+}
+
+/** Account alert settings (quiet hours, wake-for list, morning summary). */
+export interface AccountAlertsApi {
+  getAlertSettings(): Promise<AlertSettings>;
+  setAlertSettings(s: AlertSettings, personId: string): Promise<AlertSettings>;
+}
+
+/** App liveness from heartbeats. */
+export interface AccountStatusApi {
+  heartbeatStatus(): Promise<HeartbeatStatus[]>;
 }
 
 /**

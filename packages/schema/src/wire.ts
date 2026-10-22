@@ -275,3 +275,48 @@ export const HostConnection = z.object({
   createdAt: z.number().int(),
 });
 export type HostConnection = z.infer<typeof HostConnection>;
+
+/** "HH:MM", 24-hour clock. */
+export const ClockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+export type ClockTime = z.infer<typeof ClockTime>;
+
+/** Account-wide quiet hours: "tell" waits until they end; "wake" always goes through. */
+export const QuietHours = z.object({
+  start: ClockTime,
+  end: ClockTime,
+  /** IANA time zone, e.g. "Europe/London". */
+  tz: z.string().min(1).max(64),
+});
+export type QuietHours = z.infer<typeof QuietHours>;
+
+/**
+ * Account alert settings (AccountDO, GET/PUT /v1/alerts). Channel config `quietStart`/`quietEnd`/`tz`
+ * still overrides `quietHours` for that one channel. Floor signals always wake, whatever `wakeFor` says.
+ */
+export const AlertSettings = z.object({
+  quietHours: QuietHours.nullable(),
+  /** Plain-words list of what wakes someone up ("Payments down"). */
+  wakeFor: z.array(z.string().min(1).max(100)).max(20),
+  morningSummary: z.object({ at: ClockTime, channelKind: ChannelKind }).nullable(),
+});
+export type AlertSettings = z.infer<typeof AlertSettings>;
+
+/**
+ * Heartbeat health per service (AccountDO.heartbeatStatus). `online`: a heartbeat arrived within the
+ * silence window and no "app silent" problem is open. `upSince`: the later of the first heartbeat and
+ * the end of the last outage (an "app silent" problem), null while it is down; `upDays` counts whole
+ * days since then.
+ */
+export const HeartbeatStatus = z.object({
+  projectId: z.string(),
+  service: z.string().max(100),
+  env: z.string().max(40),
+  lastAt: z.number().int(),
+  firstAt: z.number().int(),
+  armed: z.boolean(),
+  droppedTotal: z.number().int().nonnegative(),
+  online: z.boolean(),
+  upSince: z.number().int().nullable(),
+  upDays: z.number().int().nonnegative().nullable(),
+});
+export type HeartbeatStatus = z.infer<typeof HeartbeatStatus>;
