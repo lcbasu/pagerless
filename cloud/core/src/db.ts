@@ -247,6 +247,18 @@ DELETE FROM connections WHERE EXISTS (
 );
 CREATE UNIQUE INDEX connections_key ON connections(project_id, host_id, resource);
 `,
+  // 6: per-second traffic (successful requests, payment-route requests, heartbeats) for Fix's verify.
+  // Counters are 5-minute buckets, too coarse to say "any traffic since the fix". Kept 1 hour.
+  `
+CREATE TABLE IF NOT EXISTS traffic (
+  project_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  sec INTEGER NOT NULL,
+  count INTEGER NOT NULL,
+  PRIMARY KEY (project_id, kind, sec)
+);
+CREATE INDEX IF NOT EXISTS traffic_by_sec ON traffic(sec);
+`,
 ];
 
 /** Runs pending migrations. Must be called inside blockConcurrencyWhile. */

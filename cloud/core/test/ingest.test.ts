@@ -347,6 +347,51 @@ describe("rates and stats", () => {
     expect(rate.perMinute).toBeCloseTo(1.2);
   });
 
+  it("#11: getProblemTraffic with no traffic at all: no errors and no requests (nobody tried)", async () => {
+    const acc = uid("acc");
+    const t = await inDO(acc, async (o) => {
+      const r = await o.ingest([msg(acc, event({ count: 500 }), T0 - 20_000)]);
+      return o.getProblemTraffic(r.opened[0] ?? "", 10);
+    });
+    expect(t).toMatchObject({ errors: 0, requests: 0, heartbeats: 0, requestMetrics: false, windowS: 10 });
+  });
+
+  it("#11: getProblemTraffic counts successful requests and heartbeats in the window only", async () => {
+    const acc = uid("acc");
+    const metric = (status: number, count: number, route = "/api/products") =>
+      event({ type: "metric", status, count, route, error: undefined });
+    const t = await inDO(acc, async (o) => {
+      const r = await o.ingest([msg(acc, event({ count: 500 }), T0 - 20_000)]);
+      await o.ingest([
+        msg(acc, metric(200, 100), T0 - 60_000),
+        msg(acc, metric(200, 7), T0 - 5_000),
+        msg(acc, metric(503, 4), T0 - 4_000),
+        msg(acc, event({ type: "heartbeat", error: undefined, route: undefined }), T0 - 3_000),
+      ]);
+      return o.getProblemTraffic(r.opened[0] ?? "", 10);
+    });
+    expect(t).toMatchObject({ errors: 0, requests: 7, heartbeats: 1, requestMetrics: true });
+  });
+
+  it("#11: for a payments problem only payment-route requests count as traffic", async () => {
+    const acc = uid("acc");
+    const metric = (route: string, count: number) =>
+      event({ type: "metric", status: 200, count, route, error: undefined });
+    const t = await inDO(acc, async (o) => {
+      const r = await o.ingest([
+        msg(acc, event({ route: "/api/checkout", count: 50, error: { type: "CardError", message: "x" } }), T0 - 20_000),
+      ]);
+      const p = (await o.listProblems({})).find((x) => x.decision.floor === "payments_failing");
+      await o.ingest([
+        msg(acc, metric("/api/products", 40), T0 - 5_000),
+        msg(acc, metric("/api/checkout", 3), T0 - 5_000),
+      ]);
+      return { opened: r.opened.length, t: await o.getProblemTraffic(p?.id ?? "", 10) };
+    });
+    expect(t.opened).toBeGreaterThan(0);
+    expect(t.t).toMatchObject({ errors: 0, requests: 3 });
+  });
+
   it("getProblemRate is 0 for a short window with nothing in it, even when the minute bucket has events", async () => {
     // Fix verifies in slices of VERIFY_WINDOW_S / 3 (10 s locally). Errors from before the fix sat in the
     // same minute buckets, so the last slice counted them, Fix judged the undo a failure and put v2 back.

@@ -9,6 +9,7 @@ import {
   type AccountProblemsApi,
   type AccountSecretsApi,
   type AccountStatusApi,
+  type AccountTrafficApi,
   type Action,
   ActionKind,
   ActionNotReportable,
@@ -47,6 +48,7 @@ import {
   type ProblemRate,
   type ProblemSignal,
   type ProblemState,
+  type ProblemTraffic,
   type ProposeActionInput,
   QuestionClosed,
   QueueMessage,
@@ -93,6 +95,7 @@ import {
   floorKey,
   http5xxOverThreshold,
   is5xx,
+  isErrorLike,
   isPaymentEvent,
   isPaymentRoute,
   isProcessExit,
@@ -131,6 +134,8 @@ export const PASSKEY_REQUIRED: ReadonlySet<ActionKind> = new Set<ActionKind>([
 ]);
 const PROCESSED_EVENT_TTL_MS = 7 * DAY_MS;
 const PROBLEM_MINUTES_TTL_MS = DAY_MS;
+/** Per-second traffic rows are only read by Fix's verify (minutes): keep one hour. */
+const TRAFFIC_TTL_MS = 60 * 60_000;
 const QUESTION_TTL_MS = 30 * 60_000;
 const DECIDE_TIMEOUT_MS = 15_000;
 const OUTBOX_BATCH = 50;
@@ -182,7 +187,8 @@ export class AccountDO
     AccountConnectionsApi,
     AccountProblemsApi,
     AccountAlertsApi,
-    AccountStatusApi
+    AccountStatusApi,
+    AccountTrafficApi
 {
   private readonly sql: SqlStorage;
   /** Injectable for tests: clock, randomness, AI and workflow starter. Null AI = built on first use. */
@@ -488,6 +494,7 @@ export class AccountDO
 
     if (e.type === "heartbeat") {
       this.recordHeartbeat(projectId, e, at);
+      this.addTraffic(projectId, "hb", at, 1);
       return touched;
     }
 
@@ -517,6 +524,10 @@ export class AccountDO
     if (isRequestMetric(e)) {
       this.addToCounter(projectId, "req", at, e.count);
       if (isPaymentRoute(e)) this.addToCounter(projectId, "pay_req", at, e.count);
+      if (!isErrorLike(e)) {
+        this.addTraffic(projectId, "ok", at, e.count);
+        if (isPaymentRoute(e)) this.addTraffic(projectId, "pay_ok", at, e.count);
+      }
     }
 
     const errorish = e.type === "error" || e.type === "custom" || is5xx(e);
@@ -643,6 +654,20 @@ export class AccountDO
       at,
       at,
     );
+  }
+
+  /** Per-second traffic for verify; old rows are trimmed here so the table stays an hour long. */
+  private addTraffic(projectId: string, kind: "ok" | "pay_ok" | "hb", at: number, n: number): void {
+    const sec = Math.floor(at / 1000);
+    this.sql.exec(
+      `INSERT INTO traffic (project_id, kind, sec, count) VALUES (?, ?, ?, ?)
+       ON CONFLICT(project_id, kind, sec) DO UPDATE SET count = count + excluded.count`,
+      projectId,
+      kind,
+      sec,
+      n,
+    );
+    this.sql.exec("DELETE FROM traffic WHERE sec < ?", Math.floor((at - TRAFFIC_TTL_MS) / 1000));
   }
 
   private counter(projectId: string, signal: string, at: number): Counter {
@@ -1540,6 +1565,35 @@ export class AccountDO
     );
     const count = r?.n ?? 0;
     return { problemId, windowS: w, count, perMinute: count / (w / 60), at: now };
+  }
+
+  async getProblemTraffic(problemId: string, windowS: number): Promise<ProblemTraffic> {
+    const row = this.problemRow(problemId);
+    const now = this.now();
+    const w = Math.max(1, Math.floor(windowS));
+    const { count: errors } = await this.getProblemRate(problemId, w);
+    const floor = (JSON.parse(row.decision) as Decision).floor;
+    const reqKind = floor === "payments_failing" ? "pay_ok" : "ok";
+    // Seconds strictly inside (now - w, now]: exact, unlike the minute and 5-minute buckets.
+    const since = Math.floor(now / 1000) - w;
+    const sum = (kind: string) =>
+      this.first<{ n: number | null }>(
+        "SELECT SUM(count) AS n FROM traffic WHERE project_id = ? AND kind = ? AND sec > ?",
+        row.project_id,
+        kind,
+        since,
+      )?.n ?? 0;
+    const requestMetrics =
+      this.first("SELECT 1 AS x FROM counters WHERE project_id = ? AND signal = 'req'", row.project_id) !== null;
+    return {
+      problemId,
+      windowS: w,
+      errors,
+      requests: sum(reqKind),
+      heartbeats: sum("hb"),
+      requestMetrics,
+      at: now,
+    };
   }
 
   async weekStats(fromMs: number, toMs: number): Promise<WeekStats> {
