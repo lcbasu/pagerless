@@ -1,4 +1,4 @@
-import { Action, Channel, Person, PolicyRule, Problem, WeekStats } from "@pagerless/schema";
+import { Action, Channel, Person, PolicyRule, Problem, ProblemView, TimelineItem, WeekStats } from "@pagerless/schema";
 import { z } from "zod";
 import { urls } from "../config.js";
 import { Http, type HttpFailure } from "../http.js";
@@ -9,8 +9,7 @@ import { Http, type HttpFailure } from "../http.js";
  * shared schemas from @pagerless/schema.
  */
 
-export const ProblemDetail = z.object({ problem: Problem, actions: z.array(Action) });
-export type ProblemDetail = z.infer<typeof ProblemDetail>;
+export type ProblemDetail = ProblemView;
 
 export const AuditVerify = z.object({ ok: z.boolean(), brokenAt: z.number().int().nullable() });
 
@@ -59,7 +58,7 @@ export class Api {
     return (await this.http.get(`/v1/problems${q}`, z.object({ problems: z.array(Problem) }))).problems;
   }
   problem(id: string): Promise<ProblemDetail> {
-    return this.http.get(`/v1/problems/${encodeURIComponent(id)}`, ProblemDetail);
+    return this.http.get(`/v1/problems/${encodeURIComponent(id)}`, ProblemView);
   }
   async resolve(id: string, summary: string): Promise<Problem> {
     const path = `/v1/problems/${encodeURIComponent(id)}/resolve`;
@@ -72,18 +71,8 @@ export class Api {
   approveRaw(actionId: string, body: unknown) {
     return this.http.raw("POST", `/v1/actions/${encodeURIComponent(actionId)}/approve`, body);
   }
-  async timeline(id: string) {
-    const T = z.object({
-      timeline: z.array(
-        z.object({
-          seq: z.number(),
-          at: z.number(),
-          actor: z.string(),
-          kind: z.string(),
-          data: z.record(z.string(), z.unknown()),
-        }),
-      ),
-    });
+  async timeline(id: string): Promise<TimelineItem[]> {
+    const T = z.object({ timeline: z.array(TimelineItem) });
     return (await this.http.get(`/v1/problems/${encodeURIComponent(id)}/timeline`, T)).timeline;
   }
 

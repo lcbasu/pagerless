@@ -38,6 +38,10 @@ type Night = {
   web?: WebSession;
   approveBody?: unknown;
   approvedAt?: number;
+  /** When Pagerless first reached Maya (problem view `pagedAt`). */
+  pagedAt?: number;
+  /** Approval time minus pagedAt: the "you spent" figure. */
+  spentMs?: number;
   rolledBackAt?: number;
   /** Device tokens of Maya's push_ios channels. */
   iosTokens?: string[];
@@ -231,6 +235,15 @@ describe("Maya's night", () => {
     );
     expect(gapMs).toBeLessThan((timing.escalateStepS + 25) * 1000);
     night.call = call;
+
+    // The problem view records when Maya was first reached (first delivered page), and its timeline says so.
+    const view = await need(night.api, "step 1").problem(problem.id);
+    expect(view.pagedAt, "pagedAt is set once a page is delivered").not.toBeNull();
+    const pagedAt = view.pagedAt as number;
+    expect(pagedAt).toBeGreaterThanOrEqual(problem.openedAt);
+    expect(pagedAt, "first page at or before the push reached push-bridge").toBeLessThanOrEqual(push.at + 1000);
+    expect(view.timeline.length, "the problem page has a plain-words timeline").toBeGreaterThan(0);
+    night.pagedAt = pagedAt;
   });
 
   it("6. Maya saves a passkey, approves the undo with it in the web app; a replayed proof is rejected", async () => {
@@ -265,6 +278,10 @@ describe("Maya's night", () => {
 
     const approved = await api.action(action.id);
     expect(approved.approval?.method).toBe("passkey");
+    // "You spent": from the first page to Maya's yes.
+    const spentMs = (approved.approval?.at ?? 0) - need(night.pagedAt, "step 5");
+    expect(spentMs, "approval came after the page").toBeGreaterThan(0);
+    night.spentMs = spentMs;
     expect(approved.approval?.personId).toBe(need(night.seeded, "step 1").mayaPersonId);
     expect(["approved", "running", "verifying", "done"]).toContain(approved.state);
 
@@ -341,5 +358,9 @@ describe("Maya's night", () => {
     expect(after.neededYou - before.neededYou, JSON.stringify({ before, after })).toBe(1);
     expect(after.problems - before.problems).toBe(1);
     expect(after.fixedByHelper - before.fixedByHelper, "approved fixes count as needed-you, not fixed alone").toBe(0);
+    // Seconds of Maya's time: first page to approval (whole seconds; allow rounding either way).
+    const spentS = need(night.spentMs, "step 6") / 1000;
+    const human = after.humanSeconds - before.humanSeconds;
+    expect(Math.abs(human - spentS), JSON.stringify({ human, spentS })).toBeLessThanOrEqual(1);
   });
 });
