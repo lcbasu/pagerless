@@ -2,12 +2,22 @@ import { type Channel, type ChannelKind, type PolicyPreset, PRESETS } from "@pag
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import type { Project, ProjectStatus } from "../api";
-import { Lcd } from "../components/Lcd";
+import { ScreenHead } from "../components/ScreenHead";
 import { ErrorNote, Loading } from "../components/Shell";
 import { useDeps, useResource } from "../context";
-import { lcdSlug } from "../lib/format";
+import { connectPager, type PagerView, peoplePager, setupHelperPager } from "../lib/pager";
 
-function SetupFrame({ step, title, children }: { step: 1 | 2 | 3; title: string; children: ReactNode }) {
+function SetupFrame({
+  step,
+  title,
+  pager,
+  children,
+}: {
+  step: 1 | 2 | 3;
+  title: string;
+  pager: PagerView;
+  children: ReactNode;
+}) {
   return (
     <>
       <title>{`${title} · Setup · Pagerless`}</title>
@@ -27,7 +37,7 @@ function SetupFrame({ step, title, children }: { step: 1 | 2 | 3; title: string;
             </span>
           </div>
           <main id="main" className="pad" style={{ padding: "22px 24px" }}>
-            <h1 className="h2">{title}</h1>
+            <ScreenHead pager={pager} title={title} live />
             {children}
           </main>
         </div>
@@ -116,13 +126,13 @@ export function SetupConnect() {
 
   if (conn.status === "loading")
     return (
-      <SetupFrame step={1} title="Connect your app">
+      <SetupFrame step={1} title="Connect your app" pager={connectPager({ online: false, name: null })}>
         <Loading what="Making your key" />
       </SetupFrame>
     );
   if (conn.status === "error")
     return (
-      <SetupFrame step={1} title="Connect your app">
+      <SetupFrame step={1} title="Connect your app" pager={connectPager({ online: false, name: null })}>
         <ErrorNote error={conn.error} retry={conn.reload} />
       </SetupFrame>
     );
@@ -134,7 +144,7 @@ export function SetupConnect() {
       title: "Ask your AI to do it",
       body: (
         <>
-          <p>Copy this into Cursor, Lovable, Bolt, Claude or whatever you used.</p>
+          <p>Paste into Cursor, Lovable, Bolt or Claude.</p>
           <pre className="code">{`Add Pagerless to my app.\nMy key is ${maskKey(key)}`}</pre>
           <CopyButton text={aiPrompt(key)} />
         </>
@@ -145,7 +155,7 @@ export function SetupConnect() {
       title: "Paste one line",
       body: (
         <>
-          <p>For people who like to do it themselves.</p>
+          <p>Do it yourself.</p>
           <pre className="code">{`npm i pagerless\nimport 'pagerless/auto'`}</pre>
           <p className="note" style={{ margin: "0 0 8px" }}>
             Then set <code>PAGERLESS_KEY</code> to your key.
@@ -159,7 +169,7 @@ export function SetupConnect() {
       title: "One click",
       body: (
         <>
-          <p>If your app lives on Vercel or Railway.</p>
+          <p>Apps on Vercel or Railway.</p>
           <div className="btn-row" style={{ margin: 0 }}>
             {(["vercel", "railway"] as const).map((h) => (
               <button
@@ -178,7 +188,11 @@ export function SetupConnect() {
   ];
 
   return (
-    <SetupFrame step={1} title="Connect your app">
+    <SetupFrame
+      step={1}
+      title="Connect your app"
+      pager={connectPager({ online, name: status?.service ?? project?.name ?? null })}
+    >
       <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
         <legend className="sr-only">How do you want to connect?</legend>
         <div className="picks">
@@ -195,27 +209,16 @@ export function SetupConnect() {
       </fieldset>
 
       <div className="live">
-        <Lcd
-          size="sm"
-          live
-          lines={
-            online
-              ? [lcdSlug(status?.service ?? project?.name ?? "YOUR APP"), "IS ONLINE"]
-              : ["WAITING FOR", "YOUR APP"]
-          }
-        />
         <div>
           {online ? (
-            <>
-              <b>We can see your app.</b>
-              <p className="muted">
-                {status && status.found.length > 0 ? `Found: ${status.found.join(", ")}. ` : ""}Nothing to set up.
-              </p>
-            </>
+            <p className="muted" style={{ margin: 0 }}>
+              {status && status.found.length > 0 ? `Found: ${status.found.join(", ")}. ` : ""}Nothing to set up.
+            </p>
           ) : (
             <>
-              <b>Waiting for your app to say hello.</b>
-              <p className="muted">This updates by itself as soon as your app sends its first signal.</p>
+              <p className="muted" style={{ margin: 0 }}>
+                Updates by itself when your app sends its first signal.
+              </p>
               {error && <ErrorNote error={error} />}
             </>
           )}
@@ -237,7 +240,7 @@ export function SetupConnect() {
 
 const CHANNEL_CHOICES: Array<{ kinds: ChannelKind[]; title: string; detail: string }> = [
   { kinds: ["push_ios", "push_android"], title: "Pagerless phone app", detail: "Rings even on silent" },
-  { kinds: ["call"], title: "Phone call", detail: "If you don't tap within 5 minutes · uses your Twilio" },
+  { kinds: ["call"], title: "Phone call", detail: "If no tap in 5 min · your Twilio" },
   { kinds: ["slack", "telegram"], title: "Slack or Telegram", detail: "For things that can wait" },
 ];
 
@@ -247,13 +250,18 @@ function channelOn(c: Channel): boolean {
 
 export function SetupPeople() {
   const navigate = useNavigate();
+  const people = useResource((a) => a.people());
   return (
-    <SetupFrame step={2} title="Who should we wake?">
+    <SetupFrame
+      step={2}
+      title="Who should we wake?"
+      pager={people.status === "ok" ? peoplePager(people.data) : { lines: ["LOADING"], tone: "off" }}
+    >
       <div className="two">
         <PeopleList />
         <div>
           <h2 className="h3" style={{ marginTop: 0 }}>
-            How should we reach you?
+            How we reach you
           </h2>
           <ChannelList />
         </div>
@@ -325,7 +333,7 @@ export function PeopleList() {
             <div>
               <b>{p.name}</b>
               <p className="muted">
-                {i === 0 ? "First" : `If ${first?.name ?? "they"} doesn't answer in 10 minutes`}
+                {i === 0 ? "First" : `If ${first?.name ?? "they"} doesn't answer in 10 min`}
                 {p.id === myId && me.status === "ok" && me.data.hasPasskey ? " · passkey saved" : ""}
               </p>
             </div>
@@ -450,7 +458,7 @@ const PRESET_CARDS: Array<{ id: PolicyPreset; title: string; body: string; rec?:
   {
     id: "balanced",
     title: "Balanced",
-    body: "Small safe fixes alone (restart, add capacity). Ask me before undoing an update or touching payments.",
+    body: "Restart and add capacity alone. Ask before undoing an update or touching payments.",
     rec: true,
   },
   { id: "handsoff", title: "Hands-off", body: "Fix anything that can be undone. Tell me after." },
@@ -487,7 +495,7 @@ export function SetupHelper() {
   }
 
   return (
-    <SetupFrame step={3} title="How much can your helper do without asking?">
+    <SetupFrame step={3} title="How much can your helper do without asking?" pager={setupHelperPager(choice)}>
       <div className="picks" role="radiogroup" aria-label="How much can your helper do without asking?">
         {PRESET_CARDS.map((p) => (
           // biome-ignore lint/a11y/useSemanticElements: card-style radio; native inputs can't hold this layout.
@@ -527,7 +535,7 @@ export function SetupHelper() {
         ))}
       </div>
       <p className="note" style={{ marginTop: 14 }}>
-        You can change this for each kind of fix later. Your helper can never change it.
+        Change it per fix later. Only you can.
       </p>
       {err && <ErrorNote error={err} />}
       <div className="btn-row">
