@@ -1,0 +1,11 @@
+{
+  "name": "legacy",
+  "private": true,
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "koa": "^2.16.0",
+    "@koa/router": "^13.1.0"
+  }
+}

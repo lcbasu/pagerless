@@ -6,6 +6,23 @@ import { defineConfig, type UserConfig } from "tsdown";
  * that also installs process and diagnostics_channel hooks. package.json "exports" picks by condition.
  * Declarations come from oxc isolated declarations (fast, no type-checker run; tsc checks types).
  */
+/**
+ * One entry per framework (src/frameworks). Platform-neutral ones also get a `-node` build that
+ * starts Pagerless with the Node hooks on import; package.json "exports" picks by condition.
+ */
+const NEUTRAL_AND_NODE = ["next", "nuxt", "sveltekit", "astro", "remix", "react-router", "hono", "trpc"];
+const SINGLE = ["nestjs", "express", "fastify", "koa", "electron", "electron-renderer", "react-native", "react"];
+
+function frameworkEntries(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const n of NEUTRAL_AND_NODE) {
+    out[n] = `src/frameworks/${n}.ts`;
+    out[`${n}-node`] = `src/frameworks/${n}-node.ts`;
+  }
+  for (const n of SINGLE) out[n] = `src/frameworks/${n}.ts`;
+  return out;
+}
+
 const sdk: UserConfig = {
   entry: {
     index: "src/index.ts",
@@ -13,6 +30,7 @@ const sdk: UserConfig = {
     auto: "src/auto.ts",
     "auto-node": "src/auto-node.ts",
     browser: "src/browser.ts",
+    ...frameworkEntries(),
   },
   format: ["esm", "cjs"],
   target: "es2022",
@@ -24,7 +42,8 @@ const sdk: UserConfig = {
   treeshake: true,
   minify: true,
   outputOptions: { exports: "named" },
-  deps: { neverBundle: [/^node:/] },
+  // Frameworks the integrations import at runtime are the app's own copy (optional peer dependencies).
+  deps: { neverBundle: [/^node:/, /^@nestjs\//, /^react$/] },
 };
 
 /**

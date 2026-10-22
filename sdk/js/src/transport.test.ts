@@ -178,4 +178,30 @@ describe("Transport in the browser", () => {
     expect((init.headers as Record<string, string>)["x-pagerless-sdk"]).toMatch(/^pagerless-js\//);
     expect(init.keepalive).toBeUndefined();
   });
+
+  it("sendAllNow: what fails to leave goes back in the queue (the page was only hidden)", async () => {
+    const f = respond(503);
+    const { t } = make(f);
+    t.enqueue(ev(1));
+    t.enqueue(ev(2));
+    t.sendAllNow();
+    expect(t.queued).toBe(0);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(t.queued).toBe(2);
+  });
+});
+
+describe("unref", () => {
+  it("unrefs Deno's numeric timers through Deno.unrefTimer, Node's through .unref()", async () => {
+    const { unref } = await import("./transport.js");
+    const unrefTimer = vi.fn();
+    vi.stubGlobal("Deno", { unrefTimer });
+    unref(42);
+    expect(unrefTimer).toHaveBeenCalledWith(42);
+    vi.unstubAllGlobals();
+    const t = { unref: vi.fn() };
+    unref(t);
+    expect(t.unref).toHaveBeenCalled();
+  });
 });

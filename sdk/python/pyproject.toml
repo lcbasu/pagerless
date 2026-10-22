@@ -1,0 +1,46 @@
+[build-system]
+requires = ["hatchling>=1.18"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pagerless"
+version = "0.1.0"
+description = "Pagerless: wake the right person when your app breaks. Groups, scrubs and sends errors, request health, heartbeats and check-ins."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.9"
+keywords = ["error-tracking", "alerting", "on-call", "incident", "monitoring", "django", "flask", "fastapi", "celery"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: System :: Monitoring",
+  "Typing :: Typed",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://pagerless.dev"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pagerless"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/pagerless", "README.md", "LICENSE", "pyproject.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+pythonpath = ["src", "tests"]
+
+[tool.mypy]
+strict = true
+python_version = "3.9"
+files = ["src/pagerless"]
+
+[[tool.mypy.overrides]]
+module = ["django.*", "celery.*", "flask.*"]
+ignore_missing_imports = true

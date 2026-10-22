@@ -1,0 +1,12 @@
+# Tools for testing and releasing sdk/python (not dependencies of the package, which has none).
+pytest>=7
+mypy>=1.8
+build>=1.0
+twine>=5
+# Framework integrations are tested against these when installed.
+flask
+django
+starlette
+fastapi
+httpx
+celery

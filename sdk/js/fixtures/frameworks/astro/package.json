@@ -1,0 +1,12 @@
+{
+  "name": "astro-site",
+  "private": true,
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build"
+  },
+  "dependencies": {
+    "astro": "^5.7.0",
+    "@astrojs/node": "^9.2.0"
+  }
+}

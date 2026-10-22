@@ -115,6 +115,31 @@ export class Transport {
     });
   }
 
+  /**
+   * The page is going away: every waiting event leaves now, in keepalive requests started before this
+   * returns, without waiting on an in-flight send or a backoff (both would outlive the page). A batch
+   * that fails goes back in the queue, for when the page was only hidden. Never throws.
+   */
+  sendAllNow(): void {
+    try {
+      if (this._state === "disabled") return;
+      const waiting = this.queue.splice(this.inFlightCount);
+      while (waiting.length > 0) {
+        const batch = waiting.splice(0, this.batchSize(waiting));
+        void this.post(batch).then(
+          (outcome) => {
+            if (outcome === "ok") this.sent += batch.length;
+            else if (outcome === "reject" || outcome === "unauthorized") this._dropped += batch.length;
+            else for (const ev of batch) this.enqueue(ev);
+          },
+          () => undefined,
+        );
+      }
+    } catch (err) {
+      this.opts.warn(`send on page hide failed: ${String(err)}`);
+    }
+  }
+
   private async drain(force: boolean): Promise<boolean> {
     try {
       for (let guard = 0; guard < 1000; guard++) {
@@ -137,16 +162,21 @@ export class Transport {
   }
 
   private takeBatch(): OutgoingEvent[] {
-    const batch: OutgoingEvent[] = [];
+    return this.queue.slice(0, this.batchSize(this.queue));
+  }
+
+  /** How many events from the head of `events` fit one request. */
+  private batchSize(events: readonly OutgoingEvent[]): number {
+    let n = 0;
     let bytes = 16;
     const maxBytes = this.opts.browser ? MAX_KEEPALIVE_BYTES : MAX_BATCH_BYTES;
-    for (const ev of this.queue) {
+    for (const ev of events) {
       const size = JSON.stringify(ev).length + 1;
-      if (batch.length > 0 && (batch.length >= MAX_BATCH_EVENTS || bytes + size > maxBytes)) break;
-      batch.push(ev);
+      if (n > 0 && (n >= MAX_BATCH_EVENTS || bytes + size > maxBytes)) break;
+      n++;
       bytes += size;
     }
-    return batch;
+    return n;
   }
 
   private sendOne(): Promise<boolean> {
@@ -232,7 +262,10 @@ export class Transport {
 
 export function unref(timer: unknown): void {
   try {
-    (timer as { unref?: () => void } | undefined)?.unref?.();
+    // Deno's timers are numbers and keep the process alive unless unref'd through Deno.
+    const deno = (globalThis as { Deno?: { unrefTimer?: (id: number) => void } }).Deno;
+    if (typeof timer === "number" && typeof deno?.unrefTimer === "function") deno.unrefTimer(timer);
+    else (timer as { unref?: () => void } | undefined)?.unref?.();
   } catch {
     // Not every runtime returns an object from setTimeout.
   }

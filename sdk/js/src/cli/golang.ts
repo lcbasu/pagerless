@@ -290,7 +290,7 @@ export function isRouter(a: GoAdapter): a is Router {
 }
 
 /** The line that wires a router, as the codemod writes it. */
-export function useLine(a: Router, v: string): string {
+export function routerUseLine(a: Router, v: string): string {
   return `${v}.Use(${GO_ADAPTERS[a].alias}.${ROUTERS[a].call})`;
 }
 
@@ -331,12 +331,12 @@ export function wireRouter(text: string, a: Router): GoWire | null {
   const found = [...code.matchAll(ctor)];
   if (found.length === 0) return null;
   const v = found[0]?.[1] ?? "r";
-  if (found.length > 1) return { manual: `add ${useLine(a, "r")} to each ${GO_ADAPTERS[a].label} router` };
+  if (found.length > 1) return { manual: `add ${routerUseLine(a, "r")} to each ${GO_ADAPTERS[a].label} router` };
   const m = found[0];
   if (!m) return null;
   const open = (m.index ?? 0) + m[0].length - 1;
   const close = matchBracket(text, open, "go");
-  if (close < 0) return { manual: `add ${useLine(a, v)} after your recovery middleware` };
+  if (close < 0) return { manual: `add ${routerUseLine(a, v)} after your recovery middleware` };
   const indent = indentAt(text, m.index ?? 0);
   let at = lineEndAt(text, close) + 1;
   let pos = at;
@@ -360,7 +360,7 @@ export function wireRouter(text: string, a: Router): GoWire | null {
     }
     pos = statementEnd(text, code, pos) + 1;
   }
-  const add = `${indent}${useLine(a, v)} // panics and per-route health to Pagerless\n`;
+  const add = `${indent}${routerUseLine(a, v)} // panics and per-route health to Pagerless\n`;
   return { text: `${text.slice(0, at)}${add}${text.slice(at)}` };
 }
 

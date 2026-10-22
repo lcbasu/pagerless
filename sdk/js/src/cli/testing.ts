@@ -8,3 +8,6 @@ export const MONO: string = fileURLToPath(new URL("../../fixtures/proofsource-mo
 
 /** A Gin API with its own Recovery plus a Temporal worker with 24 schedules (a spec table, consts, per-agent schedules). */
 export const GIN_TEMPORAL: string = fileURLToPath(new URL("../../fixtures/gin-temporal", import.meta.url));
+
+/** One small app per framework connect wires (Next.js, Nuxt, SvelteKit, Astro, Nest, Hono, Bun, Deno, Expo…). */
+export const FRAMEWORKS: string = fileURLToPath(new URL("../../fixtures/frameworks", import.meta.url));

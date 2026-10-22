@@ -97,12 +97,10 @@ describe("codemods", () => {
   });
 
   it("Next instrumentation: new file, existing register(), or by hand when unclear", () => {
-    expect(nextInstrumentation(null)).toContain(
-      'if (process.env.NEXT_RUNTIME === "nodejs") await import("pagerless/auto");',
-    );
+    expect(nextInstrumentation(null)).toBe('export { register, onRequestError } from "pagerless/next";\n');
     const existing = "export async function register() {\n  await setupOtel();\n}\n";
     expect(nextInstrumentation(existing)).toBe(
-      'export async function register() {\n  if (process.env.NEXT_RUNTIME === "nodejs") await import("pagerless/auto");\n  await setupOtel();\n}\n',
+      'import { register as registerPagerless } from "pagerless/next";\n\nexport async function register() {\n  await registerPagerless();\n  await setupOtel();\n}\n\nexport { onRequestError } from "pagerless/next";\n',
     );
     expect(nextInstrumentation("export const register = () => {};\n")).toBeNull();
   });

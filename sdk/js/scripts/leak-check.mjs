@@ -35,8 +35,11 @@ export const MARKERS = [
 /** Hosts README.md and package.json may link to. */
 const ALLOWED_HOST = /(^|\.)pagerless\.dev$|(^|\.)npmjs\.(com|org)$|^json-schema\.org$/;
 
-/** Schema files the package may contain code from: the CLI's own contract. */
-const SCHEMA_ALLOWED = new Set(["cli.ts"]);
+/**
+ * Schema files the package may contain code from: the CLI's own contract, and the public alert
+ * webhook contract (tool names, URL shape, payload templates; the same text the web page shows).
+ */
+const SCHEMA_ALLOWED = new Set(["cli.ts", "hooks.ts"]);
 
 function walk(dir) {
   const out = [];

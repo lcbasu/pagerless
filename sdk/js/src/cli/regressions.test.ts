@@ -293,7 +293,7 @@ describe("5. Gin with its own Recovery + a Temporal worker with 24 schedules", (
     const text = renderPlan(plan, style(false));
     expect(text).toContain("… and 12 more");
     expect(text).toContain("Temporal:      nothing: the worker's Pagerless interceptor checks in every scheduled run");
-    expect(text).toMatch(/api\s+Go · gin\s+\+11 lines in 2 files/);
+    expect(text).toMatch(/api\s+Go · Gin\s+\+11 lines in 2 files/);
   });
 
   it("writes Go that gofmt leaves alone (when Go is installed)", (ctx) => {

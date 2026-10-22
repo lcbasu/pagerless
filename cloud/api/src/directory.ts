@@ -534,6 +534,15 @@ export class DirectoryDO extends DurableObject {
       revokedAt: numOrNull(r, "revoked_at"),
     }));
   }
+  /** One key's KV hash, for rewriting its record (saved webhook secrets). */
+  async getIngestKey(
+    accountId: string,
+    id: string,
+  ): Promise<{ hash: string; projectId: string; revokedAt: number | null } | null> {
+    const r = this.first("SELECT * FROM ingest_keys WHERE id = ? AND account_id = ?", id, accountId);
+    if (!r) return null;
+    return { hash: str(r, "hash"), projectId: str(r, "project_id"), revokedAt: numOrNull(r, "revoked_at") };
+  }
   async revokeIngestKey(
     accountId: string,
     id: string,

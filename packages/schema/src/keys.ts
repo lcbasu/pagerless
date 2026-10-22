@@ -11,6 +11,11 @@ export const IngestKeyRecord = z.object({
   revoked: z.boolean(),
   /** The `key_…` id, for audit and rotation. Optional so older records stay valid. */
   keyId: z.string().optional(),
+  /**
+   * Signing secrets for alert webhooks, by HookSource (Stripe whsec_…, Sentry client secret, or one
+   * you chose). Optional: older records and keys without saved secrets stay valid.
+   */
+  hookSecrets: z.record(z.string().max(32), z.string().min(1).max(256)).optional(),
 });
 export type IngestKeyRecord = z.infer<typeof IngestKeyRecord>;
 
