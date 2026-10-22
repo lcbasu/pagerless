@@ -1,4 +1,4 @@
-import { Ingest, IngestBatch, IngestEvent, type IngestKeyRecord } from "@pagerless/schema";
+import { CheckInBody, CheckInSlug, Ingest, IngestBatch, IngestEvent, type IngestKeyRecord } from "@pagerless/schema";
 import { z } from "zod";
 import { type Accepted, acceptEvents, oversized, QueueUnavailable } from "./accept.js";
 import { createKeyResolver, KeyRecordCorrupt, type KeyResolver, parseBearer } from "./auth.js";
@@ -36,7 +36,8 @@ function json(status: number, body: unknown, headers: Record<string, string> = {
 const fail = (status: number, error: string, headers?: Record<string, string>) => json(status, { error }, headers);
 
 // Paths come from the contract. Locally pl-api forwards /ingest/* here with the prefix stripped.
-const ROUTES: Record<string, "events" | "logs" | "traces" | "heartbeat"> = {
+type Route = "events" | "logs" | "traces" | "heartbeat" | "checkin";
+const ROUTES: Record<string, Exclude<Route, "checkin">> = {
   [Ingest.eventsPath]: "events",
   [Ingest.otlpLogsPath]: "logs",
   [Ingest.otlpTracesPath]: "traces",
@@ -61,6 +62,19 @@ function parseJson(text: string): { ok: true; value: unknown } | { ok: false } {
     return { ok: true, value: JSON.parse(text) };
   } catch {
     return { ok: false };
+  }
+}
+
+/** "/v1/checkins/nightly-backup" → "nightly-backup" (still raw: validated with CheckInSlug). */
+function checkInSlugOf(pathname: string): string | null {
+  const prefix = `${Ingest.checkinsPath}/`;
+  if (!pathname.startsWith(prefix)) return null;
+  const rest = pathname.slice(prefix.length);
+  if (!rest || rest.includes("/")) return null;
+  try {
+    return decodeURIComponent(rest);
+  } catch {
+    return null;
   }
 }
 
@@ -105,11 +119,12 @@ export function createIngest(deps: Deps) {
       if (req.method !== "GET" && req.method !== "HEAD") return fail(405, "Use GET.", { allow: "GET, HEAD" });
       return json(200, { ok: true, service: "pl-ingest" });
     }
-    const route = ROUTES[url.pathname];
+    const slug = checkInSlugOf(url.pathname);
+    const route: Route | undefined = slug !== null ? "checkin" : ROUTES[url.pathname];
     if (route === undefined)
       return fail(
         404,
-        "Not found. Ingest accepts POST /v1/events, /v1/otlp/v1/logs, /v1/otlp/v1/traces and /v1/heartbeat.",
+        "Not found. Ingest accepts POST /v1/events, /v1/otlp/v1/logs, /v1/otlp/v1/traces, /v1/heartbeat and /v1/checkins/<job>.",
       );
     if (req.method !== "POST") return fail(405, "Use POST.", { allow: "POST, OPTIONS" });
 
@@ -151,6 +166,8 @@ export function createIngest(deps: Deps) {
         return handleEvents(parsedJson.value, auth.record, env);
       case "heartbeat":
         return handleHeartbeat(parsedJson.value, url, auth.record, env);
+      case "checkin":
+        return handleCheckIn(slug ?? "", parsedJson.value, url, auth.record, env);
       case "logs":
       case "traces":
         return handleOtlp(route, parsedJson.value, auth.record, env);
@@ -190,6 +207,40 @@ export function createIngest(deps: Deps) {
       release: parsed.data.release,
     });
     if (!event.success) return json(400, { error: "Heartbeat is not valid.", issues: issues(event.error) });
+    return json(202, await enqueue([event.data], key, env));
+  }
+
+  /** A scheduled job reporting a run. Empty body = it ran fine. */
+  async function handleCheckIn(
+    rawSlug: string,
+    value: unknown,
+    url: URL,
+    key: IngestKeyRecord,
+    env: Env,
+  ): Promise<Response> {
+    const slug = CheckInSlug.safeParse(rawSlug);
+    if (!slug.success) {
+      return fail(400, "Name the job with 1-64 letters, digits, '.', '_' or '-': /v1/checkins/nightly-backup.");
+    }
+    const parsed = CheckInBody.safeParse(value ?? {});
+    if (!parsed.success) return json(400, { error: "Check-in is not valid.", issues: issues(parsed.error) });
+    const b = parsed.data;
+    const event = IngestEvent.safeParse({
+      v: 1,
+      id: b.id ?? `ci_${deps.randomId()}`,
+      type: "checkin",
+      ts: deps.now(),
+      service: "checkin",
+      env: b.env ?? url.searchParams.get("env") ?? undefined,
+      checkin: {
+        slug: slug.data,
+        status: b.status,
+        ...(b.durationMs !== undefined ? { durationMs: b.durationMs } : {}),
+        ...(b.message !== undefined ? { message: b.message } : {}),
+        ...(b.schedule !== undefined ? { schedule: b.schedule } : {}),
+      },
+    });
+    if (!event.success) return json(400, { error: "Check-in is not valid.", issues: issues(event.error) });
     return json(202, await enqueue([event.data], key, env));
   }
 

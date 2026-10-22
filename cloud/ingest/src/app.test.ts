@@ -325,6 +325,51 @@ describe("rate limit", () => {
   });
 });
 
+describe("POST /v1/checkins/:slug", () => {
+  it("an empty body is an ok run", async () => {
+    const r = await call(post("/v1/checkins/Nightly-Backup", ""));
+    expect(r.status).toBe(202);
+    expect(queue.messages[0]?.event).toMatchObject({
+      type: "checkin",
+      id: "ci_uuid-1",
+      ts: clock,
+      checkin: { slug: "nightly-backup", status: "ok" },
+    });
+    expect(QueueMessage.safeParse(queue.messages[0]).success).toBe(true);
+  });
+
+  it("carries status, duration, message and the schedule", async () => {
+    const schedule = { cron: "30 3 * * *", tz: "Europe/London", graceSeconds: 900, level: "wake" };
+    const r = await call(
+      post("/v1/checkins/sync", {
+        status: "failed",
+        durationMs: 1234,
+        message: "disk full",
+        schedule,
+        id: "run-000001",
+      }),
+    );
+    expect(r.status).toBe(202);
+    expect(queue.messages[0]?.event).toMatchObject({
+      id: "run-000001",
+      checkin: { slug: "sync", status: "failed", durationMs: 1234, message: "disk full", schedule },
+    });
+    // Same id again: counted once.
+    expect((await call(post("/v1/checkins/sync", { id: "run-000001" }))).body).toMatchObject({ duplicates: 1 });
+  });
+
+  it("rejects a bad name, a bad schedule and a missing key", async () => {
+    expect((await call(post("/v1/checkins/-bad", {}))).status).toBe(400);
+    expect((await call(post("/v1/checkins/a/b", {}))).status).toBe(404);
+    expect((await call(post("/v1/checkins/", {}))).status).toBe(404);
+    const bad = await call(post("/v1/checkins/sync", { schedule: { cron: "every day" } }));
+    expect(bad.status).toBe(400);
+    expect(bad.body.issues).toBeDefined();
+    expect((await call(post("/v1/checkins/sync", {}, { authorization: "" }))).status).toBe(401);
+    expect(queue.messages).toHaveLength(0);
+  });
+});
+
 describe("POST /v1/heartbeat", () => {
   it("accepts a JSON body", async () => {
     const r = await call(post("/v1/heartbeat", { service: "cron-nightly", env: "staging", release: "v7" }));
