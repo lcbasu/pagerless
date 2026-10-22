@@ -92,6 +92,8 @@ public final class AppModel {
     public let passkey: PasskeyAuthorizing
     let store: SessionStore
     let defaults: UserDefaults
+    /// Email sign-in tokens this run has already opened (memory only; they are single-use).
+    @ObservationIgnored private var signInTokensSeen: Set<String> = []
 
     public init(config: AppConfig, store: SessionStore, passkey: PasskeyAuthorizing,
                 transport: HTTPTransport = URLSession.shared, defaults: UserDefaults = .standard) {
@@ -185,12 +187,22 @@ public final class AppModel {
     public func open(url: URL) async {
         switch DeepLink.parse(url, appHosts: config.appHosts) {
         case .emailSignIn(let token)?:
+            // The same link opened again (Mail re-opens it, a second tap, or while the first is
+            // still signing in): links are single-use, so asking again can only fail. Ignore it.
+            guard !signInTokensSeen.contains(token) else { return }
+            signInTokensSeen.insert(token)
             do {
                 try await didSignIn(api.verifyEmailLink(token: token))
             } catch let e as APIError {
-                banner = e == .offline ? e.plainMessage : "That sign-in link has expired or was used. Ask for a new one."
+                if e == .offline {
+                    signInTokensSeen.remove(token)  // Not used yet: let the person try it again.
+                    banner = e.plainMessage
+                } else if !isSignedIn {
+                    banner = "That sign-in link has expired or was used. Ask for a new one."
+                }
+                // Already signed in: an old or reused link changes nothing, so say nothing.
             } catch {
-                banner = "Couldn't sign you in. Ask for a new link."
+                if !isSignedIn { banner = "Couldn't sign you in. Ask for a new link." }
             }
         case let .problem(id, approve)?:
             showProblem(id, approve: approve ? PendingApproval(problemId: id, actionId: nil) : nil)
