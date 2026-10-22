@@ -53,6 +53,8 @@ describe("Problem page", () => {
       await screen.findByText("FIXED IN 6 MIN 29 SEC YOU TAPPED IN 9 SEC", { selector: ".sr-only" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1, name: "Payments fixed" })).toBeInTheDocument();
+    // D2: the browser tab says the same as the headline.
+    await waitFor(() => expect(document.title).toBe("Payments fixed · Pagerless"));
     // C4: one column, and "Back to home" sits in the head under the title, not floating in a side column.
     expect(document.querySelector("main .two")).toBeNull();
     expect(screen.getByRole("link", { name: "Back to home" }).closest(".head")).not.toBeNull();

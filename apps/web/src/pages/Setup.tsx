@@ -86,6 +86,15 @@ function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) 
 }
 
 /** Polls until the app sends its first event. Stops on unmount and once online. */
+/**
+ * "Found Maya's Shop. Nothing to set up." The app's display name, never its service slug (D3); what we can
+ * see inside it (checkout, payments…) when the api says, without repeating the slug.
+ */
+export function foundLine(name: string | null, status: ProjectStatus | null): string {
+  const parts = (status?.found ?? []).filter((f) => f !== status?.service);
+  return `Found ${name ?? "your app"}${parts.length > 0 ? `: ${parts.join(", ")}` : ""}. Nothing to set up.`;
+}
+
 function useFirstEvent(projectId: string | null): { status: ProjectStatus | null; error: Error | null } {
   const { api, pollMs } = useDeps();
   const [status, setStatus] = useState<ProjectStatus | null>(null);
@@ -217,7 +226,7 @@ export function SetupConnect() {
         <div>
           {online ? (
             <p className="muted" style={{ margin: 0 }}>
-              {status && status.found.length > 0 ? `Found: ${status.found.join(", ")}. ` : ""}Nothing to set up.
+              {foundLine(project?.name ?? null, status)}
             </p>
           ) : (
             <>
