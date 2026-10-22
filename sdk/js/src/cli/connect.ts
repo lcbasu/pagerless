@@ -194,7 +194,8 @@ export async function connect(args: ConnectArgs, deps: ConnectDeps): Promise<num
 
     const editPaths = plan.change.edits.map((e) => e.path);
     const branch = args.pr ? await startBranch(run, editPaths, owned, editPaths.length > 0 || owned.length > 0) : null;
-    if (branch && !("skip" in branch)) say(`${s.green("✓")} On a new branch: ${branch.branch}`);
+    if (branch && !("skip" in branch))
+      say(`${s.green("✓")} ${branch.created ? "On a new branch" : "On branch"}: ${branch.branch}`);
 
     for (const e of plan.change.edits) deps.files.write(e.path, e.after);
     say(`${s.green("✓")} Edited ${plan.change.edits.length} file${plan.change.edits.length === 1 ? "" : "s"}`);
@@ -229,6 +230,15 @@ export async function connect(args: ConnectArgs, deps: ConnectDeps): Promise<num
               ),
               title: "Connect to Pagerless",
               body: prBody(plan),
+              // One question, default no, never under --yes: the hook belongs to the repo's owners.
+              skipHook:
+                term.interactive && !args.yes
+                  ? (why) =>
+                      term.confirm(
+                        `Your commit hook stopped the commit (${why}). Commit connect's changes without it? Your CI still checks the PR.`,
+                        false,
+                      )
+                  : undefined,
             });
       if (pr.state === "opened") say(`${s.green("✓")} Pull request: ${pr.url}`);
       else if (pr.state === "committed")

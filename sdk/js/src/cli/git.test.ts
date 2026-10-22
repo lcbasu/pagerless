@@ -159,3 +159,33 @@ describe("when the person's own commit hook is in the way (proofsource: pre-comm
     expect(g.calls.some((c) => c.args[0] === "switch")).toBe(false);
   });
 });
+
+describe("a blocked commit, with the person's say-so", () => {
+  it("commits without the hook only when they agree, then pushes and opens the PR", async () => {
+    for (const yes of [true, false]) {
+      const g = fakeGit();
+      const base = g.run.run;
+      g.run.run = async (cmd, args, o) =>
+        cmd === "git" && args[0] === "commit" && !args.includes("--no-verify")
+          ? { code: 2, stdout: "", stderr: "pre-commit failed on the box (exit 2)." }
+          : base(cmd, args, o);
+      const start = await startBranch(g.run, ["a.ts"]);
+      if ("skip" in start) throw new Error(start.skip);
+      g.dirty.add("a.ts");
+      const asked: string[] = [];
+      const r = await commitAndOpenPr(g.run, start, {
+        editPaths: ["a.ts"],
+        secretPaths: [],
+        title: "t",
+        body: "b",
+        skipHook: async (why) => {
+          asked.push(why);
+          return yes;
+        },
+      });
+      expect(asked).toEqual(["pre-commit failed on the box (exit 2)."]);
+      expect(r.state).toBe(yes ? "opened" : "skipped");
+      expect(g.calls.some((c) => c.args.includes("--no-verify"))).toBe(yes);
+    }
+  });
+});

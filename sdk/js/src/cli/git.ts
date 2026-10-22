@@ -6,7 +6,7 @@ import type { Runner } from "./io.js";
  * person's own uncommitted work, never a file that holds a secret key.
  */
 
-export type GitStart = { branch: string; base: string | null; dirty: Set<string> };
+export type GitStart = { branch: string; base: string | null; dirty: Set<string>; created?: boolean };
 
 export type PrResult =
   | { state: "opened"; url: string; branch: string }
@@ -81,7 +81,7 @@ export async function startBranch(
     if (exists.code === 0) continue;
     const sw = await git(run, ["switch", "-c", branch]);
     if (sw.code !== 0) return { skip: `couldn't make branch ${branch}: ${last(sw.stderr)}` };
-    return { branch, base, dirty };
+    return { branch, base, dirty, created: true };
   }
   return { skip: `branches ${BRANCH} to ${BRANCH}-20 already exist` };
 }
@@ -100,6 +100,8 @@ export async function commitAndOpenPr(
     publicPaths?: string[];
     title: string;
     body: string;
+    /** Asked once when the person's commit hook blocks the commit; true commits without it. */
+    skipHook?: (why: string) => Promise<boolean>;
   },
 ): Promise<PrResult> {
   const secret = new Set(o.secretPaths);
@@ -130,12 +132,19 @@ export async function commitAndOpenPr(
     return { state: "skipped", why: "a secret key was in the changes, so nothing was committed" };
   }
   const commit = await git(run, ["commit", "--quiet", "--file", "-"], `${o.title}\n\n${o.body}\n`);
-  if (commit.code !== 0)
-    // Their hooks are theirs: never --no-verify. The changes stay staged on the branch.
+  if (commit.code !== 0) {
+    // Their hooks are theirs: skipped only when they say so, for this one commit of connect's own changes.
+    const why = last(commit.stderr);
+    if (o.skipHook && (await o.skipHook(why))) {
+      const again = await git(run, ["commit", "--quiet", "--no-verify", "--file", "-"], `${o.title}\n\n${o.body}\n`);
+      if (again.code === 0) return pushAndOpen(run, start, o);
+      return { state: "skipped", why: `git commit: ${last(again.stderr)}` };
+    }
     return {
       state: "skipped",
       why: `your commit hook stopped the commit (${last(commit.stderr)}). The changes are staged on ${start.branch}: commit them with git commit, then run connect again to open the PR`,
     };
+  }
   return pushAndOpen(run, start, o);
 }
 
