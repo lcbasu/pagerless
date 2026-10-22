@@ -265,6 +265,20 @@ export const WorkflowIds = {
   digest: (accountId: string, weekEndMs: number) => `dig_${accountId}_${weekEndMs}`,
 } as const;
 
+/**
+ * Canonical ingest address. SDKs default to `${baseUrl}${eventsPath}` with `Authorization: Bearer <key>`;
+ * PAGERLESS_ENDPOINT overrides the full events URL. Codename domain until the final name (task 12).
+ */
+export const Ingest = {
+  baseUrl: "https://in.pagerless.dev",
+  eventsPath: "/v1/events",
+  heartbeatPath: "/v1/heartbeat",
+  otlpLogsPath: "/v1/otlp/v1/logs",
+  otlpTracesPath: "/v1/otlp/v1/traces",
+  /** Local dev: ingest runs inside the api dev session on :8787 under /ingest. */
+  localEventsUrl: "http://localhost:8787/ingest/v1/events",
+} as const;
+
 /** Defaults; overridable by env. */
 export const Timing = {
   /** Seconds between escalation steps (push → call → backup). 300 in prod, small in dev. */

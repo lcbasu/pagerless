@@ -30,7 +30,7 @@ import (
 )
 
 // DefaultEndpoint is the ingest event API.
-const DefaultEndpoint = "https://ingest.pagerless.app/v1/events"
+const DefaultEndpoint = "https://in.pagerless.dev/v1/events" // matches Ingest in packages/schema
 
 // Defaults; see packages/schema timing and the JS SDK.
 const (
