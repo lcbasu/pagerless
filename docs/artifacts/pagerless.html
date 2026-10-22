@@ -187,104 +187,145 @@ details.appendix{margin-top:56px;border-top:1px solid var(--rule-2);border-botto
 details.appendix>summary{font-family:var(--serif);font-size:clamp(22px,2.8vw,28px);padding:26px 0 8px;cursor:pointer;list-style-position:outside}
 details.appendix>summary .small{display:block;font-family:var(--sans);font-size:13.5px;margin-top:6px}
 </style>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=VT323&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=VT323&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <style>
-/* Product mock palette "Phosphor": CRT terminal + 90s pager LCD (nostalgia) meets ultraviolet AI (future). Scoped to .mock. */
-.mock{--mk-bg:#07090C;--mk-panel:#0D1217;--mk-panel-2:#121920;--mk-line:#1E2830;--mk-text:#E4EFE8;--mk-dim:#7F9188;--mk-faint:#55655D;
-  --mk-phos:#3DFFA0;--mk-phos-bg:rgba(61,255,160,.10);--mk-amber:#FFB547;--mk-amber-bg:rgba(255,181,71,.12);
-  --mk-uv:#A98BFF;--mk-uv-bg:rgba(169,139,255,.13);--mk-red:#FF5468;--mk-red-bg:rgba(255,84,104,.13);
-  --mk-lcd:#A8BD86;--mk-lcd-ink:#1D2812;
-  font-family:Inter,-apple-system,"Segoe UI",sans-serif;color:var(--mk-text);font-size:12.5px;line-height:1.45}
-.mock .mk-label{font-size:12.5px;color:var(--ink-3);margin:0 0 8px}
-.mock .mk-label b{color:var(--ink);font-weight:600}
-.mock .mk-scr{background:var(--mk-bg);border-radius:14px;box-shadow:0 0 0 1px #1a222a,0 18px 40px -18px rgba(0,0,0,.55);overflow:hidden;position:relative}
-.mock .mk-scr::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(255,255,255,.018) 0 1px,transparent 1px 3px)}
-.mock .mk-top{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--mk-line);color:var(--mk-dim);font-size:12px}
-.mock .mk-top b{color:var(--mk-text)}
-.mock .mk-logo{font-family:"JetBrains Mono",monospace;font-weight:600;color:var(--mk-phos);letter-spacing:-.02em}
-.mock .mk-logo i{font-style:normal;color:var(--mk-uv)}
-.mock .mk-in{padding:16px 18px}
-.mock h4{font-size:16px;font-weight:600;margin:0 0 3px;color:var(--mk-text);font-family:inherit}
-.mock .mk-sub{color:var(--mk-dim);margin:0 0 12px}
-.mock .mk-card{background:var(--mk-panel);border:1px solid var(--mk-line);border-radius:10px}
-.mock .mk-row{display:grid;gap:12px;align-items:center;padding:10px 12px;border-top:1px solid var(--mk-line)}
-.mock .mk-row:first-child{border-top:none}
-.mock .mk-dim{color:var(--mk-dim)} .mock .mk-faint{color:var(--mk-faint);font-size:11.5px}
-.mock .mk-mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px}
-.mock .mk-btn{display:inline-block;padding:6px 12px;border-radius:8px;border:1px solid var(--mk-line);background:var(--mk-panel-2);color:var(--mk-text);font-weight:500;white-space:nowrap}
-.mock .mk-btn.go{background:var(--mk-phos);color:#04140B;border-color:transparent}
-.mock .mk-btn.ai{background:var(--mk-uv);color:#120A2A;border-color:transparent}
-.mock .mk-btn.bad{border-color:var(--mk-red);color:var(--mk-red)}
-.mock .mk-tag{display:inline-block;font-size:11px;padding:1px 8px;border-radius:999px;white-space:nowrap}
-.mock .t-agent{background:var(--mk-uv-bg);color:var(--mk-uv)} .mock .t-tell{background:var(--mk-amber-bg);color:var(--mk-amber)}
-.mock .t-wake{background:var(--mk-red-bg);color:var(--mk-red)} .mock .t-ok{background:var(--mk-phos-bg);color:var(--mk-phos)}
-.mock .mk-dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;vertical-align:1px}
-.mock .d-phos{background:var(--mk-phos);box-shadow:0 0 8px var(--mk-phos)} .mock .d-red{background:var(--mk-red);box-shadow:0 0 8px var(--mk-red)} .mock .d-uv{background:var(--mk-uv)} .mock .d-amb{background:var(--mk-amber)}
-.mock .mk-ai{background:var(--mk-uv-bg);border:1px solid rgba(169,139,255,.35);border-radius:10px;padding:10px 12px;color:#DCD2FF}
-.mock .mk-ai b{color:var(--mk-uv)}
-.mock .mk-term{background:#05070A;border:1px solid var(--mk-line);border-radius:10px;padding:12px 14px;font-family:"JetBrains Mono",monospace;font-size:12px;line-height:1.7;white-space:pre;overflow-x:auto;color:#C9D6CF}
-.mock .mk-term .p{color:var(--mk-phos)} .mock .mk-term .u{color:var(--mk-uv)} .mock .mk-term .a{color:var(--mk-amber)} .mock .mk-term .f{color:var(--mk-faint)}
-.mock .mk-big{font-family:"JetBrains Mono",monospace;font-size:34px;font-weight:600;letter-spacing:-.03em;line-height:1}
-.mock .mk-grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-.mock .mk-grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
-.mock .mk-tabs{display:flex;gap:16px;border-bottom:1px solid var(--mk-line);margin-bottom:12px;padding-bottom:8px;color:var(--mk-dim)}
-.mock .mk-tabs .on{color:var(--mk-phos);box-shadow:0 9px 0 -7px var(--mk-phos)}
-.mock .mk-seg{display:inline-flex;border:1px solid var(--mk-line);border-radius:8px;overflow:hidden;font-size:11.5px}
-.mock .mk-seg span{padding:4px 10px;color:var(--mk-dim)}
-.mock .mk-seg .s-alone{background:var(--mk-uv);color:#120A2A} .mock .mk-seg .s-ask{background:var(--mk-amber);color:#211400} .mock .mk-seg .s-never{background:var(--mk-red);color:#22050A}
-.mock .mk-tl{position:relative;padding-left:18px}
-.mock .mk-tl::before{content:"";position:absolute;left:5px;top:4px;bottom:4px;width:1px;background:var(--mk-line)}
-.mock .mk-tl div{position:relative;padding:5px 0}
-.mock .mk-tl div::before{content:"";position:absolute;left:-17px;top:11px;width:9px;height:9px;border-radius:50%;background:var(--mk-panel-2);border:1px solid var(--mk-dim)}
-.mock .mk-tl .tl-ai::before{border-color:var(--mk-uv);background:var(--mk-uv-bg)} .mock .mk-tl .tl-red::before{border-color:var(--mk-red);background:var(--mk-red-bg)} .mock .mk-tl .tl-ok::before{border-color:var(--mk-phos);background:var(--mk-phos-bg)} .mock .mk-tl .tl-amb::before{border-color:var(--mk-amber)}
-.mock .mk-qr{width:118px;height:118px;border-radius:8px;background:
-  conic-gradient(from 90deg at 18% 18%,#E4EFE8 25%,transparent 0) 0 0/24px 24px,
-  repeating-linear-gradient(90deg,#E4EFE8 0 6px,transparent 6px 11px),#07090C;opacity:.9;border:6px solid #E4EFE8}
+/* Product palette "Pager": warm paper, charcoal plastic, LCD green, signal orange. Scoped to .mock. */
+.mock{--pg-paper:#F2EEE3;--pg-card:#FBF9F2;--pg-ink:#1E2022;--pg-ink2:#55595B;--pg-ink3:#8A8C88;--pg-rule:#D6D0BF;
+  --pg-lcd:#B5C994;--pg-lcd-ink:#1D2812;--pg-hot:#FF5A1F;--pg-hot-bg:#FFE3D5;--pg-ok:#3E6B2E;--pg-ok-bg:#E1EBCF;
+  font-family:"IBM Plex Sans",-apple-system,"Segoe UI",sans-serif;color:var(--pg-ink);font-size:13.5px;line-height:1.45;margin:10px 0 8px}
+.mock p{margin:0 0 10px}
+.mock b{font-weight:600}
+.mock .mk-win{background:var(--pg-paper);border:2px solid var(--pg-ink);border-radius:14px;box-shadow:6px 6px 0 var(--pg-ink);overflow:hidden}
+.mock .mk-bar{display:flex;align-items:center;gap:14px;padding:8px 14px;border-bottom:2px solid var(--pg-ink);background:var(--pg-card);font-size:12.5px}
+.mock .mk-url{font-family:"IBM Plex Mono",monospace;font-size:12px;background:var(--pg-paper);border:1.5px solid var(--pg-ink);border-radius:999px;padding:2px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:60%}
+.mock .mk-sp{flex:1}
+.mock .mk-link{color:var(--pg-ink2)}
+.mock .mk-small{font-size:12px;color:var(--pg-ink2)}
+.mock .mk-btn{display:inline-block;font-weight:600;padding:9px 16px;border-radius:10px;background:var(--pg-ink);color:var(--pg-paper);border:2px solid var(--pg-ink);box-shadow:0 3px 0 #000;white-space:nowrap;margin:0 6px 6px 0}
+.mock .mk-btn.alt{background:var(--pg-card);color:var(--pg-ink);box-shadow:0 3px 0 var(--pg-ink)}
+.mock .mk-btn.hot{background:var(--pg-hot);color:var(--pg-ink);box-shadow:0 3px 0 var(--pg-ink)}
+.mock .mk-btn.sm{padding:4px 11px;font-size:12px;box-shadow:0 2px 0 var(--pg-ink);margin:0}
+.mock .mk-btn.wide{display:block;text-align:center;margin:0 0 10px}
+.mock .mk-lcd{background:linear-gradient(180deg,#BACE99,#A3B985);border-radius:8px;box-shadow:inset 0 2px 6px rgba(0,0,0,.32);font-family:VT323,"IBM Plex Mono",monospace;color:var(--pg-lcd-ink);font-size:23px;line-height:1.05;padding:11px 13px;letter-spacing:.02em}
+.mock .mk-lcd.sm{font-size:20px;padding:9px 11px}
+.mock .mk-box{background:var(--pg-card);border:1.5px solid var(--pg-ink);border-radius:10px}
+.mock .mk-pad{padding:20px 22px}
+.mock .mk-h1{font-family:"IBM Plex Sans";font-weight:700;font-size:44px;line-height:1.02;letter-spacing:-.03em;margin:4px 0 14px;color:var(--pg-ink)}
+.mock .mk-h2{font-family:"IBM Plex Sans";font-weight:700;font-size:20px;letter-spacing:-.015em;margin:0 0 12px;color:var(--pg-ink)}
+.mock .mk-h3{font-family:"IBM Plex Sans";font-weight:600;font-size:14px;margin:18px 0 8px;color:var(--pg-ink)}
+.mock .mk-eyebrow{font-family:"IBM Plex Mono";font-size:12.5px;color:var(--pg-ink2)}
+.mock .mk-lede{font-size:17px;color:var(--pg-ink2);max-width:480px}
+.mock .mk-note{font-size:12px;color:var(--pg-ink3)}
+.mock .mk-muted{color:var(--pg-ink2);margin:2px 0 0;font-size:12.5px}
+.mock .mk-land{display:grid;grid-template-columns:1.2fr 1fr;gap:30px;align-items:center;padding:40px 36px 26px}
+.mock .mk-steps3{display:grid;grid-template-columns:repeat(3,1fr);border-top:2px solid var(--pg-ink)}
+.mock .mk-steps3>div{padding:16px 22px;border-left:2px solid var(--pg-ink)}
+.mock .mk-steps3>div:first-child{border-left:none}
+.mock .mk-steps3 p{color:var(--pg-ink2);margin:4px 0 0}
+.mock .mk-num{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:6px;background:var(--pg-lcd);font-family:VT323;font-size:19px;margin-right:8px;border:1.5px solid var(--pg-ink)}
+.mock .mk-works{border-top:2px solid var(--pg-ink);padding:10px 22px;font-size:12.5px;color:var(--pg-ink2);background:var(--pg-card)}
+.mock .mk-two{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.mock .mk-three{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.mock .mk-three-win{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+.mock .mk-auth{padding:26px 30px;max-width:380px;margin:0 auto}
+.mock .mk-or{text-align:center;color:var(--pg-ink3);font-size:12px;margin:2px 0 10px}
+.mock .mk-field{border:1.5px solid var(--pg-ink);border-radius:10px;padding:9px 12px;background:#fff;margin-bottom:10px;color:var(--pg-ink2)}
+.mock .mk-prog{display:flex;gap:5px}
+.mock .mk-prog i{width:26px;height:6px;border-radius:3px;background:var(--pg-rule);border:1px solid var(--pg-ink)}
+.mock .mk-prog i.on{background:var(--pg-lcd)}
+.mock .pick{padding:14px}
+.mock .pick p{color:var(--pg-ink2);margin:6px 0 8px}
+.mock .pick.on{background:#fff;box-shadow:4px 4px 0 var(--pg-ink);border-width:2px}
+.mock .mk-rec{display:block;font-size:11.5px;color:var(--pg-ok);font-weight:600;margin-top:2px}
+.mock .mk-code{font-family:"IBM Plex Mono",monospace;font-size:12px;background:var(--pg-ink);color:#E9E5D6;border-radius:8px;padding:9px 11px;margin:0 0 10px;line-height:1.6}
+.mock .mk-live{display:grid;grid-template-columns:auto 1fr auto;gap:18px;align-items:center;margin-top:16px;padding-top:16px;border-top:1.5px solid var(--pg-rule)}
+.mock .mk-r{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;padding:11px 14px;border-top:1px solid var(--pg-rule)}
+.mock .mk-r:first-child{border-top:none}
+.mock .mk-av{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--pg-lcd);border:1.5px solid var(--pg-ink);font-weight:700}
+.mock .mk-plus{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;border:1.5px dotted var(--pg-ink2);color:var(--pg-ink2)}
+.mock .mk-chk{width:18px;height:18px;border-radius:5px;border:1.5px solid var(--pg-ink);background:#fff}
+.mock .mk-chk.on{background:var(--pg-ink);box-shadow:inset 0 0 0 3px #fff}
+.mock .mk-st{font-size:12px;font-weight:600;padding:2px 9px;border-radius:6px;border:1.5px solid var(--pg-ink);background:#fff;white-space:nowrap}
+.mock .mk-st.ok{background:var(--pg-lcd)}
+.mock .mk-st.hot{background:var(--pg-hot)}
+.mock .mk-app{display:grid;grid-template-columns:170px 1fr;min-height:420px}
+.mock .mk-side{background:var(--pg-ink);color:#CFCBBE;padding:16px 10px;display:flex;flex-direction:column;gap:2px;font-size:13px}
+.mock .mk-side a{padding:7px 10px;border-radius:7px;color:#CFCBBE;text-decoration:none;display:flex;justify-content:space-between}
+.mock .mk-side a.on{background:var(--pg-lcd);color:var(--pg-lcd-ink);font-weight:600}
+.mock .mk-brand{font-family:VT323;font-size:24px;color:var(--pg-lcd);padding:0 10px 12px}
+.mock .mk-me{margin-top:auto;padding:10px;border-top:1px solid #3a3d40;color:#9a978c}
+.mock .mk-badge{font-style:normal;background:var(--pg-hot);color:var(--pg-ink);border-radius:5px;padding:0 6px;font-size:11.5px;font-weight:700}
+.mock .mk-main{padding:20px 22px}
+.mock .mk-hello{display:grid;grid-template-columns:auto 1fr;gap:18px;align-items:center;margin-bottom:16px}
+.mock .mk-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.mock .mk-stats .mk-box{padding:12px 14px;display:flex;flex-direction:column}
+.mock .mk-stats .mk-box.hot{background:var(--pg-hot-bg)}
+.mock .mk-n{font-family:VT323;font-size:40px;line-height:1}
+.mock .mk-r.feed{grid-template-columns:96px 1fr auto}
+.mock .mk-when{font-family:"IBM Plex Mono";font-size:11.5px;color:var(--pg-ink3);white-space:nowrap}
+.mock .mk-crumb{font-size:12.5px;color:var(--pg-ink2);margin:0}
+.mock .mk-plain{padding:14px 16px}
+.mock .mk-ask{margin-top:14px;padding:14px 16px;border:2px solid var(--pg-ink);border-radius:10px;background:#fff;box-shadow:4px 4px 0 var(--pg-hot)}
+.mock .mk-tline{padding:14px 16px}
+.mock .mk-tline>div{display:grid;grid-template-columns:44px 1fr;gap:8px;padding:6px 0;border-top:1px solid var(--pg-rule)}
+.mock .mk-tline>div.hot{color:#B23A0C;font-weight:600}
+.mock .mk-r.rule{grid-template-columns:1fr auto}
+.mock .mk-r.changed{background:#F4F8EC}
+.mock .mk-tri{display:inline-flex;border:1.5px solid var(--pg-ink);border-radius:9px;overflow:hidden;font-size:12px;background:#fff}
+.mock .mk-tri span{padding:5px 11px;color:var(--pg-ink2);border-left:1.5px solid var(--pg-ink)}
+.mock .mk-tri span:first-child{border-left:none}
+.mock .mk-tri span.on{background:var(--pg-lcd);color:var(--pg-lcd-ink);font-weight:600}
+.mock .mk-tri span.on.no{background:var(--pg-ink);color:var(--pg-paper)}
+.mock .mk-dotk{width:12px;height:12px;border-radius:3px;border:1.5px solid var(--pg-ink)}
+.mock .mk-dotk.ok{background:var(--pg-lcd)} .mock .mk-dotk.off{background:var(--pg-rule)}
+.mock .mk-planc{padding:12px 14px;margin-bottom:10px;display:block}
+.mock .mk-planc.on{box-shadow:4px 4px 0 var(--pg-ink)}
+.mock .mk-planc p{margin:2px 0 8px}
 /* devices */
-.mock .mk-devices{display:grid;grid-template-columns:auto auto 1fr;gap:28px;align-items:center}
-.mock .mk-phone{width:250px;height:500px;border-radius:38px;padding:14px 11px;background:radial-gradient(120% 70% at 50% 0%,#1B1436 0%,#0A0B12 60%,#05060A 100%);box-shadow:0 0 0 7px #0B0C10,0 0 0 8px #2a2d35,0 20px 40px -12px rgba(0,0,0,.6);color:#fff;position:relative}
-.mock .mk-phone .mk-time{text-align:center;font-size:52px;font-weight:300;margin-top:30px;letter-spacing:-1px}
-.mock .mk-phone .mk-date{text-align:center;font-size:13px;opacity:.8}
-.mock .mk-phone .mk-focus{position:absolute;top:16px;right:22px;font-size:11px;opacity:.75}
-.mock .mk-notif{background:rgba(20,22,30,.86);border:1px solid rgba(255,84,104,.55);border-radius:16px;padding:10px 12px;margin-top:20px;box-shadow:0 0 24px -6px rgba(255,84,104,.55)}
-.mock .mk-notif .h{display:flex;justify-content:space-between;font-size:10.5px;color:#aab;margin-bottom:3px}
-.mock .mk-notif .h b{color:var(--mk-red);font-weight:600}
+.mock .mk-dark{background:#1E2022;box-shadow:6px 6px 0 #000}
+.mock .mk-devs{display:flex;justify-content:center;align-items:center;gap:34px;padding:34px 20px;flex-wrap:wrap}
+.mock .mk-pager{width:250px;border-radius:24px 24px 28px 28px;padding:16px 14px 18px;background:linear-gradient(160deg,#2D3134,#17191B 72%);box-shadow:inset 0 2px 0 rgba(255,255,255,.08),0 14px 26px -12px rgba(0,0,0,.6)}
+.mock .mk-pager.big{width:300px;justify-self:center}
+.mock .mk-pager.big .mk-lcd{font-size:26px}
+.mock .mk-pager .brand{font-family:"IBM Plex Mono";font-size:11px;color:#8D9297;letter-spacing:.24em;text-align:center;margin-bottom:9px}
+.mock .mk-pager .mk-lcd{min-height:92px}
+.mock .mk-pager .keys{display:flex;justify-content:center;gap:10px;margin-top:13px}
+.mock .mk-pager .keys span{width:36px;height:14px;border-radius:7px;background:#3B4045;box-shadow:inset 0 -2px 0 rgba(0,0,0,.45)}
+.mock .mk-pager .keys span.hot{background:var(--pg-hot)}
+.mock .mk-phone{width:240px;height:470px;border-radius:38px;padding:14px 11px;background:radial-gradient(130% 70% at 50% 0%,#2B3A2A 0%,#121512 60%,#0A0B0A 100%);box-shadow:0 0 0 7px #0B0C0D,0 0 0 8px #3a3d40;color:#fff;position:relative;font-family:-apple-system,"SF Pro Text","IBM Plex Sans",sans-serif}
+.mock .mk-time{text-align:center;font-size:52px;font-weight:300;margin-top:30px;letter-spacing:-1px}
+.mock .mk-date{text-align:center;font-size:13px;opacity:.8}
+.mock .mk-focus{position:absolute;top:16px;right:22px;font-size:11px;opacity:.75}
+.mock .mk-notif{background:rgba(245,242,232,.94);color:#1E2022;border-radius:16px;padding:10px 12px;margin-top:22px}
+.mock .mk-notif .h{display:flex;justify-content:space-between;font-size:10.5px;color:#6b6e6a;margin-bottom:3px}
+.mock .mk-notif .h .hot{color:#C2410C;font-weight:700}
 .mock .mk-notif .ttl{font-weight:600;font-size:13px}
+.mock .mk-notif .txt{font-size:12px;color:#3a3d40}
 .mock .mk-notif .acts{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:9px}
-.mock .mk-notif .acts span{text-align:center;padding:7px 4px;border-radius:10px;background:rgba(255,255,255,.08);font-weight:600;font-size:12px}
-.mock .mk-notif .acts span.go{background:var(--mk-phos);color:#04140B}
-.mock .mk-pager{width:250px;border-radius:22px 22px 26px 26px;padding:16px 14px 18px;background:linear-gradient(160deg,#2B2F33,#16181B 70%);box-shadow:inset 0 2px 0 rgba(255,255,255,.08),0 16px 30px -12px rgba(0,0,0,.6)}
-.mock .mk-pager .brand{font-family:"JetBrains Mono",monospace;font-size:10px;color:#8a9097;letter-spacing:.2em;text-align:center;margin-bottom:8px}
-.mock .mk-lcdscr{background:linear-gradient(180deg,#B5C994,#9FB57E);border-radius:6px;padding:9px 10px;box-shadow:inset 0 2px 6px rgba(0,0,0,.35);font-family:VT323,"JetBrains Mono",monospace;color:var(--mk-lcd-ink);font-size:20px;line-height:1.05;min-height:96px}
-.mock .mk-pager .keys{display:flex;justify-content:center;gap:10px;margin-top:12px}
-.mock .mk-pager .keys span{width:34px;height:14px;border-radius:7px;background:#3a3f45;box-shadow:inset 0 -2px 0 rgba(0,0,0,.4)}
-.mock .mk-hero{display:grid;grid-template-columns:auto 1fr;gap:30px;align-items:center;padding:26px 28px}
-.mock .mk-hero h3{font-family:"JetBrains Mono",monospace;font-weight:600;font-size:22px;margin:0 0 8px;color:var(--mk-text);letter-spacing:-.02em}
-.mock .mk-hero h3 em{font-style:normal;color:var(--mk-phos)}
-.mock .mk-hero h3 i{font-style:normal;color:var(--mk-uv)}
-.mock .mk-glow{text-shadow:0 0 12px rgba(61,255,160,.55)}
-@media (max-width:820px){.mock .mk-grid2,.mock .mk-grid3,.mock .mk-devices,.mock .mk-hero{grid-template-columns:1fr}.mock .mk-phone,.mock .mk-pager{margin:0 auto}}
-.frame{margin:30px 0 8px}
-.frame-h{display:flex;gap:12px;align-items:baseline;margin-bottom:10px}
-.frame-h .fn{font-family:var(--serif);font-size:22px;color:var(--ink-3)}
-.frame-h h3{margin:0}
-.frame-h p{margin:0 0 0 auto;color:var(--ink-3);font-size:13px}
+.mock .mk-notif .acts span{text-align:center;padding:7px 4px;border-radius:10px;background:rgba(0,0,0,.07);font-weight:600;font-size:12px}
+.mock .mk-notif .acts span.go{background:var(--pg-hot)}
+@media (max-width:860px){.mock .mk-land,.mock .mk-two,.mock .mk-three,.mock .mk-three-win,.mock .mk-steps3,.mock .mk-stats,.mock .mk-app,.mock .mk-live,.mock .mk-hello{grid-template-columns:1fr}.mock .mk-side{flex-direction:row;flex-wrap:wrap}.mock .mk-me{display:none}.mock .mk-h1{font-size:34px}.mock .mk-steps3>div{border-left:none;border-top:2px solid var(--pg-ink)}}
+.story{display:flex;gap:14px;align-items:baseline;margin:40px 0 12px;max-width:820px}
+.story .sn{font-family:var(--serif);font-size:30px;line-height:1;color:var(--ink-3);min-width:30px}
+.story p{margin:0;font-size:16px;color:var(--ink-2)}
+.story b{color:var(--ink)}
 .loop{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin:16px 0 4px}
 @media (max-width:820px){.loop{grid-template-columns:1fr 1fr}}
 .loop div{border:1px solid var(--rule-2);border-radius:8px;padding:12px;background:var(--panel)}
 .loop b{display:block;font-family:var(--serif);font-weight:400;font-size:19px}
 .loop span{color:var(--ink-3);font-size:13px}
 </style>
+
 <div class="wrap">
 
 <header>
-  <div class="kicker">Pagerless (codename) · version 6 · 22 October 2026</div>
+  <div class="kicker">Pagerless (codename) · version 7 · 22 October 2026</div>
   <h1>The human loop for <mark>software that agents run</mark></h1>
   <p class="lede">Add one package. Agents watch and fix your app; Pagerless pulls in a human only when it truly needs one, and makes that moment take seconds.</p>
   <nav class="toc2">
     <a href="#today">Today</a>
     <a href="#idea">The idea</a>
-    <a href="#mock">End-to-end mock</a>
+    <a href="#mock">The mock</a>
     <a href="#arch">Architecture</a>
     <a href="#secure">Secure</a>
     <a href="#resilient">Resilient</a>
@@ -295,24 +336,6 @@ details.appendix>summary .small{display:block;font-family:var(--sans);font-size:
     <a href="#evidence">Evidence</a>
   </nav>
 </header>
-
-<div class="mock" style="margin-top:30px">
-  <p class="mk-label"><b>Sample data</b> · the whole product in one screen</p>
-  <div class="mk-scr"><div class="mk-hero">
-    <div class="mk-pager">
-      <div class="brand">PAGERLESS</div>
-      <div class="mk-lcdscr">THIS WEEK<br>AGENTS FIXED 213<br>YOU WERE NEEDED 1<br>&gt; 9 SECONDS_</div>
-      <div class="keys"><span></span><span></span><span></span></div>
-    </div>
-    <div>
-      <h3><em class="mk-glow">Agents</em> do the work. <i>You</i> make the call.</h3>
-      <p class="mk-dim" style="font-size:14px;margin:0 0 14px">What PagerDuty would be if it were built for AI-built software: it doesn't wake a human to read logs; it wakes a human to approve the fix.</p>
-      <div class="mk-term"><span class="f"># your whole setup</span>
-<span class="p">$</span> npm i pagerless   <span class="f"># or: tell your coding agent "add Pagerless"</span>
-<span class="p">import</span> 'pagerless/auto'</div>
-    </div>
-  </div></div>
-</div>
 
 <section id="today" class="first">
   <h2>Today</h2>
@@ -353,171 +376,298 @@ flowchart LR
 </section>
 
 <section id="mock">
-  <h2>End-to-end mock</h2>
-  <p class="small">Sample data. Product palette "Phosphor": CRT green and pager LCD for the nostalgia, ultraviolet for the AI.</p>
+  <h2>The mock: Maya's story</h2>
+  <p class="small">Sample data. Maya runs a small online shop she built with an AI coding tool. She doesn't read logs. Follow her from finding Pagerless to the night it saves her shop.</p>
 
-  <div class="frame"><div class="frame-h"><span class="fn">1</span><h3>Install</h3><p>under 5 minutes</p></div>
-  <div class="mock"><div class="mk-scr">
-    <div class="mk-top"><span class="mk-logo">pager<i>less</i></span><span>New project</span><span style="margin-left:auto">checkout-api</span></div>
-    <div class="mk-in mk-grid2">
+  <!-- 1 Landing -->
+  <div class="story"><span class="sn">1</span><p><b>Maya finds Pagerless.</b> The page says, in her words, what it does.</p></div>
+  <div class="mock"><div class="mk-win">
+    <div class="mk-bar"><span class="mk-url">pagerless.app</span><span class="mk-sp"></span><span class="mk-link">How it works</span><span class="mk-link">Pricing</span><span class="mk-link">Log in</span><span class="mk-btn sm">Start free</span></div>
+    <div class="mk-land">
       <div>
-        <div class="mk-tabs"><span class="on">Tell your agent</span><span>One line</span><span>No install</span></div>
-        <div class="mk-term"><span class="f">you → Claude Code / Cursor</span>
-<span class="u">›</span> add Pagerless to this app
-<span class="f">agent</span>
-  <span class="p">✓</span> npm i pagerless
-  <span class="p">✓</span> import 'pagerless/auto' in src/server.ts
-  <span class="p">✓</span> PAGERLESS_KEY set in Vercel env
-  <span class="p">✓</span> MCP server added: pagerless</div>
+        <p class="mk-eyebrow">For anyone who built an app with AI</p>
+        <h3 class="mk-h1">Your app has a night shift now.</h3>
+        <p class="mk-lede">Pagerless watches the app you built. Your AI helper fixes what it can. We only wake you when it really needs you, and then it takes one tap.</p>
+        <p><span class="mk-btn hot">Start free</span> <span class="mk-btn alt">See a night at 3 a.m.</span></p>
+        <p class="mk-note">Free for one person. No card.</p>
       </div>
-      <div class="mk-card"><div class="mk-row" style="grid-template-columns:1fr"><span class="mk-dim">Waiting for first heartbeat</span></div>
-        <div class="mk-row" style="grid-template-columns:1fr auto"><span><span class="mk-dot d-phos"></span><b>checkout-api connected</b></span><span class="mk-tag t-ok">live</span></div>
-        <div class="mk-row" style="grid-template-columns:1fr auto"><span class="mk-dim">Found</span><span>41 routes · 3 instances · Stripe · Postgres · OpenAI</span></div>
-        <div class="mk-row" style="grid-template-columns:1fr auto"><span class="mk-dim">Deploys from</span><span>Vercel <span class="mk-faint">rollback allowed</span></span></div>
-        <div class="mk-row" style="grid-template-columns:1fr auto"><span class="mk-dim">Your agent</span><span>Claude Code via MCP</span></div>
+      <div class="mk-pager big">
+        <div class="brand">PAGERLESS</div>
+        <div class="mk-lcd">THIS WEEK<br>HELPER FIXED 213<br>YOU WERE NEEDED 1<br>&gt; 9 SECONDS_</div>
+        <div class="keys"><span></span><span></span><span></span></div>
       </div>
     </div>
-  </div></div></div>
-
-  <div class="frame"><div class="frame-h"><span class="fn">2</span><h3>Pick the humans</h3><p>scan once</p></div>
-  <div class="mock"><div class="mk-scr"><div class="mk-in mk-grid2">
-    <div style="display:flex;gap:16px;align-items:center"><div class="mk-qr" aria-hidden="true"></div><div><h4>Pair your phone</h4><p class="mk-sub" style="margin:0">Scan with the Pagerless app. Face ID approves critical actions.</p></div></div>
-    <div class="mk-card">
-      <div class="mk-row" style="grid-template-columns:1fr auto"><span><b>You</b> <span class="mk-faint">primary</span></span><span class="mk-tag t-ok">phone paired</span></div>
-      <div class="mk-row" style="grid-template-columns:1fr auto"><span><b>Basith</b> <span class="mk-faint">backup after 10 min</span></span><span class="mk-tag t-tell">invite sent</span></div>
-      <div class="mk-row" style="grid-template-columns:1fr auto"><span class="mk-dim">Calls</span><span>your Twilio <span class="mk-faint">AC…f31 · tested</span></span></div>
-      <div class="mk-row" style="grid-template-columns:1fr auto"><span class="mk-dim">Chat</span><span>Slack #ops · Telegram</span></div>
+    <div class="mk-steps3">
+      <div><span class="mk-num">1</span><b>Add it</b><p>Ask your AI to "add Pagerless", or paste one line.</p></div>
+      <div><span class="mk-num">2</span><b>Pick who to wake</b><p>You, and someone to call if you don't answer.</p></div>
+      <div><span class="mk-num">3</span><b>Go to sleep</b><p>Small problems get fixed. Big ones get you, with the fix ready.</p></div>
     </div>
-  </div></div></div></div>
+    <div class="mk-works">Works with apps on Vercel · Railway · Render · Cloudflare · Supabase · anything that runs code</div>
+  </div></div>
 
-  <div class="frame"><div class="frame-h"><span class="fn">3</span><h3>A normal week</h3><p>humans barely appear</p></div>
-  <div class="mock"><div class="mk-scr">
-    <div class="mk-top"><span class="mk-logo">pager<i>less</i></span><b>Mission control</b><span style="margin-left:auto">3 projects · all healthy</span></div>
-    <div class="mk-in">
-      <div class="mk-grid3" style="margin-bottom:14px">
-        <div class="mk-card" style="padding:14px"><div class="mk-big" style="color:var(--mk-uv)">213</div><div class="mk-dim">handled by agents</div></div>
-        <div class="mk-card" style="padding:14px"><div class="mk-big" style="color:var(--mk-amber)">6</div><div class="mk-dim">told you, no action</div></div>
-        <div class="mk-card" style="padding:14px"><div class="mk-big mk-glow" style="color:var(--mk-red)">1</div><div class="mk-dim">needed you · 9 s of your time</div></div>
-      </div>
-      <div class="mk-card">
-        <div class="mk-row" style="grid-template-columns:70px 1fr auto"><span class="mk-faint">Thu 03:10</span><span><b>Payments failing</b> after deploy v142. You approved a rollback. Recovered in 6 min.</span><span class="mk-tag t-wake">needed you</span></div>
-        <div class="mk-row" style="grid-template-columns:70px 1fr auto"><span class="mk-faint">Wed 14:22</span><span><b>Worker memory leak</b>. Agent restarted 2 instances and opened PR #88.</span><span class="mk-tag t-agent">agent</span></div>
-        <div class="mk-row" style="grid-template-columns:70px 1fr auto"><span class="mk-faint">Wed 09:05</span><span><b>OpenAI 429s</b>. Agent switched to the fallback model for 40 min.</span><span class="mk-tag t-agent">agent</span></div>
-        <div class="mk-row" style="grid-template-columns:70px 1fr auto"><span class="mk-faint">Tue 18:40</span><span><b>Nightly sync cron late</b>. Ran 12 min late, finished. Told you.</span><span class="mk-tag t-tell">told you</span></div>
-        <div class="mk-row" style="grid-template-columns:70px 1fr auto"><span class="mk-faint">Mon</span><span>204 more grouped into 9 patterns</span><span class="mk-faint">digest</span></div>
+  <!-- 2 Sign up / log in -->
+  <div class="story"><span class="sn">2</span><p><b>She signs up in one step.</b> Next time she logs in with her face, not a password.</p></div>
+  <div class="mock"><div class="mk-two">
+    <div class="mk-win">
+      <div class="mk-bar"><span class="mk-url">pagerless.app/signup</span></div>
+      <div class="mk-auth">
+        <h4 class="mk-h2">Create your account</h4>
+        <p class="mk-btn alt wide">Continue with Google</p>
+        <p class="mk-btn alt wide">Continue with GitHub</p>
+        <div class="mk-or">or</div>
+        <div class="mk-field">maya@mayasshop.com</div>
+        <p class="mk-btn wide">Send me a sign-in link</p>
+        <p class="mk-note">We'll ask you to save a passkey after this.</p>
       </div>
     </div>
-  </div></div></div>
+    <div class="mk-win">
+      <div class="mk-bar"><span class="mk-url">pagerless.app/login</span></div>
+      <div class="mk-auth">
+        <div class="mk-lcd sm">WELCOME BACK<br>MAYA_</div>
+        <p class="mk-btn wide" style="margin-top:16px">Log in with Face ID</p>
+        <p class="mk-note">Or use your Google account. No passwords to forget.</p>
+      </div>
+    </div>
+  </div></div>
 
-  <div class="frame"><div class="frame-h"><span class="fn">4</span><h3>03:10, something breaks</h3><p>the agent is already on it</p></div>
-  <div class="mock"><div class="mk-scr">
-    <div class="mk-top"><span class="mk-logo">pager<i>less</i></span><span><span class="mk-dot d-red"></span><b>Payments failing</b> · checkout-api · open 2 min</span><span style="margin-left:auto" class="mk-tag t-wake">waiting for you</span></div>
-    <div class="mk-in mk-grid2">
-      <div class="mk-tl">
-        <div class="tl-red"><span class="mk-faint">03:10:04</span> 402s on <span class="mk-mono">/pay</span> 0% → 38% <span class="mk-faint">hard floor: payments</span></div>
-        <div class="tl-ai"><span class="mk-faint">03:10:05</span> Grouped 1,912 errors into 1 incident</div>
-        <div class="tl-ai"><span class="mk-faint">03:10:09</span> Claude: started 40 s after deploy v142</div>
-        <div class="tl-ai"><span class="mk-faint">03:10:31</span> Your agent read the v142 diff and found the Stripe API version change</div>
-        <div class="tl-amb"><span class="mk-faint">03:11:02</span> Agent proposes rollback to v141. Policy: prod rollback asks a human</div>
-        <div class="tl-red"><span class="mk-faint">03:11:03</span> Woke you: push. Call at 03:16 if no answer</div>
+  <!-- 3 Connect -->
+  <div class="story"><span class="sn">3</span><p><b>She connects her shop.</b> She just asks the AI that built it.</p></div>
+  <div class="mock"><div class="mk-win">
+    <div class="mk-bar"><span class="mk-url">pagerless.app/setup</span><span class="mk-sp"></span><span class="mk-prog"><i class="on"></i><i></i><i></i></span><span class="mk-small">Step 1 of 3</span></div>
+    <div class="mk-pad">
+      <h4 class="mk-h2">Connect your app</h4>
+      <div class="mk-three">
+        <div class="mk-box pick on"><b>Ask your AI to do it</b><p>Copy this into Cursor, Lovable, Bolt, Claude or whatever you used.</p>
+          <div class="mk-code">Add Pagerless to my app.<br>My key is pl_live_8f2c…a91</div><p><span class="mk-btn sm">Copy</span></p></div>
+        <div class="mk-box pick"><b>Paste one line</b><p>For people who like to do it themselves.</p><div class="mk-code">npm i pagerless<br>import 'pagerless/auto'</div></div>
+        <div class="mk-box pick"><b>One click</b><p>If your app lives on Vercel or Railway.</p><p><span class="mk-btn alt sm">Connect Vercel</span></p></div>
+      </div>
+      <div class="mk-live">
+        <div class="mk-lcd sm">MAYAS-SHOP<br>IS ONLINE_</div>
+        <div><b>We can see your app.</b><p class="mk-muted">Found: checkout, product pages, payments (Stripe), emails. Nothing to set up.</p></div>
+        <span class="mk-btn">Next</span>
+      </div>
+    </div>
+  </div></div>
+
+  <!-- 4 People -->
+  <div class="story"><span class="sn">4</span><p><b>She picks who gets woken up.</b> Her and Sam, who helps with the shop.</p></div>
+  <div class="mock"><div class="mk-win">
+    <div class="mk-bar"><span class="mk-url">pagerless.app/setup</span><span class="mk-sp"></span><span class="mk-prog"><i class="on"></i><i class="on"></i><i></i></span><span class="mk-small">Step 2 of 3</span></div>
+    <div class="mk-pad mk-two">
+      <div>
+        <h4 class="mk-h2">Who should we wake?</h4>
+        <div class="mk-box">
+          <div class="mk-r"><span class="mk-av">M</span><div><b>Maya</b><p class="mk-muted">First · phone app installed</p></div><span class="mk-st ok">Ready</span></div>
+          <div class="mk-r"><span class="mk-av">S</span><div><b>Sam</b><p class="mk-muted">If Maya doesn't answer in 10 minutes</p></div><span class="mk-st">Invite sent</span></div>
+          <div class="mk-r"><span class="mk-plus">+</span><div class="mk-muted">Add someone</div></div>
+        </div>
       </div>
       <div>
-        <div class="mk-ai"><b>Why</b> · v142 bumped <span class="mk-mono">Stripe-Version</span>; card payments now need a field we don't send. Only <span class="mk-mono">/pay</span> is affected. 214 customers hit it so far.</div>
-        <div class="mk-card" style="margin-top:12px">
-          <div class="mk-row" style="grid-template-columns:1fr"><b>Proposed: roll back checkout-api to v141 on Vercel</b><span class="mk-faint">Reversible · takes ~20 s · agent verifies the 402 rate after</span></div>
-          <div class="mk-row" style="grid-template-columns:auto auto auto 1fr"><span class="mk-btn go">Approve with Face ID</span><span class="mk-btn">Take over</span><span class="mk-btn bad">Reject</span><span></span></div>
+        <h4 class="mk-h2">How should we reach you?</h4>
+        <div class="mk-box">
+          <div class="mk-r"><span class="mk-chk on"></span><div><b>Pagerless phone app</b><p class="mk-muted">Rings even on silent</p></div></div>
+          <div class="mk-r"><span class="mk-chk on"></span><div><b>Phone call</b><p class="mk-muted">If you don't tap within 5 minutes · uses your Twilio</p></div></div>
+          <div class="mk-r"><span class="mk-chk"></span><div><b>Slack or Telegram</b><p class="mk-muted">For things that can wait</p></div></div>
         </div>
       </div>
     </div>
-  </div></div></div>
+  </div></div>
 
-  <div class="frame"><div class="frame-h"><span class="fn">5</span><h3>On your phone, and what it replaced</h3><p>1996 vs 2026</p></div>
-  <div class="mock"><div class="mk-scr" style="padding:26px 24px"><div class="mk-devices">
+  <!-- 5 Helper rules -->
+  <div class="story"><span class="sn">5</span><p><b>She decides how much her AI helper may do alone.</b> She picks the middle option.</p></div>
+  <div class="mock"><div class="mk-win">
+    <div class="mk-bar"><span class="mk-url">pagerless.app/setup</span><span class="mk-sp"></span><span class="mk-prog"><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="mk-small">Step 3 of 3</span></div>
+    <div class="mk-pad">
+      <h4 class="mk-h2">How much can your helper do without asking?</h4>
+      <div class="mk-three">
+        <div class="mk-box pick"><b>Careful</b><p>Ask me before every fix.</p></div>
+        <div class="mk-box pick on"><b>Balanced</b><span class="mk-rec">Most people pick this</span><p>Small safe fixes alone (restart, add capacity). Ask me before undoing an update or touching payments.</p></div>
+        <div class="mk-box pick"><b>Hands-off</b><p>Fix anything that can be undone. Tell me after.</p></div>
+      </div>
+      <p class="mk-note" style="margin-top:12px">You can change this for each kind of fix later. Your helper can never change it.</p>
+      <p><span class="mk-btn hot">Finish, go to my dashboard</span></p>
+    </div>
+  </div></div>
+
+  <!-- 6 Dashboard home -->
+  <div class="story"><span class="sn">6</span><p><b>Monday to Wednesday.</b> The helper fixes small things on its own. Maya hasn't been woken once.</p></div>
+  <div class="mock"><div class="mk-win">
+    <div class="mk-bar"><span class="mk-url">pagerless.app</span></div>
+    <div class="mk-app">
+      <nav class="mk-side"><div class="mk-brand">pagerless</div><a class="on">Home</a><a>Problems</a><a>Apps</a><a>Helper rules</a><a>People</a><a>Alerts</a><a>Plan</a><div class="mk-me">Maya</div></nav>
+      <div class="mk-main">
+        <div class="mk-hello">
+          <div class="mk-lcd">ALL GOOD<br>HELPER FIXED 12 TODAY_</div>
+          <div><h4 class="mk-h2" style="margin:0">Good morning, Maya</h4><p class="mk-muted" style="margin:4px 0 0">Your shop has been up all week. You haven't been needed.</p></div>
+        </div>
+        <div class="mk-stats">
+          <div class="mk-box"><span class="mk-n">148</span><span>fixed by your helper</span></div>
+          <div class="mk-box"><span class="mk-n">4</span><span>told you, nothing to do</span></div>
+          <div class="mk-box"><span class="mk-n">0</span><span>needed you</span></div>
+        </div>
+        <h5 class="mk-h3">This week</h5>
+        <div class="mk-box">
+          <div class="mk-r feed"><span class="mk-st ok">Fixed</span><div><b>Shop got slow during a sale</b><p class="mk-muted">Helper added capacity for 2 hours, then removed it.</p></div><span class="mk-when">Wed 7:40 pm</span></div>
+          <div class="mk-r feed"><span class="mk-st ok">Fixed</span><div><b>Order emails stuck</b><p class="mk-muted">Helper restarted the email sender. 31 emails went out.</p></div><span class="mk-when">Tue 11:02 am</span></div>
+          <div class="mk-r feed"><span class="mk-st">Told you</span><div><b>Nightly backup ran 12 minutes late</b><p class="mk-muted">It finished fine. No action.</p></div><span class="mk-when">Mon 2:15 am</span></div>
+        </div>
+      </div>
+    </div>
+  </div></div>
+
+  <!-- 7 Problem page -->
+  <div class="story"><span class="sn">7</span><p><b>Thursday, 3:09 a.m. An update breaks payments.</b> The helper finds why in under a minute, but undoing an update needs Maya's yes.</p></div>
+  <div class="mock"><div class="mk-win">
+    <div class="mk-bar"><span class="mk-url">pagerless.app/problems/payments-stopped</span></div>
+    <div class="mk-app">
+      <nav class="mk-side"><div class="mk-brand">pagerless</div><a>Home</a><a class="on">Problems <i class="mk-badge">1</i></a><a>Apps</a><a>Helper rules</a><a>People</a><a>Alerts</a><a>Plan</a><div class="mk-me">Maya</div></nav>
+      <div class="mk-main">
+        <p class="mk-crumb">Maya's Shop · started 3:09 am · waiting for you</p>
+        <h4 class="mk-h2" style="margin-top:2px">Payments stopped working</h4>
+        <div class="mk-two">
+          <div>
+            <div class="mk-box mk-plain">
+              <p><b>What's happening.</b> 4 in 10 people who try to pay see an error. 37 people so far.</p>
+              <p><b>Why.</b> It started right after the 3:08 update to your shop. That update changed how card payments are sent.</p>
+              <p style="margin:0"><b>What your helper wants to do.</b> Undo the 3:08 update. Your shop goes back to how it was at 3:07. Takes about 20 seconds and can be redone later.</p>
+            </div>
+            <div class="mk-ask">
+              <p><b>Undo the 3:08 update?</b></p>
+              <p><span class="mk-btn hot">Yes, undo it</span> <span class="mk-btn alt">I'll handle it</span> <span class="mk-btn alt">Not now</span></p>
+              <p class="mk-note" style="margin:0">Your rule: ask before undoing an update.</p>
+            </div>
+          </div>
+          <div class="mk-box mk-tline">
+            <h5 class="mk-h3" style="margin-top:0">What happened</h5>
+            <div><span class="mk-when">3:08</span> You (via your AI) updated the shop</div>
+            <div><span class="mk-when">3:09</span> Payments started failing</div>
+            <div><span class="mk-when">3:09</span> 1,912 errors grouped into this one problem</div>
+            <div><span class="mk-when">3:10</span> Helper compared the update with the version before</div>
+            <div><span class="mk-when">3:10</span> Helper found the cause and suggested a fix</div>
+            <div class="hot"><span class="mk-when">3:10</span> Phone rang Maya. Calls at 3:15 if no answer</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div></div>
+
+  <!-- 8 Phone + pager -->
+  <div class="story"><span class="sn">8</span><p><b>Her phone rings through Sleep mode.</b> In 1996 a pager would only have said "call the office". Hers says what broke and what to do.</p></div>
+  <div class="mock"><div class="mk-win mk-dark"><div class="mk-devs">
     <div class="mk-pager">
       <div class="brand">1996</div>
-      <div class="mk-lcdscr">CALL 555-0142<br>SERVER DOWN<br>URGENT<br>_</div>
+      <div class="mk-lcd">CALL OFFICE<br>555-0142<br>URGENT_</div>
       <div class="keys"><span></span><span></span><span></span></div>
     </div>
     <div class="mk-phone">
       <div class="mk-focus">Sleep</div>
-      <div class="mk-time">3:11</div><div class="mk-date">Thursday 22 October</div>
+      <div class="mk-time">3:10</div><div class="mk-date">Thursday 22 October</div>
       <div class="mk-notif">
-        <div class="h"><span>Pagerless</span><b>Critical</b></div>
-        <div class="ttl">Payments failing · checkout-api</div>
-        <div style="font-size:12px;color:#cfd3dc">Agent found it: deploy v142. Roll back to v141?</div>
-        <div class="acts"><span class="go">Approve</span><span>Take over</span></div>
+        <div class="h"><span>PAGERLESS</span><span class="hot">Needs you</span></div>
+        <div class="ttl">Payments stopped on Maya's Shop</div>
+        <div class="txt">Your 3:08 update broke card payments. Undo it?</div>
+        <div class="acts"><span class="go">Undo it</span><span>Open</span></div>
       </div>
     </div>
-    <div>
-      <h4>Same job, thirty years later</h4>
-      <p class="mk-dim" style="margin:0">The pager told you to call someone and start reading logs. This tells you what broke, what the agent wants to do, and asks for one tap. It gets through silent mode and Sleep focus.</p>
-    </div>
-  </div></div></div></div>
-
-  <div class="frame"><div class="frame-h"><span class="fn">6</span><h3>9 seconds later</h3><p>resolved, and it learns</p></div>
-  <div class="mock"><div class="mk-scr">
-    <div class="mk-top"><span class="mk-logo">pager<i>less</i></span><span><span class="mk-dot d-phos"></span><b>Resolved</b> · Payments failing</span><span style="margin-left:auto" class="mk-tag t-ok">recovered in 6 min 12 s</span></div>
-    <div class="mk-in mk-grid2">
-      <div class="mk-card">
-        <div class="mk-row" style="grid-template-columns:110px 1fr"><span class="mk-dim">You</span><span>approved at 03:11:12 · 9 s of your time</span></div>
-        <div class="mk-row" style="grid-template-columns:110px 1fr"><span class="mk-dim">Agent</span><span>rolled back · 402 rate 38% → 0% · watched 5 min</span></div>
-        <div class="mk-row" style="grid-template-columns:110px 1fr"><span class="mk-dim">Follow-up</span><span>PR #91 sends the missing field · waiting for review</span></div>
-        <div class="mk-row" style="grid-template-columns:110px 1fr"><span class="mk-dim">Customers</span><span>214 failed payments · retry email drafted, not sent</span></div>
-      </div>
-      <div>
-        <div class="mk-ai"><b>Teach</b> · You approved a rollback right after a deploy, for a hard-floor signal. Allow the agent to do this alone next time, and just tell you?</div>
-        <p style="margin:10px 0 0"><span class="mk-btn ai">Yes, do it alone next time</span> <span class="mk-btn">Keep asking me</span></p>
-      </div>
+    <div class="mk-pager">
+      <div class="brand">PAGERLESS · 2026</div>
+      <div class="mk-lcd">PAYMENTS DOWN<br>CAUSE: 3:08 UPDATE<br>UNDO IT? [YES]_</div>
+      <div class="keys"><span></span><span class="hot"></span><span></span></div>
     </div>
   </div></div></div>
 
-  <div class="frame"><div class="frame-h"><span class="fn">7</span><h3>What agents may do alone</h3><p>policy, not prompts</p></div>
-  <div class="mock"><div class="mk-scr"><div class="mk-in">
-    <h4>Agent policy · checkout-api</h4><p class="mk-sub">Enforced by Pagerless before any action runs. Agents can't change this.</p>
-    <div class="mk-card">
-      <div class="mk-row" style="grid-template-columns:1fr auto"><span>Restart an instance</span><span class="mk-seg"><span class="s-alone">Alone</span><span>Ask me</span><span>Never</span></span></div>
-      <div class="mk-row" style="grid-template-columns:1fr auto"><span>Scale up to 2×</span><span class="mk-seg"><span class="s-alone">Alone</span><span>Ask me</span><span>Never</span></span></div>
-      <div class="mk-row" style="grid-template-columns:1fr auto"><span>Roll back a prod deploy</span><span class="mk-seg"><span>Alone</span><span class="s-ask">Ask me</span><span>Never</span></span></div>
-      <div class="mk-row" style="grid-template-columns:1fr auto"><span>Open a fix PR</span><span class="mk-seg"><span class="s-alone">Alone</span><span>Ask me</span><span>Never</span></span></div>
-      <div class="mk-row" style="grid-template-columns:1fr auto"><span>Merge to main</span><span class="mk-seg"><span>Alone</span><span class="s-ask">Ask me</span><span>Never</span></span></div>
-      <div class="mk-row" style="grid-template-columns:1fr auto"><span>Email or refund customers</span><span class="mk-seg"><span>Alone</span><span class="s-ask">Ask me</span><span>Never</span></span></div>
-      <div class="mk-row" style="grid-template-columns:1fr auto"><span>Run a database migration</span><span class="mk-seg"><span>Alone</span><span>Ask me</span><span class="s-never">Never</span></span></div>
+  <!-- 9 Fixed -->
+  <div class="story"><span class="sn">9</span><p><b>She taps "Undo it" and goes back to sleep.</b> Pagerless checks the fix worked and writes it up for the morning.</p></div>
+  <div class="mock"><div class="mk-win">
+    <div class="mk-bar"><span class="mk-url">pagerless.app/problems/payments-stopped</span></div>
+    <div class="mk-pad mk-two">
+      <div>
+        <div class="mk-lcd">FIXED IN 6 MIN<br>YOU SPENT 9 SEC_</div>
+        <div class="mk-box mk-plain" style="margin-top:14px">
+          <p><b>3:10</b> Maya said yes from her phone.</p>
+          <p><b>3:11</b> Helper undid the 3:08 update.</p>
+          <p><b>3:16</b> Payments working again for 5 minutes. Closed.</p>
+          <p style="margin:0"><b>Waiting for you</b> · A proper fix is ready for review · 37 customers can be emailed a "please try again" note (not sent).</p>
+        </div>
+      </div>
+      <div class="mk-ask">
+        <p><b>Next time, can your helper undo a bad update without waking you?</b></p>
+        <p class="mk-muted">Only when payments break right after an update. You'll get a message instead of a call.</p>
+        <p><span class="mk-btn">Yes, do it alone next time</span> <span class="mk-btn alt">Keep asking me</span></p>
+      </div>
     </div>
-  </div></div></div></div>
+  </div></div>
 
-  <div class="frame"><div class="frame-h"><span class="fn">8</span><h3>The agent side</h3><p>MCP, no glue code</p></div>
-  <div class="mock"><div class="mk-scr"><div class="mk-in mk-grid2">
-    <div class="mk-term"><span class="f">claude code · pagerless MCP</span>
-<span class="u">◆</span> pagerless.incident.get <span class="a">inc_8f2</span>
-  <span class="f">→ payments failing · after deploy v142 · /pay</span>
-<span class="u">◆</span> git diff v141..v142
-<span class="u">◆</span> pagerless.action.propose
-  <span class="f">{ type: "rollback", to: "v141" }</span>
-  <span class="a">↳ policy: ask human · waiting</span>
-  <span class="p">↳ approved by Lokesh (Face ID) 03:11:12</span>
-<span class="u">◆</span> pagerless.verify <span class="f">402_rate &lt; 1% for 5m</span>
-  <span class="p">✓ recovered</span></div>
-    <div class="mk-card">
-      <div class="mk-row" style="grid-template-columns:1fr"><b>Tools Pagerless gives any agent</b></div>
-      <div class="mk-row" style="grid-template-columns:150px 1fr"><span class="mk-mono">incident.get</span><span class="mk-dim">what broke, scrubbed samples, deploys</span></div>
-      <div class="mk-row" style="grid-template-columns:150px 1fr"><span class="mk-mono">action.propose</span><span class="mk-dim">policy-checked; runs, asks, or refuses</span></div>
-      <div class="mk-row" style="grid-template-columns:150px 1fr"><span class="mk-mono">human.ask</span><span class="mk-dim">a yes/no question to the on-call human</span></div>
-      <div class="mk-row" style="grid-template-columns:150px 1fr"><span class="mk-mono">verify</span><span class="mk-dim">watch a metric until it recovers or times out</span></div>
-      <div class="mk-row" style="grid-template-columns:150px 1fr"><span class="mk-mono">incident.resolve</span><span class="mk-dim">close with a summary</span></div>
+  <!-- 10 Rules + People/alerts -->
+  <div class="story"><span class="sn">10</span><p><b>In the morning she adjusts one rule.</b> Every kind of fix has three choices.</p></div>
+  <div class="mock"><div class="mk-win">
+    <div class="mk-bar"><span class="mk-url">pagerless.app/rules</span></div>
+    <div class="mk-app">
+      <nav class="mk-side"><div class="mk-brand">pagerless</div><a>Home</a><a>Problems</a><a>Apps</a><a class="on">Helper rules</a><a>People</a><a>Alerts</a><a>Plan</a><div class="mk-me">Maya</div></nav>
+      <div class="mk-main">
+        <h4 class="mk-h2">What your helper may do</h4>
+        <div class="mk-box">
+          <div class="mk-r rule"><div><b>Restart something that's stuck</b></div><span class="mk-tri"><span class="on">Just do it</span><span>Ask me</span><span>Never</span></span></div>
+          <div class="mk-r rule"><div><b>Add capacity when the shop is busy</b><p class="mk-muted">Up to 2× · costs extra while on</p></div><span class="mk-tri"><span class="on">Just do it</span><span>Ask me</span><span>Never</span></span></div>
+          <div class="mk-r rule changed"><div><b>Undo an update that broke payments</b><p class="mk-muted">Changed this morning</p></div><span class="mk-tri"><span class="on">Just do it</span><span>Ask me</span><span>Never</span></span></div>
+          <div class="mk-r rule"><div><b>Undo any other update</b></div><span class="mk-tri"><span>Just do it</span><span class="on">Ask me</span><span>Never</span></span></div>
+          <div class="mk-r rule"><div><b>Email customers</b></div><span class="mk-tri"><span>Just do it</span><span class="on">Ask me</span><span>Never</span></span></div>
+          <div class="mk-r rule"><div><b>Change or delete saved data</b></div><span class="mk-tri"><span>Just do it</span><span>Ask me</span><span class="on no">Never</span></span></div>
+        </div>
+      </div>
     </div>
-  </div></div></div></div>
+  </div></div>
 
-  <div class="frame"><div class="frame-h"><span class="fn">9</span><h3>No agent? Still a great pager</h3><p>escalation</p></div>
-  <div class="mock"><div class="mk-scr"><div class="mk-in">
-    <svg viewBox="0 0 760 110" role="img" aria-label="Escalation: push at 0 min, call at 5, backup at 10; approve or ack stops it" style="width:100%;height:auto;display:block">
-      <line x1="40" y1="46" x2="720" y2="46" stroke="#1E2830" stroke-width="2"/>
-      <circle cx="60" cy="46" r="8" fill="#FF5468"/><text x="60" y="24" fill="#7F9188" font-size="12" text-anchor="middle" font-family="JetBrains Mono">0 min</text><text x="60" y="78" fill="#E4EFE8" font-size="13" text-anchor="middle">Critical push</text>
-      <circle cx="290" cy="46" r="8" fill="#FFB547"/><text x="290" y="24" fill="#7F9188" font-size="12" text-anchor="middle" font-family="JetBrains Mono">5 min</text><text x="290" y="78" fill="#E4EFE8" font-size="13" text-anchor="middle">Call (your Twilio)</text>
-      <circle cx="520" cy="46" r="8" fill="#A98BFF"/><text x="520" y="24" fill="#7F9188" font-size="12" text-anchor="middle" font-family="JetBrains Mono">10 min</text><text x="520" y="78" fill="#E4EFE8" font-size="13" text-anchor="middle">Backup person</text>
-      <rect x="616" y="32" width="104" height="28" rx="14" fill="#3DFFA0"/><text x="668" y="51" fill="#04140B" font-size="12.5" text-anchor="middle" font-weight="600">Ack = stop</text>
-    </svg>
-  </div></div></div></div>
+  <!-- 11 Apps + Alerts + Plan -->
+  <div class="story"><span class="sn">11</span><p><b>The rest of the dashboard.</b> Her apps, how loud alerts are, and what she pays.</p></div>
+  <div class="mock"><div class="mk-three-win">
+    <div class="mk-win">
+      <div class="mk-bar"><span class="mk-url">/apps</span></div>
+      <div class="mk-pad">
+        <h4 class="mk-h2">Apps</h4>
+        <div class="mk-box">
+          <div class="mk-r"><span class="mk-dotk ok"></span><div><b>Maya's Shop</b><p class="mk-muted">Up 7 days · Vercel</p></div></div>
+          <div class="mk-r"><span class="mk-dotk ok"></span><div><b>Gift card site</b><p class="mk-muted">Up 30 days · Railway</p></div></div>
+          <div class="mk-r"><span class="mk-dotk off"></span><div><b>Old blog</b><p class="mk-muted">Paused by you</p></div></div>
+          <div class="mk-r"><span class="mk-plus">+</span><div class="mk-muted">Add an app</div></div>
+        </div>
+      </div>
+    </div>
+    <div class="mk-win">
+      <div class="mk-bar"><span class="mk-url">/alerts</span></div>
+      <div class="mk-pad">
+        <h4 class="mk-h2">Alerts</h4>
+        <div class="mk-box">
+          <div class="mk-r"><div><b>Wake me for</b><p class="mk-muted">Payments down, shop down, can't log in</p></div></div>
+          <div class="mk-r"><div><b>Quiet hours</b><p class="mk-muted">11 pm to 7 am: only "wake me" problems</p></div></div>
+          <div class="mk-r"><div><b>Morning summary</b><p class="mk-muted">8 am in Slack</p></div></div>
+          <div class="mk-r"><div><b>Last test</b><p class="mk-muted">Phone, call and Slack all worked today</p></div></div>
+        </div>
+      </div>
+    </div>
+    <div class="mk-win">
+      <div class="mk-bar"><span class="mk-url">/plan</span></div>
+      <div class="mk-pad">
+        <h4 class="mk-h2">Plan</h4>
+        <div class="mk-box mk-planc on"><b>Free</b><p class="mk-muted">1 person · 3 apps · unlimited fixes</p><span class="mk-st ok">Your plan</span></div>
+        <div class="mk-box mk-planc"><b>Team</b><p class="mk-muted">More people · pay per alert we send · no per-seat price</p><span class="mk-btn alt sm">Upgrade</span></div>
+        <p class="mk-note">Phone calls use your own Twilio account, so we never mark them up.</p>
+      </div>
+    </div>
+  </div></div>
+
+  <!-- 12 Weekly -->
+  <div class="story"><span class="sn">12</span><p><b>Sunday, the weekly report.</b> One screen. The point of the product in four lines.</p></div>
+  <div class="mock"><div class="mk-win mk-dark" style="display:flex;justify-content:center;padding:30px 16px">
+    <div class="mk-pager big">
+      <div class="brand">PAGERLESS</div>
+      <div class="mk-lcd">THIS WEEK<br>HELPER FIXED 213<br>YOU WERE NEEDED 1<br>&gt; 9 SECONDS_</div>
+      <div class="keys"><span></span><span></span><span></span></div>
+    </div>
+  </div></div>
 </section>
+
 
 <section id="arch">
   <h2>Architecture</h2>
@@ -636,7 +786,7 @@ flowchart LR
     <tr><td class="w-id">D-3</td><td>Who runs the action?</td><td>Customer's agent only · built-in safe actions (rollback, restart, scale) + agent for the rest · Pagerless does everything</td><td><span class="pill p-good">Built-in safe actions + agent</span></td></tr>
     <tr><td class="w-id">D-4</td><td>Where does incident state live?</td><td>Durable Object per tenant · Postgres with row-level security · D1</td><td><span class="pill p-good">Durable Object per tenant</span></td></tr>
     <tr><td class="w-id">D-5</td><td>Where does the watchdog run?</td><td>Second provider (Fly.io or a separate AWS account) · same Cloudflare account · none</td><td><span class="pill p-good">Second provider</span></td></tr>
-    <tr><td class="w-id">D-6</td><td>Product palette</td><td>"Phosphor" (CRT green, pager LCD, ultraviolet AI) · neutral</td><td><span class="pill p-good">Phosphor</span></td></tr>
+    <tr class="new"><td class="w-id">D-6</td><td>Product look</td><td>"Pager": warm paper, charcoal plastic, LCD green, signal orange, plain words · dark "Phosphor" (dropped in v7)</td><td><span class="pill p-good">Pager</span></td></tr>
   </table></div>
 </section>
 
