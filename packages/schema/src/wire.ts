@@ -164,6 +164,11 @@ export const Diagnosis = z.object({
   plan: z.array(z.object({ kind: ActionKind, title: z.string().max(200), params: z.record(z.string(), z.unknown()) })),
   confidence: z.number().min(0).max(1),
   model: z.string().max(60),
+  /**
+   * Set by core, not the helper: plain-words steps for plan items Pagerless can't do itself (no host
+   * connection, or the host has no API), including text the customer can hand to their own agent.
+   */
+  guide: z.string().max(4000).optional(),
 });
 export type Diagnosis = z.infer<typeof Diagnosis>;
 
@@ -254,3 +259,19 @@ export const PasskeyCredential = z.object({
   createdAt: z.number().int(),
 });
 export type PasskeyCredential = z.infer<typeof PasskeyCredential>;
+
+/**
+ * A project's connection to its host (Vercel, Railway, fake-host, ...). Core owns these; the access
+ * token lives in AccountDO's secret store and only its reference is kept here.
+ */
+export const HostConnection = z.object({
+  id: z.string().regex(/^con_[A-Za-z0-9_-]{1,60}$/),
+  projectId: z.string().min(1).max(64),
+  hostId: z.string().min(1).max(40),
+  /** The host's id for the app, e.g. a Vercel project or a Neon "project/branch". */
+  resource: z.string().min(1).max(300),
+  /** `secret:<name>:<scope>` from AccountSecretsApi.putSecret. */
+  secretRef: z.string().regex(/^secret:[a-z0-9_]{1,64}:[A-Za-z0-9_-]{1,64}$/),
+  createdAt: z.number().int(),
+});
+export type HostConnection = z.infer<typeof HostConnection>;

@@ -6,6 +6,7 @@ import type {
   Channel,
   Decision,
   Diagnosis,
+  HostConnection,
   Level,
   PasskeyCredential,
   Person,
@@ -146,6 +147,19 @@ export interface AccountSecretsApi {
   putSecret(name: string, scope: string, value: string, actor: string): Promise<string>;
   /** Returns the plaintext for a reference. Throws AccountError "not_found" when missing. */
   resolveSecret(ref: string): Promise<string>;
+}
+
+/**
+ * Project → host connections, owned by AccountDO. A separate interface beside AccountApi so existing
+ * fakes still compile. api writes them (POST /v1/connections, token via putSecret first); core uses
+ * them to target helper actions; flows' Fix gets the token through `connectionAccessToken`.
+ */
+export interface AccountConnectionsApi {
+  upsertConnection(c: HostConnection, actor: string): Promise<HostConnection>;
+  listConnections(projectId?: string): Promise<HostConnection[]>;
+  removeConnection(connectionId: string, actor: string): Promise<void>;
+  /** Internal (Fix flow only, never exposed by api or MCP): the connection's token, via its secretRef. */
+  connectionAccessToken(connectionId: string): Promise<string>;
 }
 
 /**
