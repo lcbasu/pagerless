@@ -6,10 +6,10 @@ import {
   runDurableObjectAlarm,
   waitOnExecutionContext,
 } from "cloudflare:test";
-import { IngestBatch } from "@pagerless/schema";
+import { IngestBatch, signWebhook, WEBHOOK_SIGNATURE_HEADER } from "@pagerless/schema";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker, { handle } from "./index.js";
-import { signAck, twilioSignature } from "./signature.js";
+import { twilioSignature } from "./signature.js";
 import { FakeNet, T0 } from "./test-helpers.js";
 import { WATCHDOG_NAME } from "./watchdog-do.js";
 
@@ -44,7 +44,7 @@ async function ackRequest(id: string, opts: { secret?: string; at?: number; body
   const body = opts.body ?? JSON.stringify({ type: "problem.opened", problem: { title: `Canary ${id}` } });
   return new Request("https://watchdog.test/canary/ack", {
     method: "POST",
-    headers: { "x-pagerless-signature": await signAck(opts.secret ?? SECRET, body, opts.at ?? Date.now()) },
+    headers: { [WEBHOOK_SIGNATURE_HEADER]: await signWebhook(opts.secret ?? SECRET, body, opts.at ?? Date.now()) },
     body,
   });
 }
@@ -78,6 +78,14 @@ describe("worker", () => {
     const res = await handle(await ackRequest(id, opts), env);
     expect(res.status).toBe(401);
     expect(await res.json()).toEqual({ error });
+  });
+
+  it("accepts an ack signed with the previous secret during a rotation", async () => {
+    const id = await cron();
+    const prev = "previous-canary-ack-secret-0123";
+    const rotating = { ...env, CANARY_ACK_SECRET_PREVIOUS: prev };
+    expect((await handle(await ackRequest(id, { secret: prev }), env)).status).toBe(401);
+    expect((await handle(await ackRequest(id, { secret: prev }), rotating)).status).toBe(200);
   });
 
   it("rejects an unsigned ack, a tampered body and a body without a canary id", async () => {

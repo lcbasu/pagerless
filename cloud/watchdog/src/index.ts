@@ -1,6 +1,7 @@
+import { verifyWebhook, WEBHOOK_SIGNATURE_HEADER } from "@pagerless/schema";
 import { findCanaryId } from "./canary.js";
 import { type Config, ConfigError, type Env, loadConfig } from "./config.js";
-import { ACK_SIGNATURE_HEADER, verifyAck, verifyTwilio } from "./signature.js";
+import { verifyTwilio } from "./signature.js";
 import { WatchdogDO, watchdogStub } from "./watchdog-do.js";
 
 export { WatchdogDO };
@@ -26,7 +27,7 @@ async function readLimited(req: Request): Promise<string | null> {
 async function canaryAck(req: Request, env: Env, cfg: Config): Promise<Response> {
   const body = await readLimited(req);
   if (body === null) return json({ error: "body too large" }, 413);
-  const sig = await verifyAck(cfg.canaryAckSecret, req.headers.get(ACK_SIGNATURE_HEADER), body, Date.now());
+  const sig = await verifyWebhook(cfg.canaryAckSecrets, req.headers.get(WEBHOOK_SIGNATURE_HEADER), body, Date.now());
   if (!sig.ok) return json({ error: `signature ${sig.reason}` }, 401);
   const id = findCanaryId(body);
   if (!id) return json({ error: "no canary id in body" }, 400);

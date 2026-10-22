@@ -2,34 +2,8 @@ import { describe, expect, it } from "vitest";
 import { CANARY_ID, canaryEvent, findCanaryId, newCanaryId } from "./canary.js";
 import { ConfigError, loadConfig } from "./config.js";
 import { callTwiml, outageMessage, recoveryMessage } from "./pager.js";
-import { signAck, twilioSignature, verifyAck, verifyTwilio } from "./signature.js";
+import { twilioSignature, verifyTwilio } from "./signature.js";
 import { T0 } from "./test-helpers.js";
-
-const SECRET = "unit-test-secret-0123456789";
-
-describe("ack signature", () => {
-  it("round-trips and binds the body", async () => {
-    const h = await signAck(SECRET, "body", T0);
-    expect(await verifyAck(SECRET, h, "body", T0 + 1000)).toEqual({ ok: true });
-    expect(await verifyAck(SECRET, h, "body!", T0)).toEqual({ ok: false, reason: "mismatch" });
-    expect(await verifyAck("other-secret-0123456789", h, "body", T0)).toEqual({ ok: false, reason: "mismatch" });
-  });
-
-  it("rejects missing, malformed and replayed signatures", async () => {
-    expect(await verifyAck(SECRET, null, "b", T0)).toEqual({ ok: false, reason: "missing" });
-    expect(await verifyAck(SECRET, "garbage", "b", T0)).toEqual({ ok: false, reason: "malformed" });
-    expect(await verifyAck(SECRET, "t=abc,v1=00", "b", T0)).toEqual({ ok: false, reason: "malformed" });
-    const old = await signAck(SECRET, "b", T0);
-    expect(await verifyAck(SECRET, old, "b", T0 + 301_000)).toEqual({ ok: false, reason: "stale" });
-  });
-
-  it("accepts any of several v1 values (secret rotation)", async () => {
-    const good = await signAck(SECRET, "b", T0);
-    const v1 = good.split("v1=")[1];
-    const t = good.split(",")[0];
-    expect(await verifyAck(SECRET, `${t},v1=${"0".repeat(64)},v1=${v1}`, "b", T0)).toEqual({ ok: true });
-  });
-});
 
 describe("twilio signature", () => {
   it("does not depend on parameter order and binds the url", async () => {

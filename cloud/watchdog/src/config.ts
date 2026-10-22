@@ -14,6 +14,8 @@ export interface Env {
   CANARY_INGEST_KEY: string;
   /** Shared secret the canary account's webhook channel signs acks with. Secret. */
   CANARY_ACK_SECRET: string;
+  /** Previous ack secret, accepted during a rotation. Secret. */
+  CANARY_ACK_SECRET_PREVIOUS?: string;
 
   ACK_TIMEOUT_S?: string;
   REPAGE_BASE_S?: string;
@@ -47,6 +49,7 @@ const ConfigSchema = z
     INGEST_URL: z.url().default(`${Ingest.baseUrl}${Ingest.eventsPath}`),
     CANARY_INGEST_KEY: nonEmpty,
     CANARY_ACK_SECRET: z.string().min(16, "must be at least 16 characters"),
+    CANARY_ACK_SECRET_PREVIOUS: z.string().min(16, "must be at least 16 characters").optional(),
     ACK_TIMEOUT_S: seconds(60),
     REPAGE_BASE_S: seconds(300),
     REPAGE_MAX_S: seconds(3600),
@@ -68,7 +71,8 @@ const ConfigSchema = z
 export type Config = {
   ingestUrl: string;
   canaryIngestKey: string;
-  canaryAckSecret: string;
+  /** Current first, then the previous one during a rotation. */
+  canaryAckSecrets: string[];
   ackTimeoutMs: number;
   repageBaseMs: number;
   repageMaxMs: number;
@@ -103,7 +107,7 @@ export function loadConfig(env: Partial<Record<keyof Env, unknown>>): Config {
   return {
     ingestUrl: c.INGEST_URL,
     canaryIngestKey: c.CANARY_INGEST_KEY,
-    canaryAckSecret: c.CANARY_ACK_SECRET,
+    canaryAckSecrets: [c.CANARY_ACK_SECRET, ...(c.CANARY_ACK_SECRET_PREVIOUS ? [c.CANARY_ACK_SECRET_PREVIOUS] : [])],
     ackTimeoutMs: c.ACK_TIMEOUT_S * 1000,
     repageBaseMs: c.REPAGE_BASE_S * 1000,
     repageMaxMs: c.REPAGE_MAX_S * 1000,
