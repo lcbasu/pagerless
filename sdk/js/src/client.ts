@@ -189,13 +189,14 @@ export class Client {
       maxQueue: config.maxQueue,
       timeoutMs: config.timeoutMs,
       warn: (m) => this.warn(m),
+      browser: config.runtime === "browser",
     });
   }
 
   /** First heartbeat, a deploy marker when the release is known, and timers when the runtime allows. */
   start(): void {
     this.guard("start", () => {
-      this.push(this.heartbeat());
+      if (this.config.heartbeat) this.push(this.heartbeat());
       const release = this.config.release;
       if (this.config.deployMarker && release) {
         const deploy = this.build({ type: "deploy", title: `Deployed ${release}` });
@@ -302,7 +303,7 @@ export class Client {
       const counts = this.grouper.tick(now, force);
       for (const c of counts) this.push(this.fromWindow(c));
       for (const s of this.http.tick(now, force)) this.push(this.fromRoute(s));
-      if (now - this.lastHeartbeat >= this.config.heartbeatMs) {
+      if (this.config.heartbeat && now - this.lastHeartbeat >= this.config.heartbeatMs) {
         this.lastHeartbeat = now;
         this.push(this.heartbeat());
       }

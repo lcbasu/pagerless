@@ -31,6 +31,11 @@ export interface PagerlessOptions {
   windowMs?: number;
   /** Heartbeat interval. Default 60 000 ms. */
   heartbeatMs?: number;
+  /**
+   * Send heartbeats, so Pagerless notices when the app goes quiet. Default true; the browser
+   * entry turns it off (a closed tab is not an outage).
+   */
+  heartbeat?: boolean;
   /** Most distinct error patterns kept in memory (LRU). Default 1000. */
   maxPatterns?: number;
   /** Most route+status buckets per window; the rest fold into "(other)". Default 200. */
