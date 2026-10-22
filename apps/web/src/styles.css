@@ -271,6 +271,13 @@ a:hover {
 .row p {
   margin: 0;
 }
+/* Scheduled jobs, listed under their app on the Apps screen. */
+.row.job {
+  padding-left: 40px;
+}
+.row.job form {
+  grid-column: 2 / 4;
+}
 .row-link {
   text-decoration: none;
 }
