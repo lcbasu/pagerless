@@ -112,8 +112,28 @@ export const ProblemView = z.object({
   appName: z.string().max(100),
   /** When a person was first paged for this problem; null when nobody was paged. */
   pagedAt: z.number().int().nullable().default(null),
+  /**
+   * A person has to act now (see problemNeedsYou). Additive: older servers omit it (false). The
+   * screen must not say "the helper is watching" while this is true.
+   */
+  needsYou: z.boolean().default(false),
 });
 export type ProblemView = z.infer<typeof ProblemView>;
+
+/**
+ * True when the problem is open and waiting on a person: a fix waits for a yes, the helper's fix
+ * failed (it gave up), or someone was woken for it. False once someone is on it (acked), while a fix
+ * runs (fixing) and when resolved. Pure: the API sends it, clients may compute it the same way.
+ */
+export function problemNeedsYou(p: {
+  problem: Pick<Problem, "state" | "decision">;
+  actions: ReadonlyArray<Pick<Action, "state">>;
+  pagedAt: number | null;
+}): boolean {
+  if (p.problem.state !== "open") return false;
+  if (p.actions.some((a) => a.state === "awaiting_approval" || a.state === "failed")) return true;
+  return p.problem.decision.level === "wake" && p.pagedAt !== null;
+}
 
 export const AlertSettingsView = z.object({
   wakeFor: z.array(z.string().max(100)),
