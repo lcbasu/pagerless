@@ -23,9 +23,9 @@ export const abs = (path: string): string => (path === "/" ? `${SITE.origin}/` :
  */
 export const RELEASED = {
   /** npm "pagerless". The framework entry points (pagerless/next, /nuxt, …) arrive in 0.2.0. */
-  npm: "0.1.1",
+  npm: "0.2.0",
   /** PyPI "pagerless"; null while the package is not on PyPI. */
-  pypi: null as string | null,
+  pypi: "0.1.0" as string | null,
   /** github.com/lcbasu/pagerless-go and its adapter modules. */
   go: "0.2.0",
 };
