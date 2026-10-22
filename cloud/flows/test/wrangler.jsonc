@@ -16,6 +16,7 @@
   "services": [{ "binding": "DELIVER", "service": "pl-flows-test", "entrypoint": "FakeDeliver" }],
   "vars": {
     "ESCALATE_STEP_S": "300",
+    "FLOWS_RETRY_DELAY_MS": "1",
     "VERIFY_WINDOW_S": "300",
     "APP_URL": "https://pagerless.test",
     "PL_CONNECTIONS": "{\"con_test\":\"tok-test\"}"
