@@ -1,4 +1,4 @@
-.PHONY: install dev test typecheck lint fmt e2e drill ci hooks deploy-prod prod-secrets publish-sdk-js tag-sdk-go
+.PHONY: install dev test typecheck lint fmt e2e drill ci hooks deploy-prod prod-secrets publish-sdk-js publish-sdk-go
 
 install:
 	pnpm install
@@ -48,8 +48,8 @@ prod-secrets:
 ## SDK releases: the owner runs these. No tokens in the repo.
 ## make publish-sdk-js: tests, builds and publishes sdk/js as "pagerless" on npm with your own
 ##   `npm login`. pnpm publish (not npm publish) so the workspace:* dev dependency is rewritten.
-## make tag-sdk-go VERSION=v0.1.0: vets, tests and creates the annotated tag sdk/go/<version>
-##   locally on HEAD (sub-module tag format). Push it yourself: git push origin sdk/go/<version>
+## make publish-sdk-go VERSION=v0.1.0: vets, tests and leak-checks sdk/go, then pushes it as a clean
+##   snapshot (no private history) to the public repo github.com/lcbasu/pagerless-go with tag <version>.
 publish-sdk-js:
 	@npm whoami >/dev/null 2>&1 || { echo "Not logged in to npm. Run: npm login"; exit 1; }
 	@v=$$(node -p 'require("./sdk/js/package.json").version'); \
@@ -61,10 +61,5 @@ publish-sdk-js:
 	cd sdk/js && pnpm publish --access public --no-git-checks
 
 VERSION ?= v0.1.0
-tag-sdk-go:
-	@echo "$(VERSION)" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$$' || { echo "VERSION must look like v0.1.0"; exit 1; }
-	@test -z "$$(git status --porcelain -- sdk/go)" || { echo "sdk/go has uncommitted changes"; exit 1; }
-	@! git rev-parse -q --verify "refs/tags/sdk/go/$(VERSION)" >/dev/null || { echo "Tag sdk/go/$(VERSION) already exists"; exit 1; }
-	cd sdk/go && go vet ./... && go test ./...
-	git tag -a "sdk/go/$(VERSION)" -m "Go SDK $(VERSION)"
-	@echo "Created sdk/go/$(VERSION) on $$(git rev-parse --short HEAD). Push it: git push origin sdk/go/$(VERSION)"
+publish-sdk-go:
+	scripts/publish-sdk-go.sh $(VERSION)

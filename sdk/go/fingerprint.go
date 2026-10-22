@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	sdkPkg         = "github.com/lcbasu/pagerless/sdk/go."
+	sdkPkg         = "github.com/lcbasu/pagerless-go."
 	maxStackFrames = 64
 	// fingerprintFrames is how many in-app frames feed the grouping key.
 	fingerprintFrames = 5

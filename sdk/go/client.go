@@ -31,9 +31,9 @@ import (
 )
 
 // DefaultEndpoint is the ingest event API.
-const DefaultEndpoint = "https://events.pagerless.dev/v1/events" // matches Ingest in packages/schema
+const DefaultEndpoint = "https://events.pagerless.dev/v1/events" // the ingest API's public address
 
-// Defaults; see packages/schema timing and the JS SDK.
+// Defaults, the same as the JS SDK.
 // Errors captured within startupWindow of the client starting carry the tag phase=startup (unless
 // the app set its own phase). Pagerless counts repeated startup errors across restarts as a crash
 // loop. Same window as the JS SDK (STARTUP_WINDOW_MS).

@@ -128,7 +128,7 @@ func TestMiddlewarePanicReportsAndRepanics(t *testing.T) {
 	if !strings.HasPrefix(ev.Error.Type, "panic: ") || !strings.Contains(ev.Error.Message, "nil map") {
 		t.Fatalf("bad error: %+v", ev.Error)
 	}
-	if !strings.HasPrefix(ev.Error.Stack, "github.com/lcbasu/pagerless/sdk/go.payHandler()") {
+	if !strings.HasPrefix(ev.Error.Stack, "github.com/lcbasu/pagerless-go.payHandler()") {
 		t.Fatalf("stack must start at the panic site:\n%s", ev.Error.Stack)
 	}
 	clk.add(10 * time.Second)

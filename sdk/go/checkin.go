@@ -60,7 +60,7 @@ type wireSchedule struct {
 	Level              string `json:"level,omitempty"`
 }
 
-// checkInBody is CheckInBody in packages/schema.
+// checkInBody is the check-in request body of the ingest API.
 type checkInBody struct {
 	Status     CheckInStatus `json:"status"`
 	DurationMs *int64        `json:"durationMs,omitempty"`

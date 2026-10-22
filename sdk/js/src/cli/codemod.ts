@@ -14,7 +14,7 @@ export type Edit = { path: string; before: string | null; after: string; why: st
 export type Manual = { unit: string; what: string };
 export type Change = { edits: Edit[]; manual: Manual[] };
 
-export const GO_MODULE = "github.com/lcbasu/pagerless/sdk/go";
+export const GO_MODULE = "github.com/lcbasu/pagerless-go";
 export const SSM_DATA = "data.aws_ssm_parameter.pagerless_key";
 
 const AUTO_RE = /(?:from\s+|import\s+|require\(\s*)["']pagerless\/auto["']/;

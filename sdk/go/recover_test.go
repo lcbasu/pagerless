@@ -53,7 +53,7 @@ func TestRecoveredReportsAFrameworkRecoveredPanic(t *testing.T) {
 	if !strings.HasPrefix(ev.Error.Type, "panic: ") || !strings.Contains(ev.Error.Message, "nil map") {
 		t.Fatalf("bad error: %+v", ev.Error)
 	}
-	if !strings.HasPrefix(ev.Error.Stack, "github.com/lcbasu/pagerless/sdk/go.refundHandler()") {
+	if !strings.HasPrefix(ev.Error.Stack, "github.com/lcbasu/pagerless-go.refundHandler()") {
 		t.Fatalf("stack must start at the panic site, not the recovery hook:\n%s", ev.Error.Stack)
 	}
 }

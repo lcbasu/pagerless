@@ -100,7 +100,7 @@ func TestCaptureStackStartsAtCaller(t *testing.T) {
 	if ev.Error == nil || ev.Error.Type != "*pagerless.payError" {
 		t.Fatalf("bad error: %+v", ev.Error)
 	}
-	want := "github.com/lcbasu/pagerless/sdk/go.siteA()"
+	want := "github.com/lcbasu/pagerless-go.siteA()"
 	if got := ev.Error.Stack; len(got) < len(want) || got[:len(want)] != want {
 		t.Fatalf("stack should start at the caller, got:\n%s", got)
 	}

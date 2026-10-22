@@ -221,7 +221,7 @@ details.appendix>summary .small{display:block;font-family:var(--sans);font-size:
     <li><span class="n">1</span><div><b>Merge</b> this branch into <code>main</code>, then check out <code>main</code> clean.</div></li>
     <li><span class="n">2</span><div><b>npm.</b> <code>npm login</code> (once), then <code>make publish-sdk-js</code>. It stops if you are not logged in or the version is already on npm; then typecheck, test, build, pack check and <code>pnpm publish --access public</code>.</div></li>
     <li><span class="n">3</span><div><b>Go.</b> <code>make tag-sdk-go VERSION=v0.1.0</code>, then <code>git push origin sdk/go/v0.1.0</code>. The tag must carry the <code>sdk/go/</code> prefix (Go sub-module rule).</div></li>
-    <li><span class="n">4</span><div><b>Check.</b> <code>npm view pagerless version</code> shows 0.1.0; <code>GOPRIVATE=github.com/lcbasu/* go list -m github.com/lcbasu/pagerless/sdk/go@v0.1.0</code> resolves.</div></li>
+    <li><span class="n">4</span><div><b>Check.</b> <code>npm view pagerless version</code> shows 0.1.0; <code>GOPRIVATE=github.com/lcbasu/* go list -m github.com/lcbasu/pagerless-go@v0.1.0</code> resolves.</div></li>
   </ol>
   <p class="small">Next release: bump <code>sdk/js/package.json</code> and <code>sdk/js/src/version.ts</code> together (a test keeps them equal), and tag Go with the next <code>VERSION</code>.</p>
 </section>
@@ -239,7 +239,7 @@ details.appendix>summary .small{display:block;font-family:var(--sans);font-size:
   <h2>proofsource setup</h2>
   <div class="tbl"><table>
     <tr><th>Part</th><th>Install</th><th>Code</th></tr>
-    <tr><td>Go API (Gin) on ECS</td><td><code>go get github.com/lcbasu/pagerless/sdk/go@v0.1.0</code></td><td><code>pagerless.Init("")</code>; <code>gin.CustomRecovery</code> hook calls <code>pagerless.Recovered(v, c.Request, c.FullPath())</code>; wrap the engine in <code>pagerless.Middleware</code></td></tr>
+    <tr><td>Go API (Gin) on ECS</td><td><code>go get github.com/lcbasu/pagerless-go@v0.1.0</code></td><td><code>pagerless.Init("")</code>; <code>gin.CustomRecovery</code> hook calls <code>pagerless.Recovered(v, c.Request, c.FullPath())</code>; wrap the engine in <code>pagerless.Middleware</code></td></tr>
     <tr><td>Go worker</td><td>same</td><td><code>pagerless.Capture(err, pagerless.Route("job …"))</code>; <code>Close</code> on SIGTERM</td></tr>
     <tr><td>Node Shopify app</td><td><code>npm i pagerless</code></td><td><code>import "pagerless/auto"</code> first line</td></tr>
     <tr><td>Cloudflare Pages functions</td><td><code>npm i pagerless</code></td><td><code>export const onRequest = withPagerless(ctx =&gt; ctx.next())</code>; key from <code>context.env</code></td></tr>

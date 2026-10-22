@@ -45,9 +45,9 @@ Then runs
   (apps/dashboard) npm install
   (apps/marketing) npm install
   (apps/shopify) npm install
-  (cloud/api) go get github.com/lcbasu/pagerless/sdk/go@latest
-  (cloud/migrate) go get github.com/lcbasu/pagerless/sdk/go@latest
-  (cloud/worker) go get github.com/lcbasu/pagerless/sdk/go@latest
+  (cloud/api) go get github.com/lcbasu/pagerless-go@latest
+  (cloud/migrate) go get github.com/lcbasu/pagerless-go@latest
+  (cloud/worker) go get github.com/lcbasu/pagerless-go@latest
 
 Changes (12 files)
 --- a/apps/dashboard/package.json
@@ -142,7 +142,7 @@ Changes (12 files)
 +	"time"
  
  	"github.com/gin-gonic/gin"
-+	pagerless "github.com/lcbasu/pagerless/sdk/go"
++	pagerless "github.com/lcbasu/pagerless-go"
  )
  
  // Environment variables the api reads. Handler: see router.go (not this one).
@@ -175,7 +175,7 @@ Changes (12 files)
 +	"context"
 +	"time"
  
-+	pagerless "github.com/lcbasu/pagerless/sdk/go"
++	pagerless "github.com/lcbasu/pagerless-go"
 +)
 +
  func main() {
@@ -197,7 +197,7 @@ Changes (12 files)
  	"log"
 +	"time"
  
-+	pagerless "github.com/lcbasu/pagerless/sdk/go"
++	pagerless "github.com/lcbasu/pagerless-go"
  	"go.temporal.io/sdk/client"
  	"go.temporal.io/sdk/worker"
  )
@@ -304,7 +304,7 @@ Then runs
   (edge) npm install
   (shopify-app) npm install
   (web) npm install
-  go get github.com/lcbasu/pagerless/sdk/go@latest
+  go get github.com/lcbasu/pagerless-go@latest
 
 Changes (11 files)
 --- a/cmd/api/main.go
@@ -319,7 +319,7 @@ Changes (11 files)
 +	"time"
  
  	"github.com/gin-gonic/gin"
-+	pagerless "github.com/lcbasu/pagerless/sdk/go"
++	pagerless "github.com/lcbasu/pagerless-go"
  )
  
  func main() {
@@ -349,7 +349,7 @@ Changes (11 files)
 +	"time"
  
  	"github.com/acme/proofsource/internal/schedules"
-+	pagerless "github.com/lcbasu/pagerless/sdk/go"
++	pagerless "github.com/lcbasu/pagerless-go"
  	"go.temporal.io/sdk/client"
  	"go.temporal.io/sdk/worker"
  )

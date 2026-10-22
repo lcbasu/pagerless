@@ -4,14 +4,11 @@ Reports errors, request health, heartbeats and deploys from a Go service to
 [Pagerless](https://pagerless.dev). Standard library only.
 
 ```bash
-go get github.com/lcbasu/pagerless/sdk/go@v0.1.0
+go get github.com/lcbasu/pagerless-go@v0.1.0
 ```
 
-The import path ends in `/go`; the package name is `pagerless`.
+The package name is `pagerless`.
 
-> The repository is private for now. Until it is public, consumers need
-> `GOPRIVATE=github.com/lcbasu/*` and git access to it (locally: an SSH key or `gh auth`;
-> in CI or a Docker build: a read-only token in `~/.netrc` or `git config url."https://x-access-token:$TOKEN@github.com/".insteadOf "https://github.com/"`).
 
 ## Setup
 
@@ -22,7 +19,7 @@ import (
 	"context"
 	"net/http"
 
-	pagerless "github.com/lcbasu/pagerless/sdk/go"
+	pagerless "github.com/lcbasu/pagerless-go"
 )
 
 func main() {
