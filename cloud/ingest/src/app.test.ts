@@ -495,12 +495,21 @@ describe("OTLP", () => {
     expect(r.status).toBe(400);
   });
 
-  it("415 for protobuf with a hint to switch to http/json", async () => {
+  it("protobuf is read on OTLP paths (empty answer = full success) and refused elsewhere", async () => {
+    const proto = { "content-type": "application/x-protobuf" };
+    const ok = await app.fetch(post("/v1/otlp/v1/traces", new Uint8Array([10, 0]), proto), testEnv);
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get("content-type")).toBe("application/x-protobuf");
+    expect((await ok.arrayBuffer()).byteLength).toBe(0);
+    expect((await call(post("/v1/events", new Uint8Array([10, 0]), proto))).status).toBe(415);
+  });
+
+  it("400 for a protobuf body that is not an OTLP message", async () => {
     const r = await call(
-      post("/v1/otlp/v1/traces", new Uint8Array([10, 0]), { "content-type": "application/x-protobuf" }),
+      post("/v1/otlp/v1/logs", new Uint8Array([10, 9, 1]), { "content-type": "application/x-protobuf" }),
     );
-    expect(r.status).toBe(415);
-    expect(r.body.error).toMatch(/OTEL_EXPORTER_OTLP_PROTOCOL=http\/json/);
+    expect(r.status).toBe(400);
+    expect(r.body.error).toMatch(/Not a valid OTLP logs protobuf/);
   });
 
   it("401 applies to OTLP too", async () => {

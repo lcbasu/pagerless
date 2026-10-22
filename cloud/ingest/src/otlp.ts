@@ -311,3 +311,96 @@ export async function mapTraces(req: OtlpTracesRequest, now: () => number): Prom
   }
   return out;
 }
+
+// ───────────── metrics ─────────────
+
+/**
+ * OTLP metrics: only HTTP server request histograms are read (semantic conventions
+ * http.server.request.duration, older http.server.duration). Each delta data point becomes one
+ * request metric event (route + status + count), the same shape the SDKs send, so the 5xx-rate
+ * and payment floors see the traffic. Cumulative points need state across exports; they are
+ * accepted and skipped (set the exporter's temporality preference to delta).
+ */
+const Count = z.union([z.string(), z.number()]).optional();
+const HistogramPoint = z.object({ attributes: Attrs, startTimeUnixNano: Nano, timeUnixNano: Nano, count: Count });
+const Histogram = z
+  .object({
+    dataPoints: z.array(HistogramPoint).optional(),
+    aggregationTemporality: z.union([z.number().int(), z.string()]).optional(),
+  })
+  .optional();
+const Metric = z.object({ name: z.string().optional(), histogram: Histogram, exponentialHistogram: Histogram });
+
+export const OtlpMetricsRequest = z.object({
+  resourceMetrics: z
+    .array(
+      z.object({
+        resource: Resource,
+        scopeMetrics: z.array(z.object({ scope: Scope, metrics: z.array(Metric).optional() })).optional(),
+      }),
+    )
+    .optional(),
+});
+export type OtlpMetricsRequest = z.infer<typeof OtlpMetricsRequest>;
+
+const HTTP_SERVER_METRICS = new Set(["http.server.request.duration", "http.server.duration"]);
+const TEMPORALITY_DELTA = 1;
+
+function isDelta(t: number | string | undefined): boolean {
+  return t === TEMPORALITY_DELTA || t === "AGGREGATION_TEMPORALITY_DELTA";
+}
+
+function countOf(c: string | number | undefined): number {
+  const n = typeof c === "string" ? Number(c) : (c ?? 0);
+  return Number.isSafeInteger(n) && n > 0 ? n : 0;
+}
+
+export type MappedMetrics = { events: IngestEvent[]; skippedCumulative: number };
+
+export async function mapMetrics(req: OtlpMetricsRequest, now: () => number): Promise<MappedMetrics> {
+  const events: IngestEvent[] = [];
+  let skippedCumulative = 0;
+  for (const rm of req.resourceMetrics ?? []) {
+    const resource = attrMap(rm.resource?.attributes);
+    const service = clip(str(resource, "service.name") ?? "unknown_service", 100);
+    const env = clip(str(resource, "deployment.environment.name", "deployment.environment") ?? "production", 40);
+    const release = str(resource, "service.version");
+    for (const sm of rm.scopeMetrics ?? []) {
+      for (const m of sm.metrics ?? []) {
+        if (!m.name || !HTTP_SERVER_METRICS.has(m.name)) continue;
+        const h = m.histogram ?? m.exponentialHistogram;
+        if (!h) continue;
+        if (!isDelta(h.aggregationTemporality)) {
+          skippedCumulative += h.dataPoints?.length ?? 0;
+          continue;
+        }
+        for (const p of h.dataPoints ?? []) {
+          const count = countOf(p.count);
+          const attrs = attrMap(p.attributes);
+          const status = int(attrs, "http.response.status_code", "http.status_code");
+          if (count === 0 || status === undefined || status < 100 || status > 599) continue;
+          const route = str(attrs, "http.route");
+          const identity = [service, m.name, p.startTimeUnixNano ?? null, p.timeUnixNano ?? null, p.attributes ?? []];
+          const end = nanosToMs(p.timeUnixNano);
+          const start = nanosToMs(p.startTimeUnixNano);
+          const windowS = end !== undefined && start !== undefined ? Math.round((end - start) / 1000) : 0;
+          events.push({
+            v: 1,
+            id: `otelm_${(await sha256Hex(JSON.stringify(identity))).slice(0, 40)}`,
+            type: "metric",
+            ts: end ?? now(),
+            service,
+            env,
+            ...(release ? { release: clip(release, 100) } : {}),
+            ...(route ? { route: clip(route, 300) } : {}),
+            status,
+            count,
+            ...(windowS >= 1 && windowS <= 3600 ? { window_s: windowS } : {}),
+            metric: { name: "http.server.requests", value: count },
+          });
+        }
+      }
+    }
+  }
+  return { events, skippedCumulative };
+}
