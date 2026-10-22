@@ -2,7 +2,8 @@ import Foundation
 
 /// Links that open the app: the email sign-in link and `DeliveryRequest.deepLink`.
 ///
-/// Accepted shapes (custom scheme for dev and the Simulator, universal links in prod):
+/// Accepted shapes (custom scheme for dev and the Simulator, universal links in prod).
+/// `<appHost>` is the web host from the build config (PAGERLESS_WEB_HOST, e.g. app.pagerless.dev):
 ///   pagerless://auth/verify?token=…        https://<appHost>/auth/verify?token=…
 ///   pagerless://problems/prb_…             https://<appHost>/problems/prb_…   (cloud/flows)
 ///   pagerless://p/prb_…?do=approve         https://<appHost>/p/prb_…?do=approve (deliver buttons)

@@ -10,8 +10,8 @@
 	<true/>
 	<key>com.apple.developer.associated-domains</key>
 	<array>
-		<string>webcredentials:$(PAGERLESS_ASSOCIATED_DOMAIN)</string>
-		<string>applinks:$(PAGERLESS_ASSOCIATED_DOMAIN)</string>
+		<string>webcredentials:$(PAGERLESS_PASSKEY_RP_ID)</string>
+		<string>applinks:$(PAGERLESS_WEB_HOST)</string>
 	</array>
 </dict>
 </plist>

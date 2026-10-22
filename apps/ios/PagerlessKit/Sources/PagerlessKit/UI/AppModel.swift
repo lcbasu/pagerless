@@ -11,7 +11,7 @@ public struct AppConfig: Sendable, Equatable {
     public var api: APIConfig
     /// WebAuthn relying party, must match the `webcredentials:` associated domain.
     public var rpId: String
-    /// Hosts whose https links open the app (universal links).
+    /// Hosts whose https links open the app (universal links): the web host from the build config.
     public var appHosts: Set<String>
     public var bundleId: String
     public var apnsSandbox: Bool
@@ -30,8 +30,13 @@ public struct AppConfig: Sendable, Equatable {
 
     public static func from(info: [String: Any], criticalEntitled: Bool) -> AppConfig {
         let base = (info["PLAPIBaseURL"] as? String).flatMap(URL.init(string:)) ?? APIConfig.local.baseURL
-        let hosts = (info["PLAppHosts"] as? String ?? "")
-            .split(separator: " ").map { $0.lowercased() }
+        // PLWebHost (from PAGERLESS_WEB_HOST) is the web app's host: sign-in emails and alert links
+        // point there. PLAppHosts is the older space-separated list, still honoured if present.
+        let hosts = [info["PLWebHost"] as? String, info["PLAppHosts"] as? String]
+            .compactMap { $0 }
+            .flatMap { $0.split(separator: " ") }
+            .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+            .filter { !$0.isEmpty }
         return AppConfig(
             api: APIConfig(baseURL: base),
             rpId: info["PLPasskeyRPID"] as? String ?? "localhost",

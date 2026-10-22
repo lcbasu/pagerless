@@ -6,8 +6,8 @@
 	<string>$(PAGERLESS_API_BASE_URL)</string>
 	<key>PLPasskeyRPID</key>
 	<string>$(PAGERLESS_PASSKEY_RP_ID)</string>
-	<key>PLAppHosts</key>
-	<string>$(PAGERLESS_APP_HOSTS)</string>
+	<key>PLWebHost</key>
+	<string>$(PAGERLESS_WEB_HOST)</string>
 	<key>PLAPNSEnvironment</key>
 	<string>$(PAGERLESS_APNS_ENV)</string>
 	<key>CFBundleURLTypes</key>

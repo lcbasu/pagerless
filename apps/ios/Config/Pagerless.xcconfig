@@ -8,11 +8,15 @@ PAGERLESS_DEVELOPMENT_TEAM =
 // localhost:8787 is cloud/api under `wrangler dev`, reachable from the Simulator.
 PAGERLESS_API_BASE_URL = http:/$()/localhost:8787
 
-// WebAuthn relying party id; must match the `webcredentials:` associated domain below and the
-// api's RP id. Placeholder until the production domain is final (D-9: name is a codename).
+// WebAuthn relying party id; the entitlements' `webcredentials:` domain and the api's RP id.
+// Placeholder until the production domain is final (D-9: name is a codename).
 PAGERLESS_PASSKEY_RP_ID = pagerless.dev
-PAGERLESS_APP_HOSTS = app.pagerless.dev pagerless.dev
-PAGERLESS_ASSOCIATED_DOMAIN = pagerless.dev
+
+// Host of the web app (the api's webOrigin). Sign-in emails link to
+// https://<web host>/auth/verify?token=… and alerts to https://<web host>/p/prb_…; the app opens
+// those as universal links (`applinks:` entitlement) and accepts https links only from this host.
+// Local dev keeps the custom scheme: pagerless://auth/verify?token=….
+PAGERLESS_WEB_HOST = app.pagerless.dev
 
 // "development" (sandbox APNs) or "production".
 PAGERLESS_APNS_ENV = development
