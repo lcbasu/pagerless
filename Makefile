@@ -1,4 +1,4 @@
-.PHONY: install dev test typecheck lint fmt e2e drill ci hooks deploy-prod-plan deploy-prod
+.PHONY: install dev test typecheck lint fmt e2e drill ci hooks deploy-prod prod-secrets
 
 install:
 	pnpm install
@@ -35,11 +35,12 @@ ci: lint typecheck test
 hooks:
 	git config core.hooksPath scripts/git-hooks
 
-## Deploy (P-2): Terraform + wrangler, all from code. Inputs in infra/.env.prod (template infra/prod.env.example).
-## 1) make deploy-prod-plan   review the Terraform plan   2) make deploy-prod   apply it, deploy, smoke-test
-## WATCHDOG=1 make deploy-prod also deploys the watchdog (needs CANARY_INGEST_KEY).
-deploy-prod-plan:
-	node infra/scripts/deploy.mjs prod plan
-
+## Deploy (P-2b): your own `wrangler login`, no API token or secrets file. Settings in infra/prod.json.
+## make deploy-prod: create what's missing, deploy every Worker + web, smoke-test. Rerunnable.
+## make prod-secrets: run in your own terminal; wrangler asks for each third-party key (hidden).
+## WATCHDOG=1 on either also covers the watchdog.
 deploy-prod:
-	node infra/scripts/deploy.mjs prod apply
+	node infra/scripts/deploy.mjs prod
+
+prod-secrets:
+	node infra/scripts/secrets.mjs prod

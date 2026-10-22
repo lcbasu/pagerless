@@ -1,202 +1,168 @@
 #!/usr/bin/env node
-// Deploys Pagerless to a Cloudflare environment, end to end, from code (P-2: Terraform + wrangler).
+// Deploys Pagerless to Cloudflare with the operator's own `wrangler login` (P-2b): no API token, no
+// Terraform state credentials, no secrets file. Safe to rerun: it creates what is missing and
+// redeploys the rest.
 //
-//   make deploy-prod-plan     terraform plan for prod; prints what would change, saves the plan
-//   make deploy-prod          applies that saved plan, then deploys every Worker, secrets and the web
-//                             app, then smoke-tests the public origin
-//   make deploy-prod WATCHDOG=1   also deploys the watchdog (needs CANARY_INGEST_KEY, see README)
-//
-// Inputs: infra/.env.<env> (git-ignored; template infra/<env>.env.example). Values are passed to child
-// processes through the environment or a 0600 temp file that is deleted at once; nothing is printed.
+//   make deploy-prod             create pl-prod-* resources if missing, deploy every Worker and the
+//                                web app, generate platform secrets once, smoke-test the public origin
+//   make prod-secrets            (in your own terminal) type the third-party keys into wrangler prompts
+//   WATCHDOG=1 make deploy-prod  also deploy the watchdog (needs its secrets; see README)
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { deployPlan, PACKAGE_DIR, parseJsonc, renderConfig, secretsFor } from "./render.mjs";
+import { deployPlan, namesFor, PACKAGE_DIR, parseJsonc, renderConfig, SECRETS } from "./render.mjs";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "../../..");
-const INFRA = join(ROOT, "infra");
-const [envName, mode = "apply"] = process.argv.slice(2);
+const envName = process.argv[2] ?? "prod";
+const cfg = JSON.parse(readFileSync(join(ROOT, "infra", `${envName}.json`), "utf8"));
 const withWatchdog = process.env.WATCHDOG === "1";
-const tfEnv = envName === "prod" || envName === "staging" ? envName : fail("usage: deploy.mjs <prod|staging> <plan|apply>");
-const PLAN_FILE = join(INFRA, "envs", tfEnv, `${tfEnv}.tfplan`);
+const names = namesFor(cfg.env);
+const prefix = `pl-${cfg.env}`;
 
 function fail(msg) {
   console.error(`\n✗ ${msg}`);
   process.exit(1);
 }
 const step = (msg) => console.log(`\n▸ ${msg}`);
+const wenv = { ...process.env, CLOUDFLARE_ACCOUNT_ID: cfg.accountId };
+delete wenv.CLOUDFLARE_API_TOKEN; // always the operator's own wrangler login
 
-// ---------------------------------------------------------------- inputs
-
-function readEnvFile(path) {
-  if (!existsSync(path)) fail(`${path} is missing. Copy infra/${tfEnv}.env.example to it and fill it in.`);
-  const out = {};
-  for (const raw of readFileSync(path, "utf8").split("\n")) {
-    const line = raw.trim();
-    if (!line || line.startsWith("#")) continue;
-    const eq = line.indexOf("=");
-    if (eq < 0) continue;
-    out[line.slice(0, eq).trim()] = line.slice(eq + 1).trim().replace(/^"(.*)"$/, "$1");
-  }
-  return out;
-}
-
-const inputs = readEnvFile(join(INFRA, `.env.${tfEnv}`));
-for (const k of ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"]) if (!inputs[k]) fail(`${k} is empty in infra/.env.${tfEnv}`);
-const accountId = inputs.CLOUDFLARE_ACCOUNT_ID;
-const missing = ["ANTHROPIC_API_KEY", "RESEND_API_KEY", "APNS_KEY_ID", "APNS_TEAM_ID", "APNS_PRIVATE_KEY_FILE"].filter((k) => !inputs[k]);
-if (missing.length) console.warn(`! Not set, so those features stay off until they are: ${missing.join(", ")}`);
-
-// ---------------------------------------------------------------- terraform
-
-const tfBaseEnv = {
-  ...process.env,
-  CLOUDFLARE_API_TOKEN: inputs.CLOUDFLARE_API_TOKEN,
-  CLOUDFLARE_ACCOUNT_ID: accountId,
-  TF_VAR_account_id: accountId,
-  TF_IN_AUTOMATION: "1",
-  // No custom domain yet (task 12): the environment is reachable on workers.dev.
-  TF_VAR_workers_dev_enabled: "true",
-};
-
-function tf(dir, args, env = tfBaseEnv, opts = {}) {
-  const r = spawnSync("terraform", [`-chdir=${dir}`, ...args], { env, stdio: opts.capture ? ["ignore", "pipe", "inherit"] : "inherit", encoding: "utf8" });
-  if (r.status !== 0) fail(`terraform ${args[0]} in ${dir} failed`);
-  return r.stdout;
-}
-const tfOutputs = (dir, env) => JSON.parse(tf(dir, ["output", "-json"], env, { capture: true }));
-
-function stateEnv() {
-  const boot = join(INFRA, "bootstrap");
-  if (!existsSync(join(boot, "terraform.tfstate"))) {
-    step("Bootstrap: Terraform state buckets and their scoped credentials (once per account)");
-    tf(boot, ["init", "-input=false"]);
-    tf(boot, ["apply", "-input=false", "-auto-approve"]);
-    console.log("  Keep infra/bootstrap/terraform.tfstate in your password manager: it holds the state credentials.");
-  }
-  const o = tfOutputs(boot);
-  const id = o.state_access_key_id?.value?.[tfEnv];
-  const secret = o.state_secret_access_key?.value?.[tfEnv];
-  if (!id || !secret) fail("bootstrap outputs have no state credential for this environment");
-  return { ...tfBaseEnv, AWS_ACCESS_KEY_ID: id, AWS_SECRET_ACCESS_KEY: secret };
-}
-
-const envDir = join(INFRA, "envs", tfEnv);
-
-if (mode === "plan") {
-  const env = stateEnv();
-  step(`terraform plan (${tfEnv})`);
-  tf(envDir, ["init", "-input=false", "-reconfigure", `-backend-config=endpoint=https://${accountId}.r2.cloudflarestorage.com`], env);
-  tf(envDir, ["plan", "-input=false", `-out=${tfEnv}.tfplan`], env);
-  console.log(`\nReview the plan above, then: make deploy-${tfEnv}`);
-  process.exit(0);
-}
-
-if (mode !== "apply") fail(`unknown mode ${mode}`);
-const env = stateEnv();
-if (existsSync(PLAN_FILE)) {
-  step(`terraform apply (the reviewed plan ${tfEnv}.tfplan)`);
-  tf(envDir, ["init", "-input=false", "-reconfigure", `-backend-config=endpoint=https://${accountId}.r2.cloudflarestorage.com`], env);
-  tf(envDir, ["apply", "-input=false", `${tfEnv}.tfplan`], env);
-  rmSync(PLAN_FILE);
-} else {
-  step("No saved plan: infra unchanged, deploying code only (run make deploy-<env>-plan first to change infra)");
-  tf(envDir, ["init", "-input=false", "-reconfigure", `-backend-config=endpoint=https://${accountId}.r2.cloudflarestorage.com`], env);
-}
-const out = tfOutputs(envDir, env);
-const deployToken = out.deploy_token?.value ?? fail("terraform output deploy_token is empty");
-const generated = out.platform_secrets?.value ?? fail("terraform output platform_secrets is empty");
-
-// ---------------------------------------------------------------- workers.dev host
-
-async function workersSubdomain() {
-  const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/subdomain`, {
-    headers: { authorization: `Bearer ${inputs.CLOUDFLARE_API_TOKEN}` },
+/** wrangler from cloud/core's install (same version everywhere); `cwd` for package-relative paths. */
+function wrangler(args, { cwd = join(ROOT, "cloud/core"), capture = false, input } = {}) {
+  const r = spawnSync("pnpm", ["exec", "wrangler", ...args], {
+    cwd,
+    env: wenv,
+    encoding: "utf8",
+    input,
+    stdio: capture || input !== undefined ? ["pipe", "pipe", "pipe"] : "inherit",
   });
-  const body = await r.json().catch(() => ({}));
-  const sub = body?.result?.subdomain;
-  if (!sub) fail("This account has no workers.dev subdomain yet. Open Workers & Pages once in the dashboard to pick one, then rerun.");
-  return sub;
+  if (r.status !== 0) {
+    if (capture) process.stderr.write(r.stderr ?? "");
+    fail(`wrangler ${args.slice(0, 3).join(" ")} failed`);
+  }
+  return r.stdout ?? "";
 }
-const sub = await workersSubdomain();
-const names = out.worker_names.value;
+
+// ---------------------------------------------------------------- who
+
+step("Checking the wrangler login");
+const who = wrangler(["whoami"], { capture: true });
+if (!who.includes(cfg.accountId)) fail(`wrangler is not logged in to account ${cfg.accountId}. Run: npx wrangler login`);
+
+// ---------------------------------------------------------------- resources (idempotent)
+
+step("Resources: KV, queues, audit bucket");
+const kvList = JSON.parse(wrangler(["kv", "namespace", "list"], { capture: true }).replace(/^[^[]*/, ""));
+let kv = kvList.find((n) => n.title === `${prefix}-keys`);
+if (!kv) {
+  wrangler(["kv", "namespace", "create", `${prefix}-keys`], { capture: true });
+  kv = JSON.parse(wrangler(["kv", "namespace", "list"], { capture: true }).replace(/^[^[]*/, "")).find((n) => n.title === `${prefix}-keys`);
+  if (!kv) fail(`KV namespace ${prefix}-keys was not created`);
+  console.log(`  + KV ${prefix}-keys`);
+} else console.log(`  = KV ${prefix}-keys`);
+
+const queues = wrangler(["queues", "list"], { capture: true });
+for (const [q, secs] of [
+  [`${prefix}-ingest-events`, cfg.ingestQueueRetentionSeconds],
+  [`${prefix}-ingest-events-dlq`, cfg.dlqRetentionSeconds],
+]) {
+  if (new RegExp(`\\s${q}\\s`).test(queues)) console.log(`  = queue ${q}`);
+  else {
+    wrangler(["queues", "create", q, "--message-retention-period-secs", String(secs)], { capture: true });
+    console.log(`  + queue ${q}`);
+  }
+}
+
+const audit = `${prefix}-audit`;
+const buckets = wrangler(["r2", "bucket", "list"], { capture: true });
+if (new RegExp(`name:\\s+${audit}\\s`).test(`${buckets}\n`)) console.log(`  = R2 ${audit}`);
+else {
+  wrangler(["r2", "bucket", "create", audit], { capture: true });
+  // Lifecycle: drop stale multipart uploads after a day; move old entries to Infrequent Access.
+  wrangler(["r2", "bucket", "lifecycle", "add", audit, "abort-stale-multipart", "", "--abort-multipart-days", "1", "-y"], { capture: true });
+  wrangler(["r2", "bucket", "lifecycle", "add", audit, "infrequent-access", "", "--ia-transition-days", String(cfg.auditIaAfterDays), "-y"], { capture: true });
+  // WORM: the hash-chained audit log can't be deleted or rewritten inside the window, by anyone.
+  wrangler(["r2", "bucket", "lock", "add", audit, "audit-worm", "", "--retention-days", String(cfg.auditLockDays), "-y"], { capture: true });
+  console.log(`  + R2 ${audit} (lifecycle; ${cfg.auditLockDays}-day lock)`);
+}
+
+// ---------------------------------------------------------------- configs
+
+const webHost = `${names.web}.${cfg.workersSubdomain}.workers.dev`;
 const ctx = {
-  env: tfEnv,
+  env: cfg.env,
   names,
-  kvKeysId: out.kv_keys_namespace_id.value,
-  ingestQueue: out.ingest_queue_name.value,
-  ingestDlq: out.ingest_dlq_name.value,
-  auditBucket: out.audit_bucket_names.value.global,
-  webHost: `${names.web}.${sub}.workers.dev`,
-  watchdogHost: `${names.watchdog}.${sub}.workers.dev`,
+  kvKeysId: kv.id,
+  ingestQueue: `${prefix}-ingest-events`,
+  ingestDlq: `${prefix}-ingest-events-dlq`,
+  auditBucket: audit,
+  webHost,
+  watchdogHost: `${names.watchdog}.${cfg.workersSubdomain}.workers.dev`,
   workersDev: true,
-  inputs,
+  inputs: { EMAIL_FROM: cfg.emailFrom, APNS_BUNDLE_ID: cfg.apnsBundleId },
 };
-
-// ---------------------------------------------------------------- build + deploy
-
-const expand = (p) => (p?.startsWith("~/") ? join(homedir(), p.slice(2)) : p);
-const apnsKey = inputs.APNS_PRIVATE_KEY_FILE && existsSync(expand(inputs.APNS_PRIVATE_KEY_FILE)) ? readFileSync(expand(inputs.APNS_PRIVATE_KEY_FILE), "utf8") : "";
-if (inputs.APNS_PRIVATE_KEY_FILE && !apnsKey) fail(`APNS_PRIVATE_KEY_FILE ${inputs.APNS_PRIVATE_KEY_FILE} does not exist`);
-if (withWatchdog && !inputs.CANARY_INGEST_KEY) fail("WATCHDOG=1 needs CANARY_INGEST_KEY in the env file (see infra/README.html, Watchdog)");
-
-const wranglerEnv = { ...process.env, CLOUDFLARE_API_TOKEN: deployToken, CLOUDFLARE_ACCOUNT_ID: accountId };
-
-function wrangler(svc, args) {
-  const cwd = join(ROOT, PACKAGE_DIR[svc]);
-  const r = spawnSync("pnpm", ["exec", "wrangler", ...args], { cwd, env: wranglerEnv, stdio: "inherit" });
-  if (r.status !== 0) fail(`wrangler ${args[0]} for ${svc} failed`);
-}
 
 function writeConfig(svc, opts) {
   const dir = join(ROOT, PACKAGE_DIR[svc]);
   const base = parseJsonc(readFileSync(join(dir, "wrangler.jsonc"), "utf8"));
-  const cfg = renderConfig(svc, base, ctx, opts);
-  const file = `wrangler.${tfEnv}.generated.json`;
-  writeFileSync(join(dir, file), `${JSON.stringify(cfg, null, 2)}\n`);
+  const file = `wrangler.${cfg.env}.generated.json`;
+  writeFileSync(join(dir, file), `${JSON.stringify(renderConfig(svc, base, ctx, opts), null, 2)}\n`);
   return file;
 }
 
-function putSecrets(svc, file) {
-  const s = secretsFor(svc, generated, inputs, apnsKey);
-  if (Object.keys(s).length === 0) return;
+// ---------------------------------------------------------------- generated secrets
+
+const secretNames = (worker) => JSON.parse(wrangler(["secret", "list", "--name", worker, "--format", "json"], { capture: true }) || "[]").map((s) => s.name);
+
+/** Keychain backup: the master key must outlive any Worker; losing it orphans every customer secret. */
+function keychainSave(account, value) {
+  spawnSync("security", ["add-generic-password", "-U", "-s", `pagerless-${cfg.env}`, "-a", account, "-w", value], { stdio: "ignore" });
+}
+
+function ensureGenerated(svc) {
+  const want = (SECRETS[svc] ?? []).filter((s) => s.by === "generated");
+  if (want.length === 0) return;
+  const have = new Set(secretNames(names[svc]));
+  const fresh = {};
+  for (const s of want) if (!have.has(s.name)) fresh[s.name] = randomBytes(s.bytes).toString(s.name === "SECRETS_MASTER_KEY" ? "base64" : "base64url");
+  if (Object.keys(fresh).length === 0) return console.log(`  = generated secrets on ${names[svc]}`);
   const dir = mkdtempSync(join(tmpdir(), "pl-secrets-"));
-  const path = join(dir, "secrets.json");
   try {
-    writeFileSync(path, JSON.stringify(s), { mode: 0o600 });
-    wrangler(svc, ["secret", "bulk", path, "-c", file]);
+    writeFileSync(join(dir, "s.json"), JSON.stringify(fresh), { mode: 0o600 });
+    wrangler(["secret", "bulk", join(dir, "s.json"), "--name", names[svc]], { capture: true });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+  for (const [k, v] of Object.entries(fresh)) keychainSave(`${names[svc]}/${k}`, v);
+  console.log(`  + ${Object.keys(fresh).join(", ")} on ${names[svc]} (backup: Keychain "pagerless-${cfg.env}")`);
 }
 
-step("Building the web app");
-execFileSync("pnpm", ["--filter", "@pagerless/web", "build"], {
-  cwd: ROOT,
-  stdio: "inherit",
-  env: { ...process.env, PAGERLESS_IOS_APP_ID: inputs.APNS_TEAM_ID ? `${inputs.APNS_TEAM_ID}.${inputs.APNS_BUNDLE_ID}` : "" },
-});
+// ---------------------------------------------------------------- build + deploy
 
-const secretsDone = new Set();
+step("Building the web app");
+execFileSync("pnpm", ["--filter", "@pagerless/web", "build"], { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] });
+
+const done = new Set();
 for (const { service, withoutServices } of deployPlan({ withWatchdog })) {
   step(`Deploying ${names[service]}${withoutServices ? " (first pass, before deliver exists)" : ""}`);
   const file = writeConfig(service, { withoutServices });
-  wrangler(service, ["deploy", "-c", file]);
-  if (!secretsDone.has(service)) {
-    putSecrets(service, file);
-    secretsDone.add(service);
+  wrangler(["deploy", "-c", file], { cwd: join(ROOT, PACKAGE_DIR[service]) });
+  if (!done.has(service)) {
+    ensureGenerated(service);
+    done.add(service);
   }
 }
 
 // ---------------------------------------------------------------- smoke test
 
-step(`Smoke test https://${ctx.webHost}`);
-async function check(path, want, label) {
-  for (let i = 0; i < 10; i++) {
-    const r = await fetch(`https://${ctx.webHost}${path}`).catch(() => null);
-    if (r && want(r)) return console.log(`  ✓ ${label}`);
+step(`Smoke test https://${webHost}`);
+async function check(path, ok, label) {
+  for (let i = 0; i < 15; i++) {
+    const r = await fetch(`https://${webHost}${path}`).catch(() => null);
+    if (r && ok(r)) return console.log(`  ✓ ${label}`);
     await new Promise((res) => setTimeout(res, 3000));
   }
   fail(`smoke test failed: ${label}`);
@@ -206,5 +172,14 @@ await check("/", (r) => r.status === 200 && (r.headers.get("content-type") ?? ""
 await check("/home", (r) => r.status === 200, "app routes fall back to the app (/home)");
 await check("/v1/me", (r) => r.status === 401, "signed-out /v1/me is refused (401)");
 
-console.log(`\n✓ Pagerless ${tfEnv} is live: https://${ctx.webHost}`);
-console.log(`  Ingest URL for apps (PAGERLESS_ENDPOINT): https://${ctx.webHost}/ingest/v1/events`);
+// ---------------------------------------------------------------- what you still have to type
+
+const todo = [];
+for (const [svc, list] of Object.entries(SECRETS)) {
+  if (svc === "watchdog" && !withWatchdog) continue;
+  const have = new Set(secretNames(names[svc]));
+  for (const s of list) if (s.by === "you" && !have.has(s.name)) todo.push(`${names[svc]} ${s.name}: ${s.note}`);
+}
+console.log(`\n✓ Pagerless ${cfg.env} is live: https://${webHost}`);
+console.log(`  Apps send to (PAGERLESS_ENDPOINT): https://${webHost}/ingest/v1/events`);
+if (todo.length) console.log(`\n  Not set yet (run \`make prod-secrets\` in your terminal):\n    ${todo.join("\n    ")}`);

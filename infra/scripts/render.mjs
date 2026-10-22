@@ -1,6 +1,6 @@
 // Turns each package's local wrangler config into the config for a deployed environment.
-// Pure: no I/O. Inputs are the package's own wrangler.jsonc (local dev values), Terraform outputs and
-// infra/.env.<env>. Names, ids and hosts come from Terraform, never typed by hand (infra/README.html).
+// Pure: no I/O. Inputs are the package's own wrangler.jsonc (local dev values), infra/<env>.json and
+// the ids wrangler reports for the resources it created. Nothing is typed by hand (infra/README.html).
 
 /** JSONC → JSON: drops // and /* *\/ comments and trailing commas, never inside strings. */
 export function parseJsonc(text) {
@@ -158,24 +158,40 @@ function dropEmpty(o) {
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== ""));
 }
 
-/**
- * Worker secrets per service: name → value. Values come from Terraform's generated platform secrets
- * and from infra/.env.<env>; an empty value is left out (that feature then fails loudly at use).
- */
-export function secretsFor(service, gen, i, apnsPrivateKey) {
-  const all = {
-    core: { SECRETS_MASTER_KEY: gen.SECRETS_MASTER_KEY, ANTHROPIC_API_KEY: i.ANTHROPIC_API_KEY },
-    deliver: { SECRET_RESEND_API_KEY_PLATFORM: i.RESEND_API_KEY, SECRET_APNS_PRIVATE_KEY_PLATFORM: apnsPrivateKey },
-    watchdog: {
-      CANARY_ACK_SECRET: gen.CANARY_ACK_SECRET,
-      OPERATOR_ACK_TOKEN: gen.OPERATOR_ACK_TOKEN,
-      TWILIO_AUTH_TOKEN: i.WATCHDOG_TWILIO_AUTH_TOKEN,
-      RESEND_API_KEY: i.RESEND_API_KEY,
-      CANARY_INGEST_KEY: i.CANARY_INGEST_KEY,
-    },
-  }[service];
-  return all ? dropEmpty(all) : {};
+/** Every Pagerless resource is pl-<env>-<thing> on the shared account (P-2). */
+export function namesFor(env) {
+  return Object.fromEntries(SERVICES.map((s) => [s, `pl-${env}-${s}`]));
 }
+
+/**
+ * Secrets each Worker needs, by who provides them. "generated": the deploy makes them once (random,
+ * backed up in the macOS Keychain). "you": typed by the operator into `make prod-secrets` prompts, so
+ * they never touch a file, this repo or a chat. `file: true` = the value is read from a file path
+ * (the APNs .p8). A missing one turns that feature off and fails loudly where it is used.
+ */
+export const SECRETS = {
+  core: [
+    { name: "SECRETS_MASTER_KEY", by: "generated", bytes: 32, note: "wraps every stored customer secret" },
+    { name: "ANTHROPIC_API_KEY", by: "you", note: "AI helper (console.anthropic.com > API keys)" },
+  ],
+  deliver: [
+    { name: "SECRET_RESEND_API_KEY_PLATFORM", by: "you", note: "email (resend.com > API keys)" },
+    { name: "APNS_KEY_ID", by: "you", note: "iPhone push: the 10-character key ID of your APNs key" },
+    { name: "APNS_TEAM_ID", by: "you", note: "iPhone push: your Apple team ID" },
+    { name: "SECRET_APNS_PRIVATE_KEY_PLATFORM", by: "you", file: true, note: "iPhone push: path to AuthKey_XXXX.p8" },
+  ],
+  watchdog: [
+    { name: "CANARY_ACK_SECRET", by: "generated", bytes: 36 },
+    { name: "OPERATOR_ACK_TOKEN", by: "generated", bytes: 36 },
+    { name: "CANARY_INGEST_KEY", by: "you", note: "the canary project's ingest key" },
+    { name: "TWILIO_ACCOUNT_SID", by: "you", note: "your Twilio account SID" },
+    { name: "TWILIO_AUTH_TOKEN", by: "you", note: "your Twilio auth token" },
+    { name: "TWILIO_FROM", by: "you", note: "your Twilio number, +E.164" },
+    { name: "ONCALL_PHONE", by: "you", note: "your phone, +E.164" },
+    { name: "ONCALL_EMAIL", by: "you", note: "your email" },
+    { name: "RESEND_API_KEY", by: "you", note: "same Resend key as deliver" },
+  ],
+};
 
 /**
  * Deploy passes. Core and deliver bind each other (core → DELIVER service, deliver → AccountDO in

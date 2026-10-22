@@ -43,6 +43,7 @@ D-9 correction (22 Oct 2026, after API checks): alerts on all 25 hosts on day on
 |---|------|----------|
 | P-1 | Owner | Personal accounts for now; move to a company later. Risk: Critical Alerts and app ownership tie to the Apple account. |
 | P-2 | Cloudflare | Existing shared account; every resource prefixed `pl-`, separate scoped tokens per environment, Terraform only. |
+| P-2b | Cloudflare (22 Oct 2026) | Supersedes "Terraform only" for now: prod is created and deployed by `make deploy-prod` (infra/scripts/deploy.mjs) with the operator's own `wrangler login`, so no long-lived API token, Terraform state credential or secrets file exists. Third-party keys are typed into `wrangler secret put` prompts (`make prod-secrets`); generated platform secrets are backed up in the macOS Keychain. The Terraform roots in infra/ stay for when a custom domain and scoped CI tokens are wanted. |
 | P-3 | Data | Global by default; EU customers can be pinned with Durable Object jurisdiction "eu". |
 | P-4 | Durable work | Cloudflare Workflows plus an outbox in each AccountDO. Recorded exception to the "async on Temporal" rule. |
 | P-5 | CI | Local only: `make ci` before every merge, enforced by a pre-push hook. |

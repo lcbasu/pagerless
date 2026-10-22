@@ -4,14 +4,14 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { deployPlan, PACKAGE_DIR, parseJsonc, renderConfig, SERVICES, secretsFor } from "./render.mjs";
+import { deployPlan, namesFor, PACKAGE_DIR, parseJsonc, renderConfig, SECRETS, SERVICES } from "./render.mjs";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "../../..");
 const base = (svc) => parseJsonc(readFileSync(resolve(ROOT, PACKAGE_DIR[svc], "wrangler.jsonc"), "utf8"));
 
 const ctx = {
   env: "prod",
-  names: Object.fromEntries(SERVICES.map((s) => [s, `pl-prod-${s}`])),
+  names: namesFor("prod"),
   kvKeysId: "0123456789abcdef0123456789abcdef",
   ingestQueue: "pl-prod-ingest-events",
   ingestDlq: "pl-prod-ingest-events-dlq",
@@ -67,12 +67,13 @@ test("first deploy: core goes out once without services, then again with them; w
   assert.equal(renderConfig("core", base("core"), ctx, { withoutServices: true }).services, undefined);
 });
 
-test("secrets: generated and provided values only, empty ones left out", () => {
-  const gen = { SECRETS_MASTER_KEY: "m", CANARY_ACK_SECRET: "c", OPERATOR_ACK_TOKEN: "o" };
-  assert.deepEqual(secretsFor("core", gen, { ANTHROPIC_API_KEY: "" }), { SECRETS_MASTER_KEY: "m" });
-  assert.deepEqual(secretsFor("deliver", gen, { RESEND_API_KEY: "r" }, "pem"), {
-    SECRET_RESEND_API_KEY_PLATFORM: "r",
-    SECRET_APNS_PRIVATE_KEY_PLATFORM: "pem",
-  });
-  assert.deepEqual(secretsFor("api", gen, {}), {});
+test("secrets: every one is generated or typed by the operator, and none is also a plain var", () => {
+  for (const [svc, list] of Object.entries(SECRETS)) {
+    const vars = renderConfig(svc, base(svc), { ...ctx, inputs: {} }).vars ?? {};
+    for (const s of list) {
+      assert.ok(s.by === "generated" || s.by === "you", `${svc}.${s.name}`);
+      assert.ok(!(s.name in vars), `${svc}.${s.name} would clash with a var of the same name`);
+    }
+  }
+  assert.ok(SECRETS.core.some((s) => s.name === "SECRETS_MASTER_KEY" && s.by === "generated" && s.bytes === 32));
 });

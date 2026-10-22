@@ -11,8 +11,3 @@ output "deploy_token" {
   value     = module.pagerless.deploy_token
   sensitive = true
 }
-
-output "platform_secrets" {
-  value     = module.pagerless.platform_secrets
-  sensitive = true
-}
