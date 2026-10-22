@@ -34,3 +34,16 @@ threshold, payments failing.
 | D-7 | Helper AI | Claude Opus 5.5, effort tuned per step; Jev stays the cheap first filter. |
 | D-8 | Free AI | Free plan includes a monthly helper allowance; after it, the helper pauses to "tell me". Size open. |
 | D-9 | Hosts | Top 25 hosts on launch day; list and API checks in docs/artifacts/pagerless.html#hosts. |
+
+D-9 correction (22 Oct 2026, after API checks): alerts on all 25 hosts on day one; built-in fixes at each host's verified level. Lovable, Replit and Bolt have no undo/restart API (guided fix + agent hand-off). Deno Deploy is shutting down (~Apr 2027) and is replaced by Hugging Face Spaces.
+
+## Prod (answered 22 October 2026)
+
+| # | Area | Decision |
+|---|------|----------|
+| P-1 | Owner | Personal accounts for now; move to a company later. Risk: Critical Alerts and app ownership tie to the Apple account. |
+| P-2 | Cloudflare | Existing shared account; every resource prefixed `pl-`, separate scoped tokens per environment, Terraform only. |
+| P-3 | Data | Global by default; EU customers can be pinned with Durable Object jurisdiction "eu". |
+| P-4 | Durable work | Cloudflare Workflows plus an outbox in each AccountDO. Recorded exception to the "async on Temporal" rule. |
+| P-5 | CI | Open. Recommended: GitHub-hosted Actions with a $0 spending limit. |
+| P-6 | Email | Open. Recommended: Amazon SES. |

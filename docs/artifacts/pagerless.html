@@ -319,9 +319,9 @@ details.appendix>summary .small{display:block;font-family:var(--sans);font-size:
 <div class="wrap">
 
 <header>
-  <div class="kicker">Pagerless (codename) · version 8 · 22 October 2026</div>
+  <div class="kicker">Pagerless (codename) · version 9 · 22 October 2026</div>
   <h1>The human loop for <mark>software that agents run</mark></h1>
-  <p class="lede">Add one package. Agents watch and fix your app; Pagerless pulls in a human only when it truly needs one, and makes that moment take seconds.</p>
+  <p class="lede">Add one package. Agents watch and fix your app; Pagerless pulls in a human only when it truly needs one, and makes that moment take seconds. Version 9 is execution-ready: build, local end to end, milestones, prod.</p>
   <nav class="toc2">
     <a href="#today">Today</a>
     <a href="#idea">The idea</a>
@@ -332,6 +332,10 @@ details.appendix>summary .small{display:block;font-family:var(--sans);font-size:
     <a href="#scale">Scale</a>
     <a href="#decisions">Decisions</a>
     <a href="#hosts">Launch hosts</a>
+    <a href="#build">Build</a>
+    <a href="#local">Local</a>
+    <a href="#milestones">Milestones</a>
+    <a href="#prod">Prod</a>
     <a href="#tasks">Tasks</a>
     <a href="#risks">Risks</a>
     <a href="#evidence">Evidence</a>
@@ -791,42 +795,188 @@ flowchart LR
     <tr class="new"><td class="w-id">D-7</td><td>What powers the built-in helper?</td><td>Claude Opus 5.5, effort per step</td><td><span class="pill p-good">Claude Opus 5.5, effort per step</span><span class="src">$4 / $20 per million input / output tokens · Claude API skill model table, cached 25 Sep 2026 · high</span></td></tr>
     <tr class="new"><td class="w-id">D-8</td><td>Who pays for helper AI on the free plan?</td><td>Monthly allowance, then "tell me"</td><td><span class="pill p-good">Monthly allowance, then "tell me"</span> <span class="small">size of allowance: open</span></td></tr>
     <tr class="new"><td class="w-id">D-9</td><td>Which hosts get built-in safe fixes at launch?</td><td>Vercel first</td><td><span class="pill p-good">Top 25 hosts, all on launch day</span> <span class="small">see Launch hosts</span></td></tr>
+    <tr class="new"><td class="w-id">D-9</td><td>Correction after verification</td><td>—</td><td><span class="pill p-warn">Alerts on all 25 day 1; built-in fixes at each host's level</span><span class="src">Lovable, Replit, Bolt have no undo/restart API; Deno Deploy shutting down, replaced by Hugging Face Spaces · see Launch hosts · high</span></td></tr>
+    <tr class="new"><td class="w-id">P-1</td><td>Who owns prod accounts?</td><td>Grovio Labs Inc.</td><td><span class="pill p-warn">Personal for now, move later</span><span class="src">Risk: Critical Alerts approval and app ownership are tied to the developer account; moving later is unverified and slow. See Risks.</span></td></tr>
+    <tr class="new"><td class="w-id">P-2</td><td>Cloudflare account layout</td><td>Separate dev/staging/prod accounts</td><td><span class="pill p-warn">Existing shared account</span><span class="src">Mitigation: pl- prefix, separate scoped tokens per environment, Terraform only.</span></td></tr>
+    <tr class="new"><td class="w-id">P-3</td><td>Where customer data lives</td><td>Global + EU option</td><td><span class="pill p-good">Global + EU jurisdiction option</span></td></tr>
+    <tr class="new"><td class="w-id">P-4</td><td>Durable work engine</td><td>Workflows + outbox</td><td><span class="pill p-good">Cloudflare Workflows + outbox in AccountDO</span><span class="src">Recorded exception to the "async on Temporal" rule: same model, same platform.</span></td></tr>
+    <tr><td class="w-id">P-5</td><td>Where does CI run? (remote CodeBuild CI was torn down on 15 Oct)</td><td>GitHub-hosted Actions within free minutes, spending limit $0 · rebuild devtools CodeBuild on credits · local only</td><td><span class="pill p-good">GitHub-hosted, $0 limit</span> <span class="small">needs your decision</span></td></tr>
+    <tr><td class="w-id">P-6</td><td>Email provider for sign-in links and digests</td><td>Amazon SES (already used for the sentinel digest) · Resend · Cloudflare email</td><td><span class="pill p-good">SES</span> <span class="small">needs your decision</span></td></tr>
   </table></div>
 </section>
 
 <section id="hosts">
-  <h2>Launch hosts (D-9)</h2>
-  <p class="small">Candidate list, not yet ranked by data. Alerts work on every host from day one (package or OpenTelemetry). Built-in fixes need each host's API; every cell is unverified until task 14 checks it.</p>
+  <h2>Launch hosts (D-9), verified</h2>
+  <p class="small">Checked against each host's official API docs on 22 Oct 2026. Alerts work on all 25 from day one (package or OpenTelemetry). Built-in fixes depend on the host's API.</p>
   <div class="tbl"><table>
-    <tr><th>#</th><th>Host</th><th>Kind</th><th>Undo update</th><th>Restart</th><th>Add capacity</th></tr>
-    <tr><td class="w-id">1</td><td>Vercel</td><td>Frontend + functions</td><td>verify</td><td>n/a</td><td>verify</td></tr>
-    <tr><td class="w-id">2</td><td>Netlify</td><td>Frontend + functions</td><td>verify</td><td>n/a</td><td>n/a</td></tr>
-    <tr><td class="w-id">3</td><td>Cloudflare Workers / Pages</td><td>Edge</td><td>verify</td><td>n/a</td><td>n/a</td></tr>
-    <tr><td class="w-id">4</td><td>Railway</td><td>App platform</td><td>verify</td><td>verify</td><td>verify</td></tr>
-    <tr><td class="w-id">5</td><td>Render</td><td>App platform</td><td>verify</td><td>verify</td><td>verify</td></tr>
-    <tr><td class="w-id">6</td><td>Fly.io</td><td>App platform</td><td>verify</td><td>verify</td><td>verify</td></tr>
-    <tr><td class="w-id">7</td><td>Heroku</td><td>App platform</td><td>verify</td><td>verify</td><td>verify</td></tr>
-    <tr><td class="w-id">8</td><td>Supabase</td><td>Database + functions</td><td>verify</td><td>verify</td><td>verify</td></tr>
-    <tr><td class="w-id">9</td><td>Firebase</td><td>Hosting + functions</td><td>verify</td><td>n/a</td><td>n/a</td></tr>
-    <tr><td class="w-id">10</td><td>Google Cloud Run</td><td>Containers</td><td>verify</td><td>verify</td><td>verify</td></tr>
-    <tr><td class="w-id">11</td><td>AWS Amplify</td><td>Frontend + functions</td><td>verify</td><td>n/a</td><td>n/a</td></tr>
-    <tr><td class="w-id">12</td><td>AWS App Runner / ECS / Lambda</td><td>Containers, functions</td><td>verify</td><td>verify</td><td>verify</td></tr>
-    <tr><td class="w-id">13</td><td>Azure App Service / Container Apps</td><td>App platform</td><td>verify</td><td>verify</td><td>verify</td></tr>
-    <tr><td class="w-id">14</td><td>DigitalOcean App Platform</td><td>App platform</td><td>verify</td><td>verify</td><td>verify</td></tr>
-    <tr><td class="w-id">15</td><td>Replit Deployments</td><td>AI builder hosting</td><td>verify</td><td>verify</td><td>verify</td></tr>
-    <tr><td class="w-id">16</td><td>Lovable</td><td>AI builder hosting</td><td>verify</td><td>verify</td><td>n/a</td></tr>
-    <tr><td class="w-id">17</td><td>Bolt (bolt.new)</td><td>AI builder hosting</td><td>verify</td><td>verify</td><td>n/a</td></tr>
-    <tr><td class="w-id">18</td><td>Deno Deploy</td><td>Edge</td><td>verify</td><td>n/a</td><td>n/a</td></tr>
-    <tr><td class="w-id">19</td><td>Koyeb</td><td>App platform</td><td>verify</td><td>verify</td><td>verify</td></tr>
-    <tr><td class="w-id">20</td><td>Northflank</td><td>App platform</td><td>verify</td><td>verify</td><td>verify</td></tr>
-    <tr><td class="w-id">21</td><td>Coolify</td><td>Self-hosted platform</td><td>verify</td><td>verify</td><td>verify</td></tr>
-    <tr><td class="w-id">22</td><td>Convex</td><td>Backend</td><td>verify</td><td>n/a</td><td>n/a</td></tr>
-    <tr><td class="w-id">23</td><td>Appwrite Cloud</td><td>Backend</td><td>verify</td><td>verify</td><td>n/a</td></tr>
-    <tr><td class="w-id">24</td><td>Neon</td><td>Database</td><td>verify (branch restore)</td><td>verify</td><td>verify</td></tr>
-    <tr><td class="w-id">25</td><td>Expo EAS (mobile updates)</td><td>Mobile releases</td><td>verify</td><td>n/a</td><td>n/a</td></tr>
+    <tr><th>Day-1 level</th><th>What the customer gets</th><th>Hosts</th></tr>
+    <tr><td><span class="pill p-good">Full</span></td><td>Undo + restart/redeploy (+ capacity where it applies) by API</td><td>Vercel, Netlify, Cloudflare, Railway, Render, Heroku, DigitalOcean, Northflank, Neon, Google Cloud Run, AWS ECS/Lambda, Azure, Hugging Face Spaces, Appwrite, Coolify (v4.3+)</td></tr>
+    <tr><td><span class="pill p-warn">Partial</span></td><td>Some fixes by API; the rest go to their agent or a guided step</td><td>Fly.io (restart, scale; undo = redeploy old image), Supabase (restart, scale; no safe undo), Firebase (Hosting undo), AWS Amplify (re-run a good job), Koyeb (redeploy old commit, scale), Convex (pause only), Expo EAS (undo via CLI only)</td></tr>
+    <tr><td><span class="pill p-bad">Alerts + guide</span></td><td>No public API to undo or restart: we alert, diagnose and walk the human through the fix in the host's UI, or hand it to their agent</td><td>Lovable (API can publish, not roll back), Replit, Bolt (unless on their own Netlify)</td></tr>
   </table></div>
-  <p class="small">Where a host has no API for a fix, the built-in helper hands it to the customer's agent or asks the human; the alert still works.</p>
+  <details><summary>All 25, with connect method and sources</summary>
+  <div class="tbl"><table>
+    <tr><th>#</th><th>Host</th><th>Undo</th><th>Restart</th><th>Capacity</th><th>Connect</th><th>Events</th><th>Source · conf</th></tr>
+    <tr><td class="w-id">1</td><td>Vercel</td><td>yes · rollback endpoint</td><td>redeploy</td><td>n/a</td><td>OAuth integration</td><td>webhooks</td><td><span class="src">vercel.com/docs/rest-api · high</span></td></tr>
+    <tr><td class="w-id">2</td><td>Netlify</td><td>yes · deploy restore</td><td>rebuild</td><td>n/a</td><td>OAuth, no scopes</td><td>hooks</td><td><span class="src">open-api.netlify.com · high</span></td></tr>
+    <tr><td class="w-id">3</td><td>Cloudflare Workers/Pages</td><td>yes · version / rollback</td><td>n/a</td><td>n/a</td><td>OAuth (since 3 Jun 2026)</td><td>partial</td><td><span class="src">developers.cloudflare.com/api · high</span></td></tr>
+    <tr><td class="w-id">4</td><td>Railway</td><td>yes · deploymentRollback</td><td>yes</td><td>yes (one region)</td><td>OAuth with scopes</td><td>webhooks incl. Crashed</td><td><span class="src">docs.railway.com · high</span></td></tr>
+    <tr><td class="w-id">5</td><td>Render</td><td>yes</td><td>yes</td><td>yes</td><td>API key (all workspaces)</td><td>webhooks (Pro+)</td><td><span class="src">api-docs.render.com · high</span></td></tr>
+    <tr><td class="w-id">6</td><td>Fly.io</td><td>redeploy old image</td><td>per machine</td><td>yes</td><td>token only</td><td>poll</td><td><span class="src">docs.fly.io · high</span></td></tr>
+    <tr><td class="w-id">7</td><td>Heroku</td><td>yes · release rollback</td><td>yes</td><td>yes</td><td>OAuth with scopes</td><td>app webhooks</td><td><span class="src">devcenter.heroku.com · high</span></td></tr>
+    <tr><td class="w-id">8</td><td>Supabase</td><td>no safe undo</td><td>yes</td><td>yes (billed)</td><td>OAuth app</td><td>early access</td><td><span class="src">supabase.com/docs/reference/api · high</span></td></tr>
+    <tr><td class="w-id">9</td><td>Firebase</td><td>Hosting, App Hosting</td><td>new rollout</td><td>unverified</td><td>Google OAuth or IAM grant</td><td>log sink</td><td><span class="src">firebase.google.com/docs · high/low</span></td></tr>
+    <tr><td class="w-id">10</td><td>Google Cloud Run</td><td>yes · traffic to old revision</td><td>new revision</td><td>yes</td><td>Google OAuth or IAM grant</td><td>log sink</td><td><span class="src">cloud.google.com/run/docs · high</span></td></tr>
+    <tr><td class="w-id">11</td><td>AWS Amplify</td><td>re-run good job</td><td>n/a</td><td>n/a</td><td>IAM role + ExternalId</td><td>EventBridge</td><td><span class="src">docs.aws.amazon.com/amplify · moderate</span></td></tr>
+    <tr><td class="w-id">12</td><td>AWS ECS / Lambda</td><td>old task def / alias</td><td>force deploy</td><td>yes</td><td>IAM role + ExternalId</td><td>EventBridge</td><td><span class="src">docs.aws.amazon.com · high</span></td></tr>
+    <tr><td class="w-id">13</td><td>Azure App Service / Container Apps</td><td>slot swap / revision</td><td>yes</td><td>yes</td><td>Entra app + RBAC</td><td>Event Grid</td><td><span class="src">learn.microsoft.com · moderate</span></td></tr>
+    <tr><td class="w-id">14</td><td>DigitalOcean App Platform</td><td>yes · rollback</td><td>yes</td><td>yes</td><td>OAuth with scopes</td><td>poll</td><td><span class="src">docs.digitalocean.com · high</span></td></tr>
+    <tr><td class="w-id">15</td><td>Replit</td><td>no API</td><td>no API</td><td>no API</td><td>none</td><td>none</td><td><span class="src">docs.replit.com · moderate</span></td></tr>
+    <tr><td class="w-id">16</td><td>Lovable</td><td>no (publish only)</td><td>n/a</td><td>n/a</td><td>OAuth (Business+)</td><td>poll</td><td><span class="src">docs.lovable.dev/api-reference · high</span></td></tr>
+    <tr><td class="w-id">17</td><td>Bolt</td><td>no API</td><td>no API</td><td>n/a</td><td>none</td><td>none</td><td><span class="src">support.bolt.new · moderate</span></td></tr>
+    <tr class="new"><td class="w-id">18</td><td>Hugging Face Spaces <span class="small">replaces Deno Deploy (shutting down ~Apr 2027)</span></td><td>git revert</td><td>yes</td><td>hardware</td><td>OAuth with scopes</td><td>webhooks</td><td><span class="src">huggingface.co/docs · high; deno.com/blog/cloudflare</span></td></tr>
+    <tr><td class="w-id">19</td><td>Koyeb <span class="small">being acquired by Mistral</span></td><td>redeploy old commit</td><td>redeploy</td><td>yes</td><td>token only</td><td>poll</td><td><span class="src">koyeb OpenAPI · moderate</span></td></tr>
+    <tr><td class="w-id">20</td><td>Northflank</td><td>yes</td><td>yes</td><td>yes</td><td>API token (RBAC)</td><td>webhooks incl. crash</td><td><span class="src">northflank.com/docs · high</span></td></tr>
+    <tr><td class="w-id">21</td><td>Coolify</td><td>yes (v4.3+)</td><td>yes</td><td>no</td><td>team token</td><td>webhooks</td><td><span class="src">coolify.io/docs · high</span></td></tr>
+    <tr><td class="w-id">22</td><td>Convex</td><td>no</td><td>pause only</td><td>n/a</td><td>OAuth</td><td>log streams</td><td><span class="src">docs.convex.dev · high</span></td></tr>
+    <tr><td class="w-id">23</td><td>Appwrite Cloud</td><td>yes · set active deployment</td><td>redeploy</td><td>yes</td><td>OAuth connect / API key</td><td>webhooks</td><td><span class="src">appwrite.io/docs · moderate</span></td></tr>
+    <tr><td class="w-id">24</td><td>Neon</td><td>yes · branch restore</td><td>yes</td><td>yes</td><td>API key (OAuth partner-only)</td><td>poll</td><td><span class="src">neon.com/api_spec · high</span></td></tr>
+    <tr><td class="w-id">25</td><td>Expo EAS Update</td><td>CLI republish</td><td>n/a</td><td>n/a</td><td>token</td><td>build/submit only</td><td><span class="src">docs.expo.dev · high</span></td></tr>
+  </table></div>
+  </details>
+  <p class="small">Only Heroku offers undo, restart and capacity all through scoped OAuth. Most others need a pasted token or a cloud role, so "Connect" has three flows: OAuth, token, cloud role (AWS/GCP/Azure).</p>
 </section>
+
+<section id="build">
+  <h2>What we build</h2>
+  <div class="tbl"><table>
+    <tr><th>Path</th><th>What</th><th>Runs on</th></tr>
+    <tr><td><code>cloud/ingest</code></td><td>OTLP/JSON + event API, write-only keys, idempotency, rate limits → Queue</td><td>Worker</td></tr>
+    <tr><td><code>cloud/core</code></td><td>Queue consumer; <b>AccountDO</b> per customer (SQLite): patterns, problems, actions, rules, outbox, audit chain</td><td>Worker + Durable Objects</td></tr>
+    <tr><td><code>cloud/flows</code></td><td>Workflows: <b>Escalate</b> (push → call → backup), <b>Fix</b> (plan → policy → approve → act → verify), <b>Digest</b></td><td>Workflows</td></tr>
+    <tr><td><code>cloud/api</code></td><td>REST, MCP server (<code>agents</code> + <code>@modelcontextprotocol/server</code>), auth (email link, Google/GitHub, passkeys), signed outbound webhooks</td><td>Worker</td></tr>
+    <tr><td><code>cloud/deliver</code></td><td>Channel adapters: APNs, FCM, Slack, Telegram, email, webhook, customer's Twilio</td><td>Worker</td></tr>
+    <tr><td><code>cloud/decide</code></td><td>Floor rules, baselines, Jev, Claude Opus 5.5 helper, allowance metering</td><td>library in core</td></tr>
+    <tr><td><code>cloud/connectors</code></td><td>One interface (<code>undo · restart · scale · events</code>), one adapter per host</td><td>library</td></tr>
+    <tr><td><code>cloud/watchdog</code></td><td>Canary every minute; calls on-call via Twilio if undelivered in 60 s</td><td>Worker, other region (D-5)</td></tr>
+    <tr><td><code>packages/schema</code></td><td>Event, problem, action, policy types (zod); shared by everything</td><td>library</td></tr>
+    <tr><td><code>sdk/js</code> · <code>sdk/go</code></td><td><code>pagerless/auto</code>: group, scrub, heartbeat; Node, Vercel Edge, Workers</td><td>customer app</td></tr>
+    <tr><td><code>apps/web</code></td><td>Marketing + dashboard (the 12 mock screens)</td><td>Workers Static Assets</td></tr>
+    <tr><td><code>apps/ios</code> · <code>apps/android</code></td><td>Swift / Kotlin: alerts, passkey approve, timeline</td><td>phones</td></tr>
+    <tr><td><code>dev/</code></td><td>Maya's sample shop, fake host, fake Twilio, seed data, <code>make e2e</code></td><td>local only</td></tr>
+    <tr><td><code>infra/</code></td><td>Terraform: Workers, DO, Queues, Workflows, R2, DNS, tokens; state in R2</td><td>Cloudflare</td></tr>
+  </table></div>
+  <div class="dia dia-wide"><pre class="mermaid">
+sequenceDiagram
+  participant App as Maya's shop + pagerless/auto
+  participant In as ingest
+  participant DO as AccountDO
+  participant Esc as Escalate flow
+  participant Ph as Phone / web
+  participant Fix as Fix flow
+  participant H as Host (Vercel)
+  App->>In: errors (grouped, scrubbed)
+  In->>DO: via Queue
+  DO->>DO: floor rule: payments → problem, write outbox
+  DO->>Esc: start after commit
+  DO->>Fix: start: diagnose (Jev → Claude)
+  Fix->>DO: plan: undo 3:08 update · policy = ask
+  Esc->>Ph: push (call at +5 min)
+  Ph->>DO: approve, signed with passkey
+  DO->>Fix: approved
+  Fix->>H: rollback to previous deployment
+  Fix->>App: watch error rate
+  Fix->>DO: verified → resolved, audit entry
+  DO->>Esc: stop
+  </pre></div>
+</section>
+
+<section id="local">
+  <h2>Works locally, end to end</h2>
+  <p class="small">One command brings up everything; one command plays Maya's night and checks every step. No cloud account needed except optional live AI keys.</p>
+  <div class="tbl"><table>
+    <tr><th>Piece</th><th>Local stand-in</th><th>Port</th><th>Source · conf</th></tr>
+    <tr><td>Workers, DO (SQLite + alarms), Queues, Workflows, R2</td><td><code>wrangler dev -c api -c ingest -c core -c deliver</code> (one process, service bindings)</td><td>8787</td><td><span class="src">developers.cloudflare.com/workers/development-testing/multi-workers · high</span></td></tr>
+    <tr><td>Workflow sleeps</td><td>Real time locally, so escalation steps read <code>ESCALATE_STEP_S</code> (5 s in dev, 300 s in prod)</td><td>—</td><td><span class="src">workflows/build/local-development · high</span></td></tr>
+    <tr><td>Dashboard + marketing</td><td>Vite dev server</td><td>5180</td><td>—</td></tr>
+    <tr><td>Maya's shop</td><td>Next.js app with <code>pagerless/auto</code> and a fault switch (break payments)</td><td>3100</td><td>—</td></tr>
+    <tr><td>Host (Vercel-like)</td><td><code>dev/fake-host</code>: deployments, rollback, restart, webhooks</td><td>3200</td><td>—</td></tr>
+    <tr><td>Phone calls</td><td><code>dev/fake-twilio</code>: records calls, "press 1" button. Twilio test credentials place no real call.</td><td>3300</td><td><span class="src">twilio.com/docs/iam/test-credentials · high</span></td></tr>
+    <tr><td>Email (sign-in links)</td><td>Shared Mailpit</td><td>8025</td><td>house rule</td></tr>
+    <tr><td>iOS push</td><td><code>xcrun simctl push</code> into the Simulator (time-sensitive level; critical needs a device)</td><td>—</td><td><span class="src">Xcode simctl · high / critical: unverified</span></td></tr>
+    <tr><td>Android push</td><td>FCM on an emulator with Google APIs</td><td>—</td><td><span class="src">firebase.google.com/docs/cloud-messaging · high</span></td></tr>
+    <tr><td>Passkey approval</td><td>Web dashboard with a virtual authenticator in Playwright; Touch ID by hand</td><td>—</td><td>iOS Simulator passkeys: unverified, use a device</td></tr>
+    <tr><td>Jev + Claude</td><td><code>AI=replay</code> (recorded answers, default for tests) or <code>AI=live</code> with dev keys</td><td>—</td><td>—</td></tr>
+    <tr><td>Tests</td><td><code>@cloudflare/vitest-plugin</code>: DO, alarms, Queues, Workflows with sleeps skipped</td><td>—</td><td><span class="src">workers/testing/vitest-integration · high</span></td></tr>
+  </table></div>
+  <h3>Commands</h3>
+  <ul class="ruled">
+    <li><code>make dev</code>: everything above, seeded with Maya's account.</li>
+    <li><code>make test</code>: unit + Workers integration tests.</li>
+    <li><code>make e2e</code>: Maya's night, scripted and asserted (below).</li>
+    <li><code>make drill</code>: AI down → "tell", core down → watchdog calls fake Twilio.</li>
+  </ul>
+  <h3><code>make e2e</code>: Maya's night</h3>
+  <ol class="verdict">
+    <li><span class="n">1</span><div>Seed Maya, Sam, rules "Balanced". Shop v1 live on the fake host.</div></li>
+    <li><span class="n">2</span><div>Deploy v2 with the payment bug; drive checkout traffic.</div></li>
+    <li><span class="n">3</span><div>Assert: one problem "payments" opens within 30 s; 1,000+ errors grouped into it.</div></li>
+    <li><span class="n">4</span><div>Assert: helper names deploy v2 as the cause; plan = undo; policy = ask.</div></li>
+    <li><span class="n">5</span><div>Assert: push lands (web + Simulator); call reaches fake Twilio at +5 s step.</div></li>
+    <li><span class="n">6</span><div>Approve with the virtual passkey; assert the signature is checked server-side.</div></li>
+    <li><span class="n">7</span><div>Assert: fake host rolled back to v1; error rate 0 for the verify window; problem resolved.</div></li>
+    <li><span class="n">8</span><div>Assert: audit chain verifies; weekly report shows 1 needed-you.</div></li>
+  </ol>
+</section>
+
+<section id="milestones">
+  <h2>Milestones</h2>
+  <div class="tbl"><table>
+    <tr><th>#</th><th>Milestone</th><th>Exit test</th></tr>
+    <tr><td class="w-id">M0</td><td>Foundations: monorepo, tooling, local fakes, sample shop, Terraform skeleton</td><td><code>make dev</code> starts every piece</td></tr>
+    <tr><td class="w-id">M1</td><td>Ingest + JS package + problems</td><td>Shop errors become one problem locally</td></tr>
+    <tr><td class="w-id">M2</td><td>Accounts, dashboard, channels, escalation</td><td>A problem pages web + Simulator + fake call</td></tr>
+    <tr><td class="w-id">M3</td><td>Helper, policy, passkey approval, Fix flow, audit</td><td><b><code>make e2e</code> green: works locally end to end</b></td></tr>
+    <tr><td class="w-id">M4</td><td>iOS, Android, MCP, REST, webhooks, Go package</td><td>Approve from a real phone; an agent fixes via MCP</td></tr>
+    <tr><td class="w-id">M5</td><td>Host connectors (all 25 at their day-1 level)</td><td>Contract tests per host against sandbox accounts</td></tr>
+    <tr><td class="w-id">M6</td><td>Hardening: security review, load test, chaos drills, status page</td><td>Drills pass; load test meets p99 &lt; 30 s</td></tr>
+    <tr><td class="w-id">M7</td><td>Prod + dogfood (Rivane, driffle, 2500), then launch after Neo</td><td>4 weeks with no missed problem</td></tr>
+  </table></div>
+</section>
+
+<section id="prod">
+  <h2>Where prod runs</h2>
+  <div class="dia dia-wide"><pre class="mermaid">
+flowchart LR
+  subgraph CF["Existing Cloudflare account (P-2) · Workers Paid"]
+    direction TB
+    W["Workers: pl-api · pl-ingest · pl-core · pl-deliver&lt;br/&gt;staging + prod as separate names"]
+    D[("AccountDO per customer&lt;br/&gt;global · EU jurisdiction option (P-3)")]
+    F["Workflows + Queues (P-4)"]
+    R["R2: audit log · Terraform state"]
+    S["Workers Static Assets: web"]
+    WD["pl-watchdog · other region (D-5)"]
+  end
+  APNs["Apple push"]
+  FCM["Google push"]
+  TW["Customer's Twilio"]
+  AI["Anthropic · TypeSafe Jev"]
+  M["Email provider (P-6)"]
+  W --> D --> F
+  F --> APNs & FCM & TW & AI & M
+  WD -.-> W
+  </pre></div>
+  <div class="tbl"><table>
+    <tr><th>Item</th><th>Setup</th><th>Cost · source</th></tr>
+    <tr><td>Cloudflare</td><td>Existing account; every resource prefixed <code>pl-</code>; separate API tokens scoped to <code>pl-*</code> for staging and prod; all by Terraform</td><td>Workers Paid $5/month minimum + usage<span class="src">developers.cloudflare.com/workers/platform/pricing · high</span></td></tr>
+    <tr><td>Apple Developer</td><td>Personal account for now (P-1); Critical Alerts requested by the account holder</td><td>$99/year<span class="src">developer.apple.com/programs/enroll · high</span></td></tr>
+    <tr><td>Google Play</td><td>Personal account for now</td><td>one-time fee · moderate (not re-checked)</td></tr>
+    <tr><td>Domain</td><td>Codename domain until the final name (task 12)</td><td>—</td></tr>
+    <tr><td>Data</td><td>Durable Objects created near the customer; EU customers pinned with <code>jurisdiction("eu")</code></td><td><span class="src">durable-objects/reference/data-location · high</span></td></tr>
+    <tr><td>SLA reality</td><td>Cloudflare's Workers SLA is 99.99% for Workers only; Durable Objects aren't named. Our 99.99% target rests on our own design, not their contract.</td><td><span class="src">cloudflare.com/workers-service-level-agreement · high</span></td></tr>
+  </table></div>
+</section>
+
 
 <section id="tasks">
   <h2>Task tracker</h2>
@@ -853,6 +1003,10 @@ flowchart LR
     <li><b>Jev confidently wrong on a non-floor incident.</b> Hard floor grows during dogfooding; demotions audited; calibration tracked live.</li>
     <li><b>Apple doesn't grant Critical Alerts.</b> Time-Sensitive push plus the call fallback; the call is what guarantees waking.</li>
     <li><b>Watchdog on the same Cloudflare account (D-5).</b> A Cloudflare-wide outage stops the product and its watchdog together, so nobody is called; customers are left with only their host's own alerts. Cheapest fix if this changes: a second provider for a few dollars a month.</li>
+    <li><b>Personal accounts (P-1).</b> Apple ties Critical Alerts and the app to the developer account. If moving to a company later needs a fresh Critical Alerts request or an app transfer, launch loses weeks. Unverified; cheapest fix is enrolling a company before the iOS app ships.</li>
+    <li><b>Shared Cloudflare account (P-2).</b> A token or mistake in another product can reach Pagerless prod, and the reverse. Reduced by prefixes, scoped tokens and Terraform; not removed.</li>
+    <li><b>Cloudflare-wide outages happen.</b> 18 Nov 2025 (~6 h, global) and 5 Dec 2025 (~25 min, ~28% of traffic). With D-5 and P-2, no Pagerless path survives one.<span class="src">blog.cloudflare.com/18-november-2025-outage; blog.cloudflare.com/5-december-2025-outage · high</span></li>
+    <li><b>Twilio can't be tested for free.</b> Test credentials place no call; real call + "press 1" tests need a paid number and a tunnel. Local runs use fake Twilio; one staging test per release uses a real number.</li>
     <li><b>25 hosts on day one (D-9).</b> Each connector is its own integration to build, test and keep working as host APIs change. Launch slips if any host lags; mitigated by shipping alerts for all 25 and fixes where verified.</li>
     <li><b>Durable Object home region outage.</b> Watchdog in another region pages directly; incident state rebuilt from the audit log.</li>
     <li><b>Sentry, PostHog or Better Stack ship the same loop.</b> They own SDKs already; our edge is the agent-plus-human loop and staying small. Speed matters.</li>
@@ -869,6 +1023,10 @@ flowchart LR
     <li><b>Jev latency, price, calibrated confidence</b>: moderate, vendor claims · <span class="src">typesafe.ai/blog/introducing-system-one-models-and-jev (28 Sep 2026)</span></li>
     <li><b>Pushover got Apple's Critical Alerts entitlement after a long wait</b>: high · <span class="src">blog.pushover.net/posts/2020/2/ios-critical-alerts</span></li>
     <li><b>No incumbent hands incidents to the customer's coding agent with human approval as the default</b>: moderate · pricing and feature pages reviewed 7 Oct 2026; not re-checked today</li>
+    <li><b>Host API matrix (25 hosts)</b>: high for most rows · <span class="src">official API docs per host, checked 22 Oct 2026; see Launch hosts</span></li>
+    <li><b>Workflows, Queues, DO, R2 run locally in wrangler dev; the vitest plugin tests DO, Queues, Workflows</b>: high · <span class="src">developers.cloudflare.com/workflows/build/local-development; queues/configuration/local-development; workers/testing/vitest-integration</span></li>
+    <li><b>Time-Sensitive push breaks through Focus but not the silent switch; only Critical does</b>: high · <span class="src">developer.apple.com/documentation/usernotifications/unnotificationinterruptionlevel</span></li>
+    <li><b>MCP on Workers via agents createMcpHandler; McpAgent deprecated</b>: high · <span class="src">developers.cloudflare.com/agents/model-context-protocol/transport</span></li>
     <li><b>Durable Object per tenant holds at our scale</b>: unknown · needs a load test (task 3)</li>
   </ul>
   <div class="foot">
@@ -924,49 +1082,94 @@ flowchart LR
 <script>
 (function () {
   // Task tracker data. Statuses: To do, In progress, Needs your decision, Blocked, Done, Moved.
-  var UPDATED = "22 October 2026, 10:00 IST";
+  var UPDATED = "22 October 2026, 13:00 IST";
   var STAGES = [
-    { k: "now", label: "Foundation" },
-    { k: "next", label: "Agent loop" },
-    { k: "later", label: "Launch" },
+    { k: "m0", label: "M0 Foundations" },
+    { k: "m1", label: "M1 Ingest" },
+    { k: "m2", label: "M2 Accounts + paging" },
+    { k: "m3", label: "M3 Local end to end" },
+    { k: "m4", label: "M4 Phones + agents" },
+    { k: "m5", label: "M5 Hosts" },
+    { k: "m6", label: "M6 Hardening" },
+    { k: "m7", label: "M7 Prod + launch" },
     { k: "decide", label: "Your decisions" }
   ];
   var STATUSES = ["To do", "In progress", "Needs your decision", "Blocked", "Done", "Moved"];
   var TASKS = [
-    { id: 1, s: "decide", st: "Done", size: "S", t: "Answer D-1 to D-9",
-      what: "Agent interface, approval, who acts, state store, watchdog, look, helper model, free AI, launch hosts.", why: "They shape the first code.", how: "Answered 22 Oct 2026.", done: "Recorded in docs/DECISIONS.md and this doc.", ref: "" },
-    { id: 2, s: "now", st: "To do", size: "M", t: "Ingest Workers + write-only keys",
-      what: "OTLP and JSON ingest at the edge, idempotency keys, per-project write-only keys.", why: "Everything starts here.", how: "Workers + Queues; Terraform for Cloudflare.", done: "A test event from three regions lands once, with p99 under 1 s to the queue.", ref: "" },
-    { id: 3, s: "now", st: "To do", size: "M", t: "Incident Durable Object + load test",
-      what: "Per-tenant incident state, grouping, hard-floor rules.", why: "Single writer for agent, human and timers.", how: "DO with SQLite storage; synthetic storm test.", done: "10,000 errors become 1 incident; load test numbers recorded.", ref: "" },
-    { id: 4, s: "now", st: "To do", size: "M", t: "pagerless/auto (JS/TS)",
-      what: "Thin OTel wrapper: group, scrub, heartbeat, edge runtimes.", why: "The one-line install.", how: "Node, Vercel Edge, Workers targets.", done: "Install to first event under 5 minutes on a fresh Next.js app.", ref: "" },
-    { id: 5, s: "now", st: "To do", size: "S", t: "Watchdog in a separate Cloudflare region",
-      what: "Canary every minute; calls directly via Twilio if undelivered in 60 s.", why: "Pagerless must never fail silently.", how: "Per D-5: same account, separate Worker and region.", done: "Main pipeline disabled in a drill: call arrives within 2 minutes.", ref: "" },
-    { id: 6, s: "next", st: "To do", size: "M", t: "Decide: floor, baseline, Jev, Claude",
-      what: "The decision cascade with live calibration.", why: "Cheap for most, smart for rare.", how: "Jev typed output; Claude Opus 5.5 when unsure; Haiku 4.5 fallback.", done: "Every decision logged with confidence; fallback chain tested.", ref: "" },
-    { id: 7, s: "next", st: "To do", size: "M", t: "Escalation Workflows + Slack + your Twilio",
-      what: "Push, call, backup; daily channel tests.", why: "The human loop itself.", how: "Workflows durable timers; BYO Twilio.", done: "Ignored drill = one call each; acked drill = none.", ref: "" },
-    { id: 8, s: "next", st: "To do", size: "L", t: "MCP server, policy engine, action runner",
-      what: "Agents propose; policy decides; scoped tokens act; verify after.", why: "Agents do the work, humans approve.", how: "MCP tools from frame 8; Vercel rollback first.", done: "A test agent rolls back a staging deploy only after a passkey approval.", ref: "" },
-    { id: 9, s: "next", st: "To do", size: "L", t: "iOS app (Swift): Critical Alerts + passkey approve",
-      what: "Lock-screen approve, Face ID, timeline.", why: "Approve in seconds from bed.", how: "Apply for Critical Alerts on day one.", done: "Approve from a locked, silenced phone in a drill.", ref: "" },
-    { id: 10, s: "next", st: "To do", size: "L", t: "Android app (Kotlin)",
-      what: "DND-override channel, approve.", why: "Parity with iOS.", how: "Native.", done: "Same drill as iOS passes.", ref: "" },
-    { id: 11, s: "later", st: "To do", size: "M", t: "Dogfood on Rivane, driffle, 2500",
-      what: "Run real incidents through the loop.", why: "Grow the hard floor; measure Jev.", how: "Install the package in each.", done: "Four weeks with no missed incident.", ref: "" },
-    { id: 12, s: "later", st: "To do", size: "S", t: "Final name and domain",
-      what: "Name with .com free and a clean trademark search.", why: "Pagerless .com and .ai are taken.", how: "Shortlist, check, decide.", done: "Domain registered; package name reserved.", ref: "" },
-    { id: 13, s: "later", st: "To do", size: "M", t: "Public launch after Neo is live",
-      what: "Site, status page, docs, free tier.", why: "Decision 8.", how: "Launch to solo devs and AI-built apps.", done: "First 50 external projects connected.", ref: "" }
-    ,{ id: 14, s: "next", st: "To do", size: "M", t: "Rank and verify the 25 launch hosts",
-      what: "Rank hosts by real usage among AI-built apps; check each API for undo, restart, add capacity.", why: "D-9 commits to all 25 on day one.", how: "Public usage data + each host's API docs; fill the Launch hosts table with sources.", done: "Every cell is yes / no with a source link.", ref: "" },
-    { id: 15, s: "next", st: "To do", size: "L", t: "Host connectors for all 25",
-      what: "OAuth or token connect + the fixes each host supports.", why: "Built-in safe fixes (D-3).", how: "One connector interface; contract tests per host against a sandbox account.", done: "Each connector passes undo/restart/scale tests where the host supports them.", ref: "" },
-    { id: 16, s: "next", st: "To do", size: "M", t: "Built-in helper on Claude Opus 5.5",
-      what: "Diagnosis and safe-fix planning; effort per step; free monthly allowance then 'tell me'.", why: "D-1, D-7, D-8.", how: "Prompt caching on the stable system prompt; typed outputs; metering per account.", done: "Diagnoses the sample payment outage correctly; allowance stops AI, not alerts.", ref: "" },
+    { id: 1, s: "decide", st: "Done", size: "S", t: "Answer D-1 to D-9 and P-1 to P-4",
+      what: "Agent loop, look, helper model, hosts, owner, Cloudflare layout, region, durable engine.", why: "They shape the first code.", how: "Answered 22 Oct 2026.", done: "Recorded in docs/DECISIONS.md and this doc.", ref: "Decisions" },
+    { id: 2, s: "m1", st: "To do", size: "M", t: "cloud/ingest: OTLP + event API, write-only keys",
+      what: "OTLP/HTTP JSON and a simple JSON event API; per-project write-only keys (hashed); idempotency keys; per-key rate limits; enqueue.", why: "Every signal enters here.", how: "Worker + Queue producer; zod validation from packages/schema.", done: "Duplicate events land once; 10k events/s locally without loss; bad key → 401.", ref: "Build" },
+    { id: 3, s: "m1", st: "To do", size: "M", t: "AccountDO: patterns, problems, floor rules, outbox",
+      what: "One Durable Object per customer with SQLite tables: projects, keys, patterns, problems, samples (≤5, 30 days), actions, rules, people, channels, outbox, audit.", why: "Single writer for helper, human and timers (D-4).", how: "DO + alarms for TTL cleanup; outbox drained after commit (P-4).", done: "1,000 errors → 1 problem; floor rule opens 'payments' problem; load test numbers recorded (unknown until run).", ref: "Build" },
+    { id: 4, s: "m1", st: "To do", size: "M", t: "sdk/js: pagerless + pagerless/auto",
+      what: "Group and count in-process, scrub secrets/PII, heartbeat, deploy marker; Node, Vercel Edge, Workers.", why: "The one-line install.", how: "Thin wrapper; OTLP/HTTP JSON export (Workers lacks protobuf OTLP).", done: "Fresh Next.js app: install to first event under 5 minutes; scrub tests pass.", ref: "Build" },
+    { id: 5, s: "m6", st: "To do", size: "S", t: "cloud/watchdog in another region",
+      what: "Canary every minute through the full pipeline; calls on-call via Twilio if undelivered in 60 s.", why: "Pagerless must not fail silently (D-5).", how: "Separate Worker with placement in another region; own Twilio path.", done: "Core disabled in a drill: fake/real call within 2 minutes.", ref: "Resilient" },
+    { id: 6, s: "m3", st: "To do", size: "M", t: "cloud/decide: floor, baseline, Jev, fallbacks",
+      what: "Decision cascade with live calibration log; Jev → Claude when unsure; Haiku fallback; all down → Tell.", why: "Cheap for most, smart for rare.", how: "Typed outputs; AI=replay fixtures for tests.", done: "Every decision logged with confidence; each fallback step proven by test.", ref: "Resilient" },
+    { id: 7, s: "m2", st: "To do", size: "M", t: "Escalate workflow + channels",
+      what: "Push → call at +5 min → backup at +10; stops on ack; quiet hours; daily channel tests.", why: "The human loop.", how: "Workflows with ESCALATE_STEP_S; adapters in cloud/deliver.", done: "Ignored page = one call each; acked = none; locally with fake Twilio.", ref: "Local" },
+    { id: 8, s: "m3", st: "To do", size: "L", t: "Policy engine + Fix workflow + verify",
+      what: "Agents/helper propose; policy says alone/ask/never; act through connector; verify recovery or undo the fix.", why: "Autonomy as a setting (D-3).", how: "Typed policy rules evaluated in AccountDO; Fix flow steps idempotent.", done: "Never-list actions are refused even with approval; failed verify reverts.", ref: "Build" },
+    { id: 9, s: "m4", st: "To do", size: "L", t: "iOS app (Swift)",
+      what: "Sign in, pair, alerts (Time-Sensitive now, Critical when granted), passkey approve, timeline.", why: "Approve in seconds from bed.", how: "APNs; ASAuthorization passkeys bound to the action challenge.", done: "Approve from a locked, silenced device; Simulator for everything but Critical and passkeys.", ref: "Local" },
+    { id: 10, s: "m4", st: "To do", size: "L", t: "Android app (Kotlin)",
+      what: "Same as iOS; DND-bypass channel after the user grants access.", why: "Parity.", how: "FCM; setBypassDnd with notification policy access.", done: "Same drill passes on emulator + device.", ref: "" },
+    { id: 11, s: "m7", st: "To do", size: "M", t: "Dogfood on Rivane, driffle, 2500",
+      what: "Install the package in each; real problems through the loop.", why: "Grow the hard floor; measure Jev and cost per diagnosis.", how: "Prod environment, our own accounts.", done: "Four weeks with no missed problem.", ref: "" },
+    { id: 12, s: "m7", st: "To do", size: "S", t: "Final name and domain",
+      what: "Name with .com free and a clean trademark search.", why: "pagerless.com/.ai are taken.", how: "Shortlist, check, decide.", done: "Domain registered; npm name reserved.", ref: "" },
+    { id: 13, s: "m7", st: "To do", size: "M", t: "Public launch after Neo is live",
+      what: "Marketing page, status page, docs, free tier.", why: "Decision 8.", how: "Solo devs and AI-built apps first.", done: "First 50 external projects connected.", ref: "" },
+    { id: 14, s: "m0", st: "Done", size: "M", t: "Rank and verify the 25 launch hosts",
+      what: "API check for undo, restart, capacity, connect, events.", why: "D-9.", how: "Official API docs per host.", done: "Launch hosts table filled with sources, 22 Oct 2026.", ref: "Launch hosts" },
+    { id: 15, s: "m5", st: "To do", size: "L", t: "Connectors: OAuth hosts",
+      what: "Vercel, Netlify, Cloudflare, Railway, Heroku, DigitalOcean, Hugging Face, Convex, Lovable, Appwrite.", why: "Best connect experience first.", how: "Connector interface; OAuth flows; contract tests against sandbox accounts.", done: "Each passes its supported fixes in tests.", ref: "Launch hosts" },
+    { id: 16, s: "m3", st: "To do", size: "M", t: "Built-in helper on Claude Opus 5.5",
+      what: "Diagnose (what, why, plan) and plain-words summaries; effort per step; allowance metering.", why: "D-1, D-7, D-8.", how: "Prompt caching on the stable system prompt; structured outputs; untrusted-data tagging for samples.", done: "Diagnoses Maya's payment bug; allowance pauses AI, never alerts.", ref: "Secure" },
     { id: 17, s: "decide", st: "Needs your decision", size: "S", t: "Size of the free helper allowance",
-      what: "How many AI diagnoses per month are free.", why: "D-8 left the number open.", how: "Measure cost per diagnosis during dogfood, then set it.", done: "Number on the plan page.", ref: "" }
+      what: "AI diagnoses per month on Free.", why: "D-8 left the number open.", how: "Measure cost per diagnosis in dogfood.", done: "Number on the plan page.", ref: "" },
+    { id: 18, s: "m0", st: "To do", size: "S", t: "Monorepo tooling",
+      what: "pnpm workspaces, Turborepo, TypeScript project refs, Biome, Makefile targets (dev, test, e2e, drill).", why: "Everything else builds on it.", how: "Root config; Go module for sdk/go.", done: "make test runs green on an empty skeleton.", ref: "" },
+    { id: 19, s: "m0", st: "To do", size: "M", t: "dev/: sample shop, fake host, fake Twilio, seed",
+      what: "Maya's Next.js shop with a payment-bug switch; Vercel-like fake host; fake Twilio with a 'press 1' button; seed script.", why: "Local end to end without cloud accounts.", how: "Small Node servers; shared Mailpit for email.", done: "make dev brings all up; seed creates Maya and Sam.", ref: "Local" },
+    { id: 20, s: "m0", st: "To do", size: "S", t: "packages/schema",
+      what: "Event, pattern, problem, action, policy, channel types (zod) + JSON Schema export.", why: "One contract for SDK, cloud, apps, MCP.", how: "zod; generated Swift/Kotlin types later.", done: "Used by ingest and SDK; breaking change fails CI.", ref: "" },
+    { id: 21, s: "m0", st: "To do", size: "S", t: "infra/ Terraform skeleton",
+      what: "pl- prefixed Workers, DO, Queues, Workflows, R2 buckets, DNS; state in R2; scoped tokens per environment.", why: "P-2 shared account needs strict naming and tokens.", how: "Cloudflare Terraform provider.", done: "terraform plan clean for staging.", ref: "Prod" },
+    { id: 22, s: "decide", st: "Needs your decision", size: "S", t: "P-5: where CI runs",
+      what: "GitHub-hosted Actions with $0 spending limit, or rebuild devtools CodeBuild.", why: "Remote CI was torn down 15 Oct.", how: "Pick in Decisions.", done: "make ci runs on every PR.", ref: "Decisions" },
+    { id: 23, s: "decide", st: "Needs your decision", size: "S", t: "P-6: email provider",
+      what: "SES, Resend or Cloudflare email for sign-in links and digests.", why: "Sign-in needs email.", how: "Pick in Decisions.", done: "Prod sends from the codename domain with DKIM.", ref: "Decisions" },
+    { id: 24, s: "m2", st: "To do", size: "M", t: "Accounts and sign-in",
+      what: "Email link, Google, GitHub; passkey enrolment; sessions; Maya/Sam roles.", why: "Screens 2 and 4 of the mock.", how: "cloud/api; Mailpit locally.", done: "Sign up, log in with passkey, invite Sam, locally.", ref: "Mock" },
+    { id: 25, s: "m2", st: "To do", size: "L", t: "apps/web: marketing + dashboard",
+      what: "The 12 mock screens: landing, sign-up/in, setup 1–3, home, problem, fixed, rules, apps, alerts, plan.", why: "The product people see.", how: "Vite + React on Workers Static Assets; Pager palette.", done: "Each screen works against local API with seed data.", ref: "Mock" },
+    { id: 26, s: "m2", st: "To do", size: "M", t: "Channels: Slack, Telegram, email, webhook, customer Twilio",
+      what: "Adapters with daily tests and 'broken → tell on another channel'.", why: "Decision 7.", how: "cloud/deliver.", done: "Each adapter has a contract test; fake Twilio locally.", ref: "" },
+    { id: 27, s: "m3", st: "To do", size: "M", t: "Passkey-signed approvals",
+      what: "Server issues a challenge bound to one action; client signs; server verifies before Fix proceeds.", why: "D-2.", how: "WebAuthn; web first, phones in M4.", done: "Replayed or wrong-action signature is rejected.", ref: "Secure" },
+    { id: 28, s: "m3", st: "To do", size: "S", t: "Audit chain",
+      what: "Hash-chained entries for every decision, approval, action; nightly copy to R2.", why: "Provable history.", how: "In AccountDO; verifier tool.", done: "Tampering with one entry fails verification.", ref: "Secure" },
+    { id: 29, s: "m3", st: "To do", size: "M", t: "make e2e: Maya's night",
+      what: "Scripted run of the 8 steps in Local.", why: "The bar for 'works locally end to end'.", how: "Playwright + virtual authenticator; AI=replay.", done: "Green three runs in a row.", ref: "Local" },
+    { id: 30, s: "m4", st: "To do", size: "M", t: "MCP server + REST + signed webhooks",
+      what: "Tools: problem.get, action.propose, human.ask, verify, problem.resolve.", why: "D-1: their agents plug in.", how: "agents createMcpHandler + @modelcontextprotocol/server.", done: "Claude Code fixes the sample bug via MCP after approval.", ref: "Build" },
+    { id: 31, s: "m4", st: "To do", size: "S", t: "sdk/go",
+      what: "Same features as the JS package for Go services.", why: "Your own services and Go users.", how: "OTel Go + wrapper.", done: "Sample Go service sends grouped errors.", ref: "" },
+    { id: 32, s: "m4", st: "Blocked", size: "S", t: "Apple Critical Alerts request",
+      what: "Request the entitlement from the personal account (P-1).", why: "The only way through the silent switch.", how: "Account holder submits the capability request.", done: "Entitlement granted or rejection recorded.", ref: "Risks" },
+    { id: 33, s: "m5", st: "To do", size: "L", t: "Connectors: token and cloud-role hosts",
+      what: "Render, Fly.io, Northflank, Coolify, Neon, Supabase, Koyeb, Expo; AWS (ECS/Lambda/Amplify), Google (Cloud Run/Firebase), Azure.", why: "Full and partial day-1 levels.", how: "Token paste or IAM/RBAC role flows.", done: "Each passes its supported fixes.", ref: "Launch hosts" },
+    { id: 34, s: "m5", st: "To do", size: "S", t: "Guided fixes for Lovable, Replit, Bolt",
+      what: "Step-by-step 'do this in the host's screen' plus hand-off to their agent.", why: "No API exists.", how: "Templates in the problem page.", done: "Guide shown for each host in a drill.", ref: "Launch hosts" },
+    { id: 35, s: "m6", st: "To do", size: "M", t: "Security review",
+      what: "Threat model from Secure; tokens, scopes, injection, tenancy, audit.", why: "Agents can act on prod.", how: "Internal review + checklist.", done: "No open high findings.", ref: "Secure" },
+    { id: 36, s: "m6", st: "To do", size: "M", t: "Load test + chaos drills",
+      what: "Storms, many tenants, AI down, region down, channel revoked.", why: "Prove p99 < 30 s and 'louder, never quieter'.", how: "Scripted against staging.", done: "Targets met; drill results published.", ref: "Resilient" },
+    { id: 37, s: "m7", st: "To do", size: "M", t: "Prod deploy",
+      what: "Terraform apply for prod; APNs/FCM keys; Jev/Anthropic keys; status page.", why: "M7.", how: "Shared Cloudflare account per P-2.", done: "Canary green for 7 days.", ref: "Prod" }
   ];
   var stageLabel = {}; STAGES.forEach(function (s) { stageLabel[s.k] = s.label; });
   var fStage = null, fStatus = null, open = {};
