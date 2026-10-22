@@ -66,6 +66,7 @@ function change(repo: Repo, u: Unit): LangChange {
 
 export const flutter: Lang = {
   runtime: "flutter",
+  available: false,
   label: "Flutter",
   detect,
   change,

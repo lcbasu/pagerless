@@ -76,3 +76,21 @@ describe("connect's pull request", () => {
     expect(r).toMatchObject({ state: "committed", branch: `${BRANCH}-2`, why: expect.stringContaining("gh") });
   });
 });
+
+describe("a browser app's client key file", () => {
+  it("is committed even when .gitignore covers .env.* (proofsource dashboard), and never with a secret", async () => {
+    const g = fakeGit();
+    const start = await startBranch(g.run, ["a.ts"]);
+    if ("skip" in start) throw new Error(start.skip);
+    g.dirty.add("a.ts");
+    await commitAndOpenPr(g.run, start, {
+      editPaths: ["a.ts"],
+      secretPaths: [],
+      publicPaths: ["apps/dashboard/.env.production"],
+      title: "t",
+      body: "b",
+    });
+    const adds = g.calls.filter((c) => c.args[0] === "add").map((c) => c.args);
+    expect(adds).toContainEqual(["add", "--force", "--", "apps/dashboard/.env.production"]);
+  });
+});

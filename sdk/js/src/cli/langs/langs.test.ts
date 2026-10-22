@@ -14,6 +14,26 @@ import { addSwiftImport, swiftEntryKind, swiftStart } from "./swift.js";
 
 const OPTS = { projectSlug: "shop" };
 
+// These tests drive every language's codemod, including SDKs that aren't published yet. Set at load:
+// some suites compute their plan while being collected.
+process.env.PAGERLESS_PREVIEW_SDKS = "1";
+
+describe("SDKs that aren't published", () => {
+  it("are listed but never edited: a dependency that doesn't resolve breaks the build (proofsource Android, 0.2.1)", () => {
+    delete process.env.PAGERLESS_PREVIEW_SDKS;
+    try {
+      const repo = diskRepo(`${DEVICES}/android`);
+      const d = detect(repo, "shop");
+      expect(d.units.some((u) => u.runtime === "android")).toBe(true);
+      expect(changes(repo, d, OPTS).edits).toEqual([]);
+      const plan = buildPlan(repo, d, { caps: null, projectName: "shop", hasVercel: false, install: true });
+      expect(plan.keys.map((k) => k.target)).toEqual([{ kind: "none", why: "SDK not out yet" }]);
+    } finally {
+      process.env.PAGERLESS_PREVIEW_SDKS = "1";
+    }
+  });
+});
+
 /** Every line of `before` is still in `after`, unchanged and in order: the edit only added lines. */
 function insertOnly(before: string, after: string): boolean {
   const b = before.split("\n");

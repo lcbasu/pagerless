@@ -209,6 +209,9 @@ export async function connect(args: ConnectArgs, deps: ConnectDeps): Promise<num
           : await commitAndOpenPr(run, branch, {
               editPaths,
               secretPaths: plan.keys.flatMap((k) => (k.target.kind === "env-file" ? [k.target.path] : [])),
+              publicPaths: plan.keys.flatMap((k) =>
+                k.target.kind === "build-env" && onlyClientKeys(deps.files.read(k.target.path)) ? [k.target.path] : [],
+              ),
               title: "Connect to Pagerless",
               body: prBody(plan),
             });
@@ -236,6 +239,12 @@ export async function connect(args: ConnectArgs, deps: ConnectDeps): Promise<num
     }
     throw e;
   }
+}
+
+/** Every line is NAME=pl_pub_…: safe to commit even where .gitignore says .env.* (it ships in the app). */
+export function onlyClientKeys(text: string | null): boolean {
+  const lines = (text ?? "").split("\n").filter((l) => l.trim() !== "");
+  return lines.length > 0 && lines.every((l) => /^[A-Z][A-Z0-9_]*=pl_pub_[0-9a-f]{32}$/.test(l));
 }
 
 function lastLine(t: string): string {
@@ -337,8 +346,22 @@ async function connectHosts(
   s: ReturnType<typeof style>,
 ): Promise<void> {
   const say = (t: string) => term.out(`${t}\n`);
+  const cfResource = (u: (typeof plan.detection.units)[number]) =>
+    u.deploy.kind === "cloudflare-worker"
+      ? u.deploy.name
+      : u.deploy.kind === "cloudflare-pages"
+        ? u.deploy.project
+        : u.name;
+  // Already connected ones are done: a rerun asks only for what's missing (it asked again in 0.2.1).
+  const have = project
+    ? new Set(
+        (await api.connections(project.id).catch(() => []))
+          .filter((c) => c.hostId === "cloudflare")
+          .map((c) => c.resource),
+      )
+    : new Set<string>();
   const cf = plan.detection.units.filter(
-    (u) => u.deploy.kind === "cloudflare-worker" || u.deploy.kind === "cloudflare-pages",
+    (u) => (u.deploy.kind === "cloudflare-worker" || u.deploy.kind === "cloudflare-pages") && !have.has(cfResource(u)),
   );
   if (cf.length > 0 && project && term.interactive && !args.yes) {
     if (
@@ -351,13 +374,12 @@ async function connectHosts(
       if (pasted) {
         term.hide(pasted);
         for (const u of cf) {
-          const resource =
-            u.deploy.kind === "cloudflare-worker"
-              ? u.deploy.name
-              : u.deploy.kind === "cloudflare-pages"
-                ? u.deploy.project
-                : u.name;
-          await api.connectHost({ projectId: project.id, hostId: "cloudflare", resource, accessToken: pasted });
+          await api.connectHost({
+            projectId: project.id,
+            hostId: "cloudflare",
+            resource: cfResource(u),
+            accessToken: pasted,
+          });
         }
         say(`${s.green("✓")} Cloudflare connected for ${cf.length} service${cf.length === 1 ? "" : "s"}`);
       }

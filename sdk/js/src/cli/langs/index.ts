@@ -17,6 +17,11 @@ export function langOf(runtime: string): Lang | undefined {
   return LANGS.find((l) => l.runtime === runtime);
 }
 
+/** Its SDK is published (or PAGERLESS_PREVIEW_SDKS=1, for trying one before it is). */
+export function usable(lang: Lang | undefined): boolean {
+  return !!lang && (lang.available || process.env.PAGERLESS_PREVIEW_SDKS === "1");
+}
+
 export function isDevice(runtime: string): runtime is DeviceRuntime {
   return langOf(runtime) !== undefined;
 }

@@ -119,4 +119,4 @@ function change(repo: Repo, u: Unit): LangChange {
   return out;
 }
 
-export const android: Lang = { runtime: "android", label: "Android", detect, change };
+export const android: Lang = { runtime: "android", available: false, label: "Android", detect, change };

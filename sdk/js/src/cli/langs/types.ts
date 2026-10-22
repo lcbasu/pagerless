@@ -17,6 +17,11 @@ export type LangChange = {
 
 export interface Lang {
   runtime: DeviceRuntime;
+  /**
+   * False while the language's SDK isn't published: connect then lists the app but edits nothing, since
+   * a dependency that doesn't resolve breaks the build (proofsource's Android app, 0.2.1).
+   */
+  available: boolean;
   /** The "runs on" word: "Swift", "Android". */
   label: string;
   /** Every app of this kind in the repo. Pure over the repo. */
