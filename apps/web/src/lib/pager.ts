@@ -194,8 +194,7 @@ export function planPager(p: PlanInfo): PagerView {
   const people = p.people.limit === null ? `${p.people.used}` : `${p.people.used}/${p.people.limit}`;
   const apps = p.limits.apps === null ? `${p.apps}` : `${p.apps}/${p.limits.apps}`;
   const full =
-    (p.people.limit !== null && p.people.used >= p.people.limit) ||
-    (p.limits.apps !== null && p.apps >= p.limits.apps);
+    (p.people.limit !== null && p.people.used >= p.people.limit) || (p.limits.apps !== null && p.apps >= p.limits.apps);
   return view(
     `${p.plan === "free" ? "FREE" : "TEAM"} PLAN${full ? ": FULL" : ""}`,
     `${people} PEOPLE, ${apps} APPS`,

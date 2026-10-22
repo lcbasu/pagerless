@@ -1168,3 +1168,45 @@ a.quiet:hover {
 .main:focus {
   outline: none;
 }
+
+/* Screen head: pager first, then the headline, a line of facts and the one action. */
+.head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 22px;
+  align-items: center;
+  margin-bottom: 22px;
+}
+.head .pager {
+  justify-self: start;
+}
+.head .h2 {
+  margin: 0;
+}
+.head-sub {
+  margin: 4px 0 0;
+  color: var(--ink2);
+  font-size: 14px;
+}
+.head-act {
+  margin-top: 12px;
+}
+.head-act .ask {
+  margin: 0;
+}
+.facts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 13.5px;
+  color: var(--ink2);
+}
+@media (max-width: 760px) {
+  .head {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+}

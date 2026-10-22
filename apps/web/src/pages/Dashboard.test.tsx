@@ -1,6 +1,10 @@
+import type { Problem } from "@pagerless/schema";
+import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { FeedItem } from "../api";
-import { groupFeed, weekSentence } from "./Dashboard";
+import { SEED_NOW, seed } from "../mock/data";
+import { renderApp } from "../test-utils";
+import { groupFeed, outcomeLabel } from "./Dashboard";
 
 const at = (h: number, m: number) => new Date(2026, 9, 22, h, m).getTime();
 const item = (id: string, title: string, kind: FeedItem["kind"], when: number): FeedItem => ({
@@ -37,14 +41,81 @@ describe("week story (design rule 5)", () => {
     expect(days).toHaveLength(2);
     expect(days[0]?.groups).toHaveLength(2);
   });
+});
 
-  it("one sentence from the same counts as the cards", () => {
-    expect(weekSentence({ resolved: 4, fixedByHelper: 1, neededYou: 3 }, 0)).toBe(
-      "4 problems. You stepped in 3 times. Your helper handled 1 alone.",
+describe("home bugs from the live demo (22 Oct)", () => {
+  it("an open problem groups as 'needs you' even when the server says 'told'", () => {
+    const [day] = groupFeed([item("a", "Payments are failing", "told", at(9, 3))], new Set(["prb_a"]));
+    expect(day?.groups[0]?.kind).toBe("open");
+    expect(outcomeLabel("open", null)).toBe("needs you");
+    expect(outcomeLabel("fixed", false)).toBe("closed");
+    expect(outcomeLabel("fixed", true)).toBe("handled alone");
+  });
+
+  /** The outcome label on the week row for this problem title. */
+  async function outcomeOf(title: string) {
+    const link = await screen.findByRole("link", { name: title });
+    const row = link.closest("li");
+    if (!row) throw new Error(`no row for ${title}`);
+    return row.querySelector(".outcome");
+  }
+
+  it("a: an open problem that needs you says 'needs you', not 'told you'", async () => {
+    const state = seed();
+    // The server labels an open, un-acked problem "told" (cloud/api feedKind).
+    state.feed = [
+      {
+        id: "prb_payments",
+        kind: "told",
+        title: "Payments stopped working",
+        detail: "4 in 10 fail.",
+        at: SEED_NOW,
+        problemId: "prb_payments",
+      },
+      ...state.feed,
+    ];
+    renderApp("/home", { mock: { state } });
+    await screen.findByRole("button", { name: "Yes, undo it" });
+    const rows = await screen.findAllByRole("link", { name: "Payments stopped working" });
+    const row = rows.map((r) => r.closest("li")).find((li) => li?.classList.contains("story-row"));
+    await waitFor(() => expect(row?.querySelector(".outcome")).toHaveTextContent("needs you"));
+  });
+
+  it("b: the problem title on the yes/no card always opens the problem", async () => {
+    renderApp("/home");
+    await screen.findByRole("button", { name: "Yes, undo it" });
+    const card = screen.getByRole("region", { name: "Payments stopped working" });
+    expect(within(card).getByRole("link", { name: "Payments stopped working" })).toHaveAttribute(
+      "href",
+      "/problems/prb_payments",
     );
-    expect(weekSentence({ resolved: 148, fixedByHelper: 148, neededYou: 0 }, 4)).toBe(
-      "152 problems. Your helper handled 148 alone. You weren't needed once.",
-    );
-    expect(weekSentence({ resolved: 0, fixedByHelper: 0, neededYou: 0 }, 0)).toBe("Nothing happened this week.");
+  });
+
+  it("c: a problem closed by hand is not 'handled alone'; one the helper fixed is", async () => {
+    const state = seed();
+    const closed = {
+      ...(state.problems[1] as Problem),
+      id: "prb_hand",
+      title: "Checkout test problem",
+      summary: "Closed by make e2e",
+    };
+    state.problems.push(closed);
+    state.feed = [
+      {
+        id: "prb_hand",
+        kind: "fixed",
+        title: closed.title,
+        detail: "Closed by make e2e",
+        at: SEED_NOW - 60_000,
+        problemId: "prb_hand",
+      },
+      ...state.feed,
+    ];
+    renderApp("/home", { mock: { state } });
+    const hand = await outcomeOf("Checkout test problem");
+    await waitFor(() => expect(hand).toHaveTextContent("closed"));
+    expect(hand).not.toHaveTextContent("handled alone");
+    const slow = await outcomeOf("Shop got slow during a sale");
+    await waitFor(() => expect(slow).toHaveTextContent("handled alone"));
   });
 });

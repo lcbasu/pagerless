@@ -100,7 +100,10 @@ describe("pager lines per screen", () => {
   });
 
   it("alerts: all ok, a failing channel, or untested", () => {
-    expect(fits(alertsPager(s.channels, SEED_NOW))).toEqual({ lines: ["ALL CHANNELS OK", "TESTED TODAY"], tone: "green" });
+    expect(fits(alertsPager(s.channels, SEED_NOW))).toEqual({
+      lines: ["ALL CHANNELS OK", "TESTED TODAY"],
+      tone: "green",
+    });
     const email: Channel = {
       id: "chn_email",
       kind: "email",
@@ -110,7 +113,10 @@ describe("pager lines per screen", () => {
       lastTestAt: SEED_NOW,
       lastTestOk: false,
     };
-    expect(alertsPager([...s.channels, email], SEED_NOW)).toEqual({ lines: ["EMAIL FAILING", "FIX IT NOW"], tone: "red" });
+    expect(alertsPager([...s.channels, email], SEED_NOW)).toEqual({
+      lines: ["EMAIL FAILING", "FIX IT NOW"],
+      tone: "red",
+    });
     expect(alertsPager([{ ...email, lastTestAt: null, lastTestOk: null }], SEED_NOW).lines).toEqual([
       "1 CHANNEL ON",
       "NOT TESTED YET",
