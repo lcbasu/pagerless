@@ -7,6 +7,7 @@ import {
   AccountError,
   type AccountPasskeysApi,
   type AccountProblemsApi,
+  type AccountProjectNamesApi,
   type AccountSecretsApi,
   type AccountSettings,
   type AccountSettingsApi,
@@ -191,6 +192,7 @@ export class AccountDO
     AccountProblemsApi,
     AccountAlertsApi,
     AccountSettingsApi,
+    AccountProjectNamesApi,
     AccountStatusApi,
     AccountTrafficApi
 {
@@ -292,6 +294,19 @@ export class AccountDO
     });
     // ai() rebuilds its clients on next use: the resolved zone changed.
     return { timeZone: parsed.data };
+  }
+
+  /** api copies the project's name here so alerts can say which app broke ("· Maya's Shop"). */
+  async setProjectName(projectId: string, name: string): Promise<void> {
+    const id = String(projectId).trim();
+    if (!id || id.length > 64) throw new AccountError("invalid_input", "project id must be 1-64 characters");
+    const clean = plainName(name);
+    if (clean) this.setMeta(`project_name:${id}`, clean);
+    else this.sql.exec("DELETE FROM meta WHERE k = ?", `project_name:${id}`);
+  }
+
+  async projectName(projectId: string): Promise<string | null> {
+    return this.meta(`project_name:${String(projectId).trim()}`);
   }
 
   async getAlertSettings(): Promise<AlertSettings> {
@@ -2274,4 +2289,18 @@ function isPlaceholderDiagnosis(stored: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** A display name safe to put in alert copy: one line, no control characters, at most 100 characters. */
+export function plainName(name: unknown): string {
+  return Array.from(
+    String(name ?? "")
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping control characters is the point
+      .replace(/[\u0000-\u001f\u007f]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim(),
+  )
+    .slice(0, 100)
+    .join("")
+    .trim();
 }
