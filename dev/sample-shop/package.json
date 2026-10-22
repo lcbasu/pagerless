@@ -1,0 +1,24 @@
+{
+  "name": "@pagerless/sample-shop",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Maya's shop: product page and checkout whose card payments break on a buggy deploy. Instrumented with pagerless/auto.",
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "traffic": "tsx scripts/traffic.ts",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@pagerless/dev-kit": "workspace:*",
+    "@pagerless/schema": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
+  }
+}
