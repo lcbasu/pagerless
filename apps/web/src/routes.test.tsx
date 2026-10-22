@@ -49,9 +49,13 @@ describe("screens with data", () => {
     expect(screen.getByText("fixed by your helper").previousSibling).toHaveTextContent("148");
     expect(screen.getByText("Order emails stuck")).toBeInTheDocument();
     expect(screen.getByText("Nightly backup ran 12 minutes late")).toBeInTheDocument();
-    // Maya's open problem is surfaced at the top and in the sidebar badge.
-    expect(await screen.findByRole("link", { name: "Open" })).toHaveAttribute("href", "/problems/prb_payments");
+    // Design v2: the decision is on the card (no "Open" link in front of it), and the top-bar pager carries status.
+    expect(await screen.findByRole("heading", { name: "Payments stopped working" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Yes, undo it" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Problems, 1 open" })).toBeInTheDocument();
+    // The week tells a story: one summary sentence above the rows.
+    expect(screen.getByText(/problems?\./, { selector: ".story-sum" })).toBeInTheDocument();
   });
 
   it("home uses the explicit counts: fixed by your helper, needed you, and the resolved total (bug #18)", async () => {
@@ -60,7 +64,11 @@ describe("screens with data", () => {
     const state = seed();
     state.stats = { fixed: 0, told: 0, needed: 0, resolved: 4, fixedByHelper: 1, neededYou: 3 };
     renderApp("/home", { mock: { state } });
-    expect(await screen.findByText("4 problems fixed this week in all.")).toBeInTheDocument();
+    expect(
+      await screen.findByText("4 problems. You stepped in 3 times. Your helper handled 1 alone.", {
+        selector: ".story-sum",
+      }),
+    ).toBeInTheDocument();
     expect(screen.getByText("fixed by your helper").previousSibling).toHaveTextContent("1");
     expect(screen.getByText("needed you").previousSibling).toHaveTextContent("3");
   });

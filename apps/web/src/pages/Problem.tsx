@@ -145,7 +145,7 @@ function Explain({ view }: { view: ProblemView }) {
   );
 }
 
-function AskBox({ action, problemId, onDone }: { action: Action; problemId: string; onDone: () => void }) {
+export function AskBox({ action, problemId, onDone }: { action: Action; problemId: string; onDone: () => void }) {
   const { api, passkey, now } = useDeps();
   const me = useResource((a) => a.me());
   const [st, setSt] = useState<ApproveState>({ s: "idle" });

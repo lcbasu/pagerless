@@ -2,17 +2,12 @@ import type { Channel, OutcomeCounts, Problem } from "@pagerless/schema";
 import { useState } from "react";
 import { Link } from "react-router";
 import type { FeedItem, Home as HomeData, Project } from "../api";
-import { Lcd, Pager } from "../components/Lcd";
-import { ErrorNote, Loading } from "../components/Shell";
+import { Pager } from "../components/Lcd";
+import { ErrorNote, Loading, useShell } from "../components/Shell";
 import { useDeps, useResource } from "../context";
-import { clock, dayClock, greeting, homeLine, lcdDuration } from "../lib/format";
+import { clock, dayClock, greeting, homeLine, lcdDuration, shortClock } from "../lib/format";
+import { AskBox } from "./Problem";
 import { ChannelList, PeopleList } from "./Setup";
-
-const FEED_LABEL: Record<FeedItem["kind"], { text: string; cls: string }> = {
-  fixed: { text: "Fixed", cls: "st ok" },
-  told: { text: "Told you", cls: "st" },
-  needed: { text: "Needed you", cls: "st hot" },
-};
 
 /** The week's counts, with one meaning everywhere (bug #18). Older servers only send fixed/needed. */
 export function weekCounts(h: HomeData): OutcomeCounts {
@@ -29,6 +24,7 @@ export function Home() {
   const me = useResource((a) => a.me());
   const home = useResource((a) => a.home());
   const open = useResource((a) => a.problems("open"));
+  const { refreshBadge } = useShell();
 
   if (home.status === "loading") return <Loading what="Loading your week" />;
   if (home.status === "error") return <ErrorNote error={home.error} retry={home.reload} />;
@@ -36,29 +32,30 @@ export function Home() {
   const week = weekCounts(h);
   const needsYou = open.status === "ok" ? open.data : [];
   const name = me.status === "ok" ? me.data.person.name : "";
-  const allGood = needsYou.length === 0;
+  const first = needsYou[0];
 
   return (
     <>
       <title>Home · Pagerless</title>
-      {needsYou.map((p) => (
-        <div key={p.id} className="banner" role="alert">
-          <span className="st hot">Needs you</span>
-          <div>
-            <b>{p.title}</b>
-            <p className="muted">Started {clock(p.openedAt)}. Your helper has a fix ready.</p>
-          </div>
-          <Link to={`/problems/${p.id}`} className="btn hot sm">
-            Open
-          </Link>
-        </div>
-      ))}
+      {first && (
+        <NeedsYouCard
+          problem={first}
+          more={needsYou.length - 1}
+          onDone={() => {
+            open.reload();
+            home.reload();
+            refreshBadge();
+          }}
+        />
+      )}
       <div className="hello">
-        <Lcd
+        <Pager
+          size="sm"
+          tone={first ? "red" : "green"}
           lines={
-            allGood
-              ? ["ALL GOOD", `HELPER FIXED ${h.fixedToday} TODAY`]
-              : [`${needsYou.length} NEEDS YOU`, `HELPER FIXED ${h.fixedToday} TODAY`]
+            first
+              ? [`${needsYou.length} NEEDS YOU`, `HELPER FIXED ${h.fixedToday} TODAY`]
+              : ["ALL GOOD", `HELPER FIXED ${h.fixedToday} TODAY`]
           }
         />
         <div>
@@ -85,32 +82,144 @@ export function Home() {
           <span>needed you</span>
         </div>
       </section>
-      <p className="muted" style={{ margin: "8px 0 0" }}>
-        {week.resolved} {week.resolved === 1 ? "problem" : "problems"} fixed this week in all.
-      </p>
       <h2 className="h3">This week</h2>
       {h.feed.length === 0 ? (
         <p className="muted">Nothing yet. When your helper fixes something, it shows up here.</p>
       ) : (
-        <ul className="box" style={{ listStyle: "none", padding: 0, margin: 0 }}>
-          {h.feed.map((f) => (
-            <li key={f.id} className="row feed">
-              <span className={FEED_LABEL[f.kind].cls}>{FEED_LABEL[f.kind].text}</span>
-              <div>
-                <b>{f.problemId ? <Link to={`/problems/${f.problemId}`}>{f.title}</Link> : f.title}</b>
-                <p className="muted">{f.detail}</p>
-              </div>
-              <time className="when" dateTime={new Date(f.at).toISOString()}>
-                {dayClock(f.at)}
-              </time>
-            </li>
+        <>
+          <p className="story-sum">{weekSentence(week, h.stats.told)}</p>
+          {groupFeed(h.feed).map((day) => (
+            <section key={day.label} className="story-day" aria-label={day.label}>
+              <h3 className="day">{day.label}</h3>
+              <ul className="story">
+                {day.groups.map((g) => (
+                  <li key={g.items[0]?.id ?? g.title} className="story-row">
+                    <time className="when" dateTime={new Date(g.last).toISOString()}>
+                      {g.items.length > 1 ? `${shortClock(g.first)}–${shortClock(g.last)}` : shortClock(g.last)}
+                    </time>
+                    <span className={`gly ${g.kind}`} aria-hidden="true" />
+                    <div>
+                      <b>
+                        {g.problemId ? (
+                          <Link to={`/problems/${g.problemId}`} className="quiet">
+                            {g.items.length > 1 ? `${g.title}, ${g.items.length} times` : g.title}
+                          </Link>
+                        ) : g.items.length > 1 ? (
+                          `${g.title}, ${g.items.length} times`
+                        ) : (
+                          g.title
+                        )}
+                      </b>
+                      <p className="muted">{g.detail}</p>
+                      {g.items.length > 1 && (
+                        <div className="ticks">
+                          {g.items.map((i) => (
+                            <span key={i.id}>{shortClock(i.at)}</span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <span className="outcome">{OUTCOME[g.kind]}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
           ))}
-        </ul>
+        </>
       )}
       <p style={{ marginTop: 16 }}>
         <Link to="/weekly">See this week's report</Link>
       </p>
     </>
+  );
+}
+
+const OUTCOME: Record<FeedItem["kind"], string> = {
+  fixed: "handled alone",
+  told: "told you",
+  needed: "needed you",
+};
+
+/** One plain sentence for the week, from the same counts as the cards (bug #18). */
+export function weekSentence(w: OutcomeCounts, told: number): string {
+  const total = w.resolved + told;
+  if (total === 0) return "Nothing happened this week.";
+  const parts = [`${total} ${total === 1 ? "problem" : "problems"}.`];
+  if (w.neededYou > 0) parts.push(`You stepped in ${w.neededYou === 1 ? "once" : `${w.neededYou} times`}.`);
+  if (w.fixedByHelper > 0) parts.push(`Your helper handled ${w.fixedByHelper} alone.`);
+  if (w.neededYou === 0) parts.push("You weren't needed once.");
+  return parts.join(" ");
+}
+
+type FeedGroup = {
+  kind: FeedItem["kind"];
+  title: string;
+  detail: string;
+  problemId: string | null;
+  first: number;
+  last: number;
+  items: FeedItem[];
+};
+
+/**
+ * Tell the story, don't print the log (design rule 5): per day, consecutive items with the same title and
+ * outcome collapse into one line with a count and their times. Newest day first; within a day newest first.
+ */
+export function groupFeed(feed: FeedItem[]): Array<{ label: string; groups: FeedGroup[] }> {
+  const sorted = [...feed].sort((a, b) => b.at - a.at);
+  const days: Array<{ label: string; groups: FeedGroup[] }> = [];
+  for (const f of sorted) {
+    const label = new Date(f.at).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
+    let day = days.at(-1);
+    if (!day || day.label !== label) {
+      day = { label, groups: [] };
+      days.push(day);
+    }
+    const g = day.groups.at(-1);
+    if (g && g.title === f.title && g.kind === f.kind) {
+      g.items.push(f);
+      g.first = Math.min(g.first, f.at);
+    } else {
+      day.groups.push({
+        kind: f.kind,
+        title: f.title,
+        detail: f.detail,
+        problemId: f.problemId,
+        first: f.at,
+        last: f.at,
+        items: [f],
+      });
+    }
+  }
+  for (const d of days) for (const g of d.groups) g.items.sort((a, b) => a.at - b.at);
+  return days;
+}
+
+/** The decision on the card (design rule 4): what's wrong, what the helper wants, and the yes right here. */
+function NeedsYouCard({ problem, more, onDone }: { problem: Problem; more: number; onDone: () => void }) {
+  const view = useResource((a) => a.problem(problem.id), problem.id);
+  const pending =
+    view.status === "ok" ? (view.data.actions.find((a) => a.state === "awaiting_approval") ?? null) : null;
+  const d = problem.diagnosis;
+  return (
+    <section className="needs" aria-labelledby="needs-h">
+      <p className="eyebrow">
+        <i aria-hidden="true" />
+        Needs you · since {clock(problem.openedAt)}
+        {more > 0 ? ` · and ${more} more` : ""}
+      </p>
+      <h2 id="needs-h" className="needs-title">
+        {problem.title}
+      </h2>
+      <p className="muted">{d?.what ?? `${problem.eventCount.toLocaleString("en-US")} errors so far.`}</p>
+      {pending ? (
+        <AskBox action={pending} problemId={problem.id} onDone={onDone} />
+      ) : (
+        <p>
+          <Link to={`/problems/${problem.id}`}>See what's happening</Link>
+        </p>
+      )}
+    </section>
   );
 }
 

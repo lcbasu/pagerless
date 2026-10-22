@@ -53,8 +53,8 @@ describe("Problem page", () => {
       await screen.findByText("FIXED IN 6 MIN 29 SEC YOU SPENT 9 SEC", { selector: ".sr-only" }),
     ).toBeInTheDocument();
     expect(approve).toHaveBeenCalledTimes(1);
-    // The sidebar's "needs you" badge clears once the problem is fixed.
-    await waitFor(() => expect(screen.getByRole("link", { name: "Problems" })).toBeInTheDocument());
+    // The top-bar pager goes back to all good once the problem is fixed.
+    await waitFor(() => expect(screen.getByRole("link", { name: "Status: all good" })).toBeInTheDocument());
     const [challenge] = approve.mock.calls[0] ?? [];
     expect(challenge?.actionId).toBe("act_undo");
     expect(challenge?.challenge).toMatch(/^mock-challenge-act_undo-/);

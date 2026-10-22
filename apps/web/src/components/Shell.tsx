@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useOutletContext } from "react-router";
 import { ApiError } from "../api";
 import { useResource } from "../context";
+import { PagerChip } from "./Lcd";
 
 export function Loading({ what = "Loading" }: { what?: string }) {
   return (
@@ -41,7 +42,23 @@ export function useShell(): ShellContext {
   return useOutletContext<ShellContext | undefined>() ?? { refreshBadge: () => {} };
 }
 
-/** Signed-in layout: charcoal sidebar with the LCD-green current page, as in the mock. */
+/** Favicon dot: the tab shows the pager light, so a background tab turns red when you're needed. */
+function useStatusFavicon(needed: boolean) {
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const color = needed ? "#ff4b2b" : "#7bc86c";
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="3" y="7" width="26" height="18" rx="6" fill="#1e2022"/><rect x="7" y="11" width="13" height="10" rx="2" fill="#b5c994"/><circle cx="24" cy="16" r="3" fill="${color}"/></svg>`;
+    let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (!link) {
+      link = document.createElement("link");
+      link.rel = "icon";
+      document.head.appendChild(link);
+    }
+    link.href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+  }, [needed]);
+}
+
+/** Signed-in layout: a paper top bar; the pager chip is the only status display (design v2). */
 export function Shell() {
   const location = useLocation();
   const me = useResource((api) => api.me());
@@ -57,38 +74,45 @@ export function Shell() {
     });
   }, [location.pathname]);
 
+  const openCount = open.status === "ok" ? open.data.length : 0;
+  // Hooks before any early return.
+  useStatusFavicon(openCount > 0);
+
   if (me.status === "error" && me.error instanceof ApiError && me.error.status === 401) {
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   }
-  const openCount = open.status === "ok" ? open.data.length : 0;
+  const initial = me.status === "ok" ? me.data.person.name.slice(0, 1).toUpperCase() : "";
 
   return (
     <div className="app">
       <a className="skip" href="#main">
         Skip to content
       </a>
-      <aside className="side">
+      <header className="topbar2">
         <Link to="/home" className="logo" aria-label="Pagerless home">
           pagerless
         </Link>
         <nav aria-label="Main" ref={navRef}>
           {NAV.map((n) => (
-            <NavLink
-              key={n.to}
-              to={n.to}
-              aria-label={n.to === "/problems" && openCount > 0 ? `${n.label}, ${openCount} open` : undefined}
-            >
+            <NavLink key={n.to} to={n.to}>
               {n.label}
-              {n.to === "/problems" && openCount > 0 && (
-                <i className="badge" aria-hidden="true">
-                  {openCount}
-                </i>
-              )}
             </NavLink>
           ))}
         </nav>
-        <div className="me">{me.status === "ok" ? me.data.person.name : " "}</div>
-      </aside>
+        <Link
+          to={openCount > 0 ? "/problems" : "/home"}
+          className="pchip-link"
+          aria-label={openCount > 0 ? `Problems, ${openCount} open` : "Status: all good"}
+        >
+          <PagerChip
+            tone={openCount > 0 ? "red" : "green"}
+            text={openCount > 0 ? `${openCount} NEEDS YOU` : "ALL GOOD"}
+          />
+        </Link>
+        <span className="avatar" title={me.status === "ok" ? me.data.person.name : undefined} aria-hidden="true">
+          {initial}
+        </span>
+      </header>
       <main id="main" className="main" tabIndex={-1}>
         {me.status === "error" && <ErrorNote error={me.error} retry={me.reload} />}
         <Outlet context={{ refreshBadge: open.reload } satisfies ShellContext} />
