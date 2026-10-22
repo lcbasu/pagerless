@@ -1,0 +1,130 @@
+import { type FormEvent, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router";
+import { Lcd } from "../components/Lcd";
+import { ErrorNote } from "../components/Shell";
+import { useDeps } from "../context";
+import { PasskeyCancelled } from "../lib/passkey";
+import { TopBar } from "./Landing";
+
+export function Signup() {
+  const { api, redirect } = useDeps();
+  const [email, setEmail] = useState("");
+  const [state, setState] = useState<{ s: "idle" | "sending" | "sent" } | { s: "error"; error: Error }>({
+    s: "idle",
+  });
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    setState({ s: "sending" });
+    try {
+      await api.sendEmailLink(email.trim());
+      setState({ s: "sent" });
+    } catch (error) {
+      setState({ s: "error", error: error instanceof Error ? error : new Error(String(error)) });
+    }
+  }
+
+  return (
+    <>
+      <title>Create your account · Pagerless</title>
+      <TopBar minimal />
+      <main id="main" className="center">
+        <div className="win auth">
+          <h1 className="h2">Create your account</h1>
+          <button type="button" className="btn alt wide" onClick={() => redirect(api.oauthStartUrl("google"))}>
+            Continue with Google
+          </button>
+          <button type="button" className="btn alt wide" onClick={() => redirect(api.oauthStartUrl("github"))}>
+            Continue with GitHub
+          </button>
+          <div className="or">or</div>
+          {state.s === "sent" ? (
+            <p className="ok-msg" role="status">
+              Check your email. We sent a sign-in link to <b>{email.trim()}</b>.
+            </p>
+          ) : (
+            <form onSubmit={onSubmit} noValidate={false}>
+              <label className="label" htmlFor="email">
+                Your email
+              </label>
+              <input
+                id="email"
+                className="field"
+                type="email"
+                autoComplete="email"
+                required
+                placeholder="maya@mayasshop.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+              <button type="submit" className="btn wide" disabled={state.s === "sending"}>
+                {state.s === "sending" ? "Sending…" : "Send me a sign-in link"}
+              </button>
+              {state.s === "error" && <ErrorNote error={state.error} />}
+            </form>
+          )}
+          <p className="note">We'll ask you to save a passkey after this.</p>
+          <p className="note">
+            Already have an account? <Link to="/login">Log in</Link>
+          </p>
+        </div>
+      </main>
+    </>
+  );
+}
+
+export function Login() {
+  const { api, passkey, redirect } = useDeps();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const from = (location.state as { from?: string } | null)?.from ?? "/home";
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+
+  async function logIn() {
+    setBusy(true);
+    setError(null);
+    try {
+      const options = await api.passkeyLoginOptions();
+      const response = await passkey.login(options);
+      const r = await api.passkeyLoginVerify(response);
+      if (!r.ok) throw new Error("We couldn't log you in with that passkey.");
+      navigate(from, { replace: true });
+    } catch (e) {
+      setError(e instanceof Error ? e : new Error(String(e)));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <title>Log in · Pagerless</title>
+      <TopBar minimal />
+      <main id="main" className="center">
+        <div className="win auth">
+          <h1 className="sr-only">Log in</h1>
+          <Lcd size="sm" lines={["WELCOME BACK"]} />
+          <button type="button" className="btn wide" style={{ marginTop: 16 }} onClick={logIn} disabled={busy}>
+            {busy ? "Waiting for Face ID…" : "Log in with Face ID"}
+          </button>
+          {error &&
+            (error instanceof PasskeyCancelled ? (
+              <p className="err" role="alert">
+                Face ID was cancelled. Try again, or use your Google account.
+              </p>
+            ) : (
+              <ErrorNote error={error} />
+            ))}
+          <button type="button" className="btn alt wide" onClick={() => redirect(api.oauthStartUrl("google"))}>
+            Continue with Google
+          </button>
+          <p className="note">Or use your Google account. No passwords to forget.</p>
+          <p className="note">
+            New here? <Link to="/signup">Create an account</Link>
+          </p>
+        </div>
+      </main>
+    </>
+  );
+}

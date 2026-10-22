@@ -1,0 +1,90 @@
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { ROUTES } from "./App";
+import { createApi } from "./api";
+import { renderApp } from "./test-utils";
+
+/** Smoke: every route renders its main heading on the mock api, with no error shown. */
+const HEADINGS: Record<(typeof ROUTES)[number], string | RegExp> = {
+  "/": "Your app has a night shift now.",
+  "/signup": "Create your account",
+  "/login": "Log in",
+  "/setup": "Connect your app",
+  "/setup/people": "Who should we wake?",
+  "/setup/helper": "How much can your helper do without asking?",
+  "/home": /^(Hello|Good morning|Good afternoon|Good evening), Maya$/,
+  "/problems": "Problems",
+  "/problems/prb_payments": "Payments stopped working",
+  "/apps": "Apps",
+  "/rules": "What your helper may do",
+  "/people": "Who should we wake?",
+  "/alerts": "Alerts",
+  "/plan": "Plan",
+  "/weekly": "This week",
+};
+
+describe("every route renders in mock mode", () => {
+  it.each(ROUTES)("%s", async (path) => {
+    renderApp(path);
+    expect(await screen.findByRole("heading", { level: 1, name: HEADINGS[path] })).toBeInTheDocument();
+    // Let the remaining requests settle, then make sure none of them failed.
+    await waitFor(() =>
+      expect(screen.queryAllByRole("status").filter((s) => s.textContent?.endsWith("…"))).toEqual([]),
+    );
+    expect(screen.queryByText(/Something went wrong|couldn't read/)).not.toBeInTheDocument();
+  });
+
+  it("unknown paths show a friendly not-found page", async () => {
+    renderApp("/nope");
+    expect(await screen.findByRole("heading", { name: "We can't find that page" })).toBeInTheDocument();
+  });
+});
+
+describe("screens with data", () => {
+  it("home shows the LCD hello, three stats and the week feed", async () => {
+    renderApp("/home");
+    expect(await screen.findByText("Shop got slow during a sale")).toBeInTheDocument();
+    expect(screen.getByText("fixed by your helper").previousSibling).toHaveTextContent("148");
+    expect(screen.getByText("Order emails stuck")).toBeInTheDocument();
+    expect(screen.getByText("Nightly backup ran 12 minutes late")).toBeInTheDocument();
+    // Maya's open problem is surfaced at the top and in the sidebar badge.
+    expect(await screen.findByRole("link", { name: "Open" })).toHaveAttribute("href", "/problems/prb_payments");
+    expect(screen.getByRole("link", { name: "Problems, 1 open" })).toBeInTheDocument();
+  });
+
+  it("apps lists each app with its host", async () => {
+    renderApp("/apps");
+    expect(await screen.findByText("Maya's Shop")).toBeInTheDocument();
+    expect(screen.getByText("Up 7 days · Vercel")).toBeInTheDocument();
+    expect(screen.getByText("Paused by you")).toBeInTheDocument();
+  });
+
+  it("alerts can send a test", async () => {
+    renderApp("/alerts");
+    expect(await screen.findByText("Payments down, Shop down, Can't log in")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Send a test" }));
+    expect(await screen.findByText("Test sent. Check your phone.")).toBeInTheDocument();
+  });
+
+  it("weekly report is one pager", async () => {
+    renderApp("/weekly");
+    expect(
+      await screen.findByText("THIS WEEK HELPER FIXED 213 YOU WERE NEEDED 1 > 9 SECONDS", { selector: ".sr-only" }),
+    ).toBeInTheDocument();
+  });
+
+  it("plan upgrade goes to checkout", async () => {
+    const { deps } = renderApp("/plan");
+    await userEvent.click(await screen.findByRole("button", { name: "Upgrade" }));
+    await waitFor(() => expect(deps.redirect).toHaveBeenCalledWith("https://example.com/checkout/mock"));
+  });
+
+  it("a signed-out visitor is sent to log in", async () => {
+    const signedOut = async () =>
+      new Response(JSON.stringify({ error: { code: "signed_out", message: "Please log in." } }), { status: 401 });
+    renderApp("/home", { deps: { api: createApi({ fetch: signedOut }) } });
+    expect(await screen.findByRole("heading", { name: "Log in" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Log in with Face ID" })).toBeInTheDocument();
+  });
+});

@@ -1,0 +1,542 @@
+import { type Channel, type ChannelKind, type PolicyPreset, PRESETS } from "@pagerless/schema";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { Link, useNavigate } from "react-router";
+import type { Project, ProjectStatus } from "../api";
+import { Lcd } from "../components/Lcd";
+import { ErrorNote, Loading } from "../components/Shell";
+import { useDeps, useResource } from "../context";
+import { lcdSlug } from "../lib/format";
+
+function SetupFrame({ step, title, children }: { step: 1 | 2 | 3; title: string; children: ReactNode }) {
+  return (
+    <>
+      <title>{`${title} · Setup · Pagerless`}</title>
+      <div className="setup">
+        <div className="win">
+          <div className="setup-bar">
+            <Link to="/" className="logo" style={{ fontSize: 24 }}>
+              pagerless
+            </Link>
+            <ol className="prog" aria-hidden="true">
+              {[1, 2, 3].map((i) => (
+                <li key={i} className={i <= step ? "on" : undefined} />
+              ))}
+            </ol>
+            <span className="note" style={{ color: "var(--ink2)" }}>
+              Step {step} of 3
+            </span>
+          </div>
+          <main id="main" className="pad" style={{ padding: "22px 24px" }}>
+            <h1 className="h2">{title}</h1>
+            {children}
+          </main>
+        </div>
+      </div>
+    </>
+  );
+}
+
+export function aiPrompt(key: string): string {
+  return `Add Pagerless to my app.\nMy key is ${key}`;
+}
+
+/** Shows the key masked like the mock ("pl_live_8f2c…a91") until the person copies it. */
+function maskKey(key: string): string {
+  return key.length > 16 ? `${key.slice(0, 12)}…${key.slice(-3)}` : key;
+}
+
+function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
+  const { copy } = useDeps();
+  const [done, setDone] = useState<"idle" | "ok" | "fail">("idle");
+  return (
+    <>
+      <button
+        type="button"
+        className="btn sm"
+        onClick={() =>
+          copy(text).then(
+            () => setDone("ok"),
+            () => setDone("fail"),
+          )
+        }
+      >
+        {done === "ok" ? "Copied" : label}
+      </button>
+      <span role="status" className="note" style={{ marginLeft: 8 }}>
+        {done === "ok"
+          ? "Copied. Paste it into your AI."
+          : done === "fail"
+            ? "Couldn't copy. Select the text instead."
+            : ""}
+      </span>
+    </>
+  );
+}
+
+/** Polls until the app sends its first event. Stops on unmount and once online. */
+function useFirstEvent(projectId: string | null): { status: ProjectStatus | null; error: Error | null } {
+  const { api, pollMs } = useDeps();
+  const [status, setStatus] = useState<ProjectStatus | null>(null);
+  const [error, setError] = useState<Error | null>(null);
+  useEffect(() => {
+    if (!projectId) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      try {
+        const s = await api.projectStatus(projectId);
+        if (!live) return;
+        setStatus(s);
+        setError(null);
+        if (s.online) return;
+      } catch (e) {
+        if (!live) return;
+        // Keep polling through blips, but say so: a silent spinner would hide a real outage.
+        setError(e instanceof Error ? e : new Error(String(e)));
+      }
+      timer = setTimeout(tick, pollMs);
+    };
+    void tick();
+    return () => {
+      live = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [api, pollMs, projectId]);
+  return { status, error };
+}
+
+export function SetupConnect() {
+  const { api, redirect } = useDeps();
+  const navigate = useNavigate();
+  const conn = useResource((a) => a.connect());
+  const [how, setHow] = useState<"ai" | "line" | "host">("ai");
+  const project: Project | null = conn.status === "ok" ? conn.data.project : null;
+  const { status, error } = useFirstEvent(project?.id ?? null);
+  const online = status?.online === true;
+
+  if (conn.status === "loading")
+    return (
+      <SetupFrame step={1} title="Connect your app">
+        <Loading what="Making your key" />
+      </SetupFrame>
+    );
+  if (conn.status === "error")
+    return (
+      <SetupFrame step={1} title="Connect your app">
+        <ErrorNote error={conn.error} retry={conn.reload} />
+      </SetupFrame>
+    );
+  const key = conn.data.key;
+
+  const choices: Array<{ id: typeof how; title: string; body: ReactNode }> = [
+    {
+      id: "ai",
+      title: "Ask your AI to do it",
+      body: (
+        <>
+          <p>Copy this into Cursor, Lovable, Bolt, Claude or whatever you used.</p>
+          <pre className="code">{`Add Pagerless to my app.\nMy key is ${maskKey(key)}`}</pre>
+          <CopyButton text={aiPrompt(key)} />
+        </>
+      ),
+    },
+    {
+      id: "line",
+      title: "Paste one line",
+      body: (
+        <>
+          <p>For people who like to do it themselves.</p>
+          <pre className="code">{`npm i pagerless\nimport 'pagerless/auto'`}</pre>
+          <p className="note" style={{ margin: "0 0 8px" }}>
+            Then set <code>PAGERLESS_KEY</code> to your key.
+          </p>
+          <CopyButton text={key} label="Copy key" />
+        </>
+      ),
+    },
+    {
+      id: "host",
+      title: "One click",
+      body: (
+        <>
+          <p>If your app lives on Vercel or Railway.</p>
+          <div className="btn-row" style={{ margin: 0 }}>
+            {(["vercel", "railway"] as const).map((h) => (
+              <button
+                key={h}
+                type="button"
+                className="btn alt sm"
+                onClick={() => project && redirect(api.hostConnectUrl(h, project.id))}
+              >
+                Connect {h === "vercel" ? "Vercel" : "Railway"}
+              </button>
+            ))}
+          </div>
+        </>
+      ),
+    },
+  ];
+
+  return (
+    <SetupFrame step={1} title="Connect your app">
+      <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
+        <legend className="sr-only">How do you want to connect?</legend>
+        <div className="picks">
+          {choices.map((c) => (
+            // Each card is a region the person can work in; clicking anywhere marks it as their choice.
+            // biome-ignore lint/a11y/noStaticElementInteractions: the inner buttons carry keyboard access.
+            // biome-ignore lint/a11y/useKeyWithClickEvents: same as above.
+            <div key={c.id} className={`box pick${how === c.id ? " on" : ""}`} onClick={() => setHow(c.id)}>
+              <b>{c.title}</b>
+              {c.body}
+            </div>
+          ))}
+        </div>
+      </fieldset>
+
+      <div className="live">
+        <Lcd
+          size="sm"
+          live
+          lines={
+            online
+              ? [lcdSlug(status?.service ?? project?.name ?? "YOUR APP"), "IS ONLINE"]
+              : ["WAITING FOR", "YOUR APP"]
+          }
+        />
+        <div>
+          {online ? (
+            <>
+              <b>We can see your app.</b>
+              <p className="muted">
+                {status && status.found.length > 0 ? `Found: ${status.found.join(", ")}. ` : ""}Nothing to set up.
+              </p>
+            </>
+          ) : (
+            <>
+              <b>Waiting for your app to say hello.</b>
+              <p className="muted">This updates by itself as soon as your app sends its first signal.</p>
+              {error && <ErrorNote error={error} />}
+            </>
+          )}
+        </div>
+        <div className="btn-row" style={{ margin: 0 }}>
+          {!online && (
+            <button type="button" className="btn alt" onClick={() => navigate("/setup/people")}>
+              Skip for now
+            </button>
+          )}
+          <button type="button" className="btn" disabled={!online} onClick={() => navigate("/setup/people")}>
+            Next
+          </button>
+        </div>
+      </div>
+    </SetupFrame>
+  );
+}
+
+const CHANNEL_CHOICES: Array<{ kinds: ChannelKind[]; title: string; detail: string }> = [
+  { kinds: ["push_ios", "push_android"], title: "Pagerless phone app", detail: "Rings even on silent" },
+  { kinds: ["call"], title: "Phone call", detail: "If you don't tap within 5 minutes · uses your Twilio" },
+  { kinds: ["slack", "telegram"], title: "Slack or Telegram", detail: "For things that can wait" },
+];
+
+function channelOn(c: Channel): boolean {
+  return c.levels.length > 0;
+}
+
+export function SetupPeople() {
+  const navigate = useNavigate();
+  return (
+    <SetupFrame step={2} title="Who should we wake?">
+      <div className="two">
+        <PeopleList />
+        <div>
+          <h2 className="h3" style={{ marginTop: 0 }}>
+            How should we reach you?
+          </h2>
+          <ChannelList />
+        </div>
+      </div>
+      <div className="btn-row" style={{ marginTop: 20 }}>
+        <button type="button" className="btn alt" onClick={() => navigate("/setup")}>
+          Back
+        </button>
+        <button type="button" className="btn" onClick={() => navigate("/setup/helper")}>
+          Next
+        </button>
+      </div>
+    </SetupFrame>
+  );
+}
+
+export function PeopleList() {
+  const { api, passkey } = useDeps();
+  const people = useResource((a) => a.people());
+  const me = useResource((a) => a.me());
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [err, setErr] = useState<Error | null>(null);
+  const [savingKey, setSavingKey] = useState(false);
+
+  async function invite(e: FormEvent) {
+    e.preventDefault();
+    setErr(null);
+    try {
+      await api.invite(name.trim(), email.trim());
+      setAdding(false);
+      setName("");
+      setEmail("");
+      people.reload();
+    } catch (x) {
+      setErr(x instanceof Error ? x : new Error(String(x)));
+    }
+  }
+
+  async function savePasskey() {
+    setSavingKey(true);
+    setErr(null);
+    try {
+      const options = await api.passkeyRegisterOptions();
+      await api.passkeyRegisterVerify(await passkey.register(options));
+      me.reload();
+    } catch (x) {
+      setErr(x instanceof Error ? x : new Error(String(x)));
+    } finally {
+      setSavingKey(false);
+    }
+  }
+
+  if (people.status === "loading") return <Loading what="Loading people" />;
+  if (people.status === "error") return <ErrorNote error={people.error} retry={people.reload} />;
+  const sorted = [...people.data].sort((a, b) => a.order - b.order);
+  const myId = me.status === "ok" ? me.data.person.id : null;
+  const first = sorted[0];
+
+  return (
+    <div>
+      <ul className="box" style={{ listStyle: "none", padding: 0, margin: 0 }}>
+        {sorted.map((p, i) => (
+          <li key={p.id} className="row">
+            <span className="av" aria-hidden="true">
+              {p.name.slice(0, 1).toUpperCase()}
+            </span>
+            <div>
+              <b>{p.name}</b>
+              <p className="muted">
+                {i === 0 ? "First" : `If ${first?.name ?? "they"} doesn't answer in 10 minutes`}
+                {p.id === myId && me.status === "ok" && me.data.hasPasskey ? " · passkey saved" : ""}
+              </p>
+            </div>
+            {p.id === myId && me.status === "ok" && !me.data.hasPasskey ? (
+              <button type="button" className="btn sm" onClick={savePasskey} disabled={savingKey}>
+                {savingKey ? "Waiting…" : "Save a passkey"}
+              </button>
+            ) : (
+              <span className={`st${p.id === myId || p.role === "owner" ? " ok" : ""}`}>
+                {p.id === myId || p.role === "owner" ? "Ready" : "Invite sent"}
+              </span>
+            )}
+          </li>
+        ))}
+        <li className="row">
+          <span className="plus" aria-hidden="true">
+            +
+          </span>
+          {adding ? (
+            <form onSubmit={invite} aria-label="Add someone" style={{ gridColumn: "2 / 4" }}>
+              <label className="label" htmlFor="inv-name">
+                Name
+              </label>
+              <input id="inv-name" className="field" required value={name} onChange={(e) => setName(e.target.value)} />
+              <label className="label" htmlFor="inv-email">
+                Email
+              </label>
+              <input
+                id="inv-email"
+                className="field"
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+              <div className="btn-row" style={{ margin: 0 }}>
+                <button type="submit" className="btn sm">
+                  Send invite
+                </button>
+                <button type="button" className="btn alt sm" onClick={() => setAdding(false)}>
+                  Cancel
+                </button>
+              </div>
+            </form>
+          ) : (
+            <button type="button" className="link-btn" style={{ justifySelf: "start" }} onClick={() => setAdding(true)}>
+              Add someone
+            </button>
+          )}
+        </li>
+      </ul>
+      {err && <ErrorNote error={err} />}
+    </div>
+  );
+}
+
+export function ChannelList() {
+  const { api } = useDeps();
+  const channels = useResource((a) => a.channels());
+  const [err, setErr] = useState<Error | null>(null);
+  if (channels.status === "loading") return <Loading what="Loading channels" />;
+  if (channels.status === "error") return <ErrorNote error={channels.error} retry={channels.reload} />;
+
+  async function toggle(choice: (typeof CHANNEL_CHOICES)[number], on: boolean) {
+    if (channels.status !== "ok") return;
+    setErr(null);
+    const matching = channels.data.filter((c) => choice.kinds.includes(c.kind));
+    try {
+      for (const c of matching) {
+        // Turning a channel off keeps its setup; it just stops receiving alerts.
+        const levels: Channel["levels"] = on
+          ? c.kind === "call"
+            ? ["wake"]
+            : c.kind.startsWith("push")
+              ? ["wake", "tell"]
+              : ["tell"]
+          : [];
+        await api.saveChannel({ ...c, levels });
+      }
+      channels.reload();
+    } catch (x) {
+      setErr(x instanceof Error ? x : new Error(String(x)));
+    }
+  }
+
+  return (
+    <div>
+      <ul className="box" style={{ listStyle: "none", padding: 0, margin: 0 }}>
+        {CHANNEL_CHOICES.map((choice) => {
+          const matching = channels.data.filter((c) => choice.kinds.includes(c.kind));
+          const on = matching.some(channelOn);
+          const id = `ch-${choice.kinds[0]}`;
+          return (
+            <li key={choice.title} className="row" style={{ gridTemplateColumns: "1fr" }}>
+              <label className="check" htmlFor={id}>
+                <input
+                  id={id}
+                  type="checkbox"
+                  checked={on}
+                  disabled={matching.length === 0}
+                  onChange={(e) => void toggle(choice, e.target.checked)}
+                />
+                <span>
+                  <b>{choice.title}</b>
+                  <span className="muted" style={{ display: "block" }}>
+                    {matching.length === 0 ? "Not set up yet" : choice.detail}
+                  </span>
+                </span>
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+      {err && <ErrorNote error={err} />}
+    </div>
+  );
+}
+
+const PRESET_CARDS: Array<{ id: PolicyPreset; title: string; body: string; rec?: boolean }> = [
+  { id: "careful", title: "Careful", body: "Ask me before every fix." },
+  {
+    id: "balanced",
+    title: "Balanced",
+    body: "Small safe fixes alone (restart, add capacity). Ask me before undoing an update or touching payments.",
+    rec: true,
+  },
+  { id: "handsoff", title: "Hands-off", body: "Fix anything that can be undone. Tell me after." },
+];
+
+/** Which preset the current rules equal, if any. */
+export function presetOf(rules: ReadonlyArray<{ kind: string; mode: string }>): PolicyPreset | null {
+  const key = (rs: ReadonlyArray<{ kind: string; mode: string }>) =>
+    rs
+      .map((r) => `${r.kind}:${r.mode}`)
+      .sort()
+      .join(",");
+  const k = key(rules);
+  return (Object.keys(PRESETS) as PolicyPreset[]).find((p) => key(PRESETS[p]) === k) ?? null;
+}
+
+export function SetupHelper() {
+  const { api } = useDeps();
+  const navigate = useNavigate();
+  const [choice, setChoice] = useState<PolicyPreset>("balanced");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<Error | null>(null);
+
+  async function finish() {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.applyPreset(choice);
+      navigate("/home");
+    } catch (x) {
+      setErr(x instanceof Error ? x : new Error(String(x)));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <SetupFrame step={3} title="How much can your helper do without asking?">
+      <div className="picks" role="radiogroup" aria-label="How much can your helper do without asking?">
+        {PRESET_CARDS.map((p) => (
+          // biome-ignore lint/a11y/useSemanticElements: card-style radio; native inputs can't hold this layout.
+          <button
+            key={p.id}
+            type="button"
+            role="radio"
+            aria-checked={choice === p.id}
+            className="box pick"
+            onClick={() => setChoice(p.id)}
+            onKeyDown={(e) => {
+              const i = PRESET_CARDS.findIndex((x) => x.id === choice);
+              const d =
+                e.key === "ArrowRight" || e.key === "ArrowDown"
+                  ? 1
+                  : e.key === "ArrowLeft" || e.key === "ArrowUp"
+                    ? -1
+                    : 0;
+              if (!d) return;
+              e.preventDefault();
+              const next = PRESET_CARDS[(i + d + PRESET_CARDS.length) % PRESET_CARDS.length];
+              if (next) {
+                setChoice(next.id);
+                const el = e.currentTarget.parentElement?.querySelector<HTMLButtonElement>(
+                  `[data-preset="${next.id}"]`,
+                );
+                el?.focus();
+              }
+            }}
+            tabIndex={choice === p.id ? 0 : -1}
+            data-preset={p.id}
+          >
+            <b>{p.title}</b>
+            {p.rec && <span className="rec">Most people pick this</span>}
+            <p>{p.body}</p>
+          </button>
+        ))}
+      </div>
+      <p className="note" style={{ marginTop: 14 }}>
+        You can change this for each kind of fix later. Your helper can never change it.
+      </p>
+      {err && <ErrorNote error={err} />}
+      <div className="btn-row">
+        <button type="button" className="btn alt" onClick={() => navigate("/setup/people")}>
+          Back
+        </button>
+        <button type="button" className="btn hot" onClick={finish} disabled={busy}>
+          {busy ? "Saving…" : "Finish, go to my dashboard"}
+        </button>
+      </div>
+    </SetupFrame>
+  );
+}
