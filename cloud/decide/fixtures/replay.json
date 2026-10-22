@@ -108,6 +108,29 @@
         "model": "jev-1.13.0",
         "inputTokens": 210
       }
+    },
+    {
+      "key": "191d2702d422eb6ddeb3abcbaae81081c5e3eb8f50dbb6447cdb1af41480013f",
+      "kind": "model",
+      "purpose": "diagnose",
+      "model": "claude-opus-5-5",
+      "note": "Scenario: Maya's night on the live local stack (make e2e). Any payments floor with a StripeInvalidRequestError sample and a deploy; same answer as the exact Maya fixture.",
+      "input": {
+        "scenario": "maya-night-live"
+      },
+      "match": {
+        "floor": "payments_failing",
+        "sampleTypes": ["StripeInvalidRequestError"],
+        "recentDeploy": true
+      },
+      "reply": {
+        "model": "claude-opus-5-5",
+        "stopReason": "end_turn",
+        "refusalCategory": null,
+        "text": "{\"what\":\"Most people who try to pay by card see an error, so no orders are coming in.\",\"why\":\"It started right after the 3:08 update to your shop. That update changed how card payments are sent, and the payment provider now rejects them.\",\"plan\":[{\"kind\":\"undo_update\",\"title\":\"Undo the 3:08 update\",\"params\":{\"fromRelease\":\"v2\",\"toRelease\":\"v1\",\"factor\":null}}],\"confidence\":0.93}",
+        "inputTokens": 1840,
+        "outputTokens": 410
+      }
     }
   ]
 }

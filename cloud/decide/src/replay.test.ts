@@ -43,6 +43,33 @@ describe("replay fixtures", () => {
     expect(await mk(caller).decide(input)).toEqual(first);
   });
 
+  it("the bundled helper diagnoses a live-shaped Maya night (fresh ids, rates, times) from the scenario fixture", async () => {
+    // make e2e runs against the real stack: nothing in the input matches the exact-key fixture.
+    const { helper } = createDecide({}, { meter: new MemoryMeter(10), log: { helper: () => {} } });
+    const live = {
+      ...MAYA_DIAGNOSE_INPUT,
+      problemKey: "prj_01m5gpgffwv66gjqqm50ac13pw:floor:payments_failing",
+      title: "Payments are failing",
+      rate: { now: 3120, baseline: null },
+      recentDeploy: { release: "v2", at: 1_792_636_000_000 },
+      samples: [
+        {
+          type: "StripeInvalidRequestError",
+          message: "parameter_missing: payment_method_options",
+          route: "POST /checkout",
+        },
+      ],
+      deploys: [{ release: "v2", at: 1_792_636_000_000 }],
+    };
+    const d = await helper.diagnose(live);
+    expect(d.plan.map((p) => p.kind)).toEqual(["undo_update"]);
+    expect(d.why).toMatch(/update/);
+
+    // A different shape (no payments floor) still misses: scenarios never answer everything.
+    const other = await helper.diagnose({ ...live, floor: null });
+    expect(other.plan).toEqual([]);
+  });
+
   it("a miss throws ReplayMissError", async () => {
     const { caller } = createAiClients({ AI: "replay" }, { store: new ReplayStore() });
     await expect(

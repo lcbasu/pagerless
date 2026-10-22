@@ -25,6 +25,21 @@ export const ModelReplySchema = z.object({
   outputTokens: z.number().int().nonnegative().default(0),
 });
 
+/**
+ * A scenario fixture answers any input of a known shape, not one exact input. Live local runs
+ * (make e2e) produce inputs with fresh ids, rates and times, so an exact-key fixture can never
+ * match them; a scenario says "a payments floor right after a deploy, with these error types".
+ * Used only after an exact-key miss, and only in replay mode.
+ */
+export const ScenarioMatch = z.object({
+  floor: z.string().nullable().optional(),
+  /** Every listed type must appear among the input's sample types. */
+  sampleTypes: z.array(z.string()).optional(),
+  /** True: the input must carry a recent deploy (decide) or at least one deploy (diagnose). */
+  recentDeploy: z.boolean().optional(),
+});
+export type ScenarioMatch = z.infer<typeof ScenarioMatch>;
+
 export const ReplayEntry = z.discriminatedUnion("kind", [
   z.object({
     key: z.string().length(64),
@@ -33,6 +48,7 @@ export const ReplayEntry = z.discriminatedUnion("kind", [
     model: z.string(),
     note: z.string().optional(),
     input: z.unknown(),
+    match: ScenarioMatch.optional(),
     reply: ModelReplySchema,
   }),
   z.object({
@@ -68,6 +84,15 @@ export class ReplayStore {
     return this.byKey.get(key);
   }
 
+  /** The first scenario fixture (entries with `match`) for this purpose and model that fits `input`. */
+  scenario(kind: ReplayKind, purpose: string, model: string, input: unknown): ReplayEntry | undefined {
+    for (const e of this.byKey.values()) {
+      if (e.kind !== kind || e.purpose !== purpose || e.model !== model) continue;
+      if ("match" in e && e.match && scenarioFits(e.match, input)) return e;
+    }
+    return undefined;
+  }
+
   put(entry: ReplayEntry): void {
     this.byKey.set(entry.key, entry);
   }
@@ -82,7 +107,7 @@ export class ReplayCaller implements ModelCaller {
   constructor(private readonly store: ReplayStore) {}
 
   async call(req: ModelRequest): Promise<ModelReply> {
-    const e = this.store.get(req.replayKey);
+    const e = this.store.get(req.replayKey) ?? this.store.scenario("model", req.purpose, req.model, req.replayInput);
     if (e?.kind !== "model") throw new ReplayMissError(req.replayKey);
     return e.reply;
   }
@@ -130,4 +155,27 @@ export class Recorder {
       },
     };
   }
+}
+
+const ScenarioInput = z.looseObject({
+  floor: z.string().nullable().optional(),
+  samples: z.array(z.looseObject({ type: z.string() })).optional(),
+  recentDeploy: z.unknown().optional(),
+  deploys: z.array(z.unknown()).optional(),
+});
+
+export function scenarioFits(m: ScenarioMatch, input: unknown): boolean {
+  const parsed = ScenarioInput.safeParse(input);
+  if (!parsed.success) return false;
+  const i = parsed.data;
+  if (m.floor !== undefined && (i.floor ?? null) !== m.floor) return false;
+  if (m.sampleTypes) {
+    const types = new Set((i.samples ?? []).map((x) => x.type));
+    if (!m.sampleTypes.every((t) => types.has(t))) return false;
+  }
+  if (m.recentDeploy) {
+    const deployed = (i.recentDeploy !== undefined && i.recentDeploy !== null) || (i.deploys?.length ?? 0) > 0;
+    if (!deployed) return false;
+  }
+  return true;
 }
