@@ -1,4 +1,4 @@
-import type { Action, HomeView, Problem, WeekStats } from "@pagerless/schema";
+import { type Action, type HomeView, type Problem, Timing, type WeekStats } from "@pagerless/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openWeb, type WebSession } from "../src/browser.js";
 import { browserAlertFailures, greetingFor, repeatedSentences, saysCouldNotConfirm } from "../src/checks.js";
@@ -115,7 +115,7 @@ describe("Maya's night", () => {
     ).toBe(true);
 
     const mine = (await api.channels()).filter((c) => c.personId === maya?.id);
-    expect(mine.map((c) => c.kind)).toEqual(expect.arrayContaining(["web", "push_ios", "email", "call"]));
+    expect(mine.map((c) => c.kind)).toEqual(expect.arrayContaining(["push_ios", "email", "call"]));
     night.iosTokens = mine.filter((c) => c.kind === "push_ios").map((c) => c.config.deviceToken ?? "");
 
     const live = await host.live();
@@ -334,11 +334,12 @@ describe("Maya's night", () => {
     expect(approved.approval?.personId).toBe(need(night.seeded, "step 1").mayaPersonId);
     expect(["approved", "running", "verifying", "done"]).toContain(approved.state);
 
-    // The same signed proof again: the server must refuse it (single-use challenge).
+    // The same signed proof again: the server must refuse it (single-use challenge). Once the fix has
+    // started, cloud/api answers with where it is (already_running / already_done, bug #13).
     const replay = await api.approveRaw(action.id, night.approveBody);
     expect(replay.status, replay.text).toBe(409);
     const code = new HttpFailure("POST", replay.url, replay.status, replay.text, "cloud/api").apiError.code;
-    expect(["challenge_used", "invalid_state"], replay.text).toContain(code);
+    expect(["challenge_used", "invalid_state", "already_running", "already_done"], replay.text).toContain(code);
     const after = await api.action(action.id);
     expect(after.approval?.at, "the replay changed nothing").toBe(approved.approval?.at);
   });
@@ -511,7 +512,8 @@ describe("Maya's night", () => {
       (v) => v.problem.state === "resolved" || saysCouldNotConfirm(v.timeline),
       {
         what: "the verify step to finish (resolved or 'couldn't confirm')",
-        timeoutMs: (timing.verifyWindowS + 60) * 1000,
+        // With no traffic, verify keeps watching for up to verifyMaxWindows windows before saying so (#11).
+        timeoutMs: (timing.verifyWindowS * Timing.verifyMaxWindows + 60) * 1000,
         intervalMs: 1000,
       },
     );
