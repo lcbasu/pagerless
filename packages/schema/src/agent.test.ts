@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HumanQuestion, ProblemSignal } from "./agent.js";
+import { HumanQuestion, ProblemSignal, whyNotReportable } from "./agent.js";
 import { Action } from "./wire.js";
 
 describe("agent loop contract", () => {
@@ -48,5 +48,19 @@ describe("agent loop contract", () => {
     };
     expect(Action.safeParse(base).success).toBe(true);
     expect(Action.parse({ ...base, policyReason: "rule restart=ask" }).policyReason).toBe("rule restart=ask");
+  });
+});
+
+describe("whyNotReportable", () => {
+  const base = { state: "approved" as const, target: null, proposedBy: "agent" as const };
+  it("allows an approved, target-less agent action", () => {
+    expect(whyNotReportable(base)).toBeNull();
+  });
+  it("refuses other states, targeted actions and non-agent proposals", () => {
+    expect(whyNotReportable({ ...base, state: "awaiting_approval" })).toMatch(/not approved/);
+    expect(whyNotReportable({ ...base, target: { hostId: "h", connectionId: "c", resource: "r" } })).toMatch(
+      /Pagerless runs/,
+    );
+    expect(whyNotReportable({ ...base, proposedBy: "helper" })).toMatch(/only an agent/);
   });
 });

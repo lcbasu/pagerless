@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Action } from "./wire.js";
 
 /**
  * The agent loop contract: what a customer's coding agent (over MCP or REST) needs from the
@@ -55,6 +56,35 @@ export const HumanQuestion = z.object({
 });
 export type HumanQuestion = z.infer<typeof HumanQuestion>;
 
+/** What an agent reports after doing a fix itself. */
+export const ActionResult = z.object({ ok: z.boolean(), detail: z.string().max(2000) });
+export type ActionResult = z.infer<typeof ActionResult>;
+
+/**
+ * Pure rule shared by AccountDO and MCP: an agent may report a result only for an approved action
+ * it proposed that Pagerless does not run itself (no target). Returns why not, or null when allowed.
+ */
+export function whyNotReportable(a: Pick<Action, "state" | "target" | "proposedBy">): string | null {
+  if (a.proposedBy !== "agent") return "only an agent's own proposal can be reported by an agent";
+  if (a.target !== null) return "Pagerless runs actions with a target and reports them itself";
+  if (a.state !== "approved") return `the action is ${a.state}, not approved`;
+  return null;
+}
+
+export class ActionNotReportable extends Error {
+  constructor(actionId: string, reason: string) {
+    super(`cannot report a result for ${actionId}: ${reason}`);
+    this.name = "ActionNotReportable";
+  }
+}
+
+export class QuestionClosed extends Error {
+  constructor(questionId: string, why: "answered" | "expired") {
+    super(`question ${questionId} is already ${why}`);
+    this.name = "QuestionClosed";
+  }
+}
+
 export type AskHumanInput = { problemId: string; question: string; actor: string };
 
 export interface AgentLoopApi {
@@ -63,6 +93,17 @@ export interface AgentLoopApi {
   /** Writes an audit entry and delivers the question to the on-call person. */
   askHuman(input: AskHumanInput): Promise<HumanQuestion>;
   getQuestion(id: string): Promise<HumanQuestion | null>;
+  /**
+   * Records the on-call person's yes/no (from phone or web) and audits it as `personId`.
+   * Throws `QuestionClosed` if it is already answered or expired.
+   */
+  answerQuestion(questionId: string, personId: string, answer: HumanAnswer): Promise<HumanQuestion>;
+  /**
+   * An agent that performed an approved fix itself (action without a target) reports the outcome.
+   * ok → "verifying", not ok → "failed". Audited as `actor`. Throws `ActionNotReportable` unless
+   * the action is "approved", has no target and was proposed by an agent.
+   */
+  reportActionResult(actionId: string, actor: string, result: ActionResult): Promise<Action>;
   /** Appends an audit entry for reads and other calls that have no mutating method of their own. */
   recordAudit(actor: string, kind: string, data: Record<string, unknown>): Promise<void>;
 }
