@@ -394,6 +394,7 @@ export class AccountDO
     const errorish = e.type === "error" || e.type === "custom" || is5xx(e);
     if (!errorish) return e.type === "metric" ? touched : null;
 
+    if (e.type === "error") this.addToCounter(projectId, "errors", at, e.count);
     const fp = fingerprintOf(e);
     this.recordPattern(projectId, fp, e, at);
 
@@ -581,10 +582,19 @@ export class AccountDO
   ): void {
     const signal = kind === "payments_failing" ? "payments" : "starts";
     const c = this.addToCounter(projectId, signal, at, n);
-    const crossed =
-      kind === "payments_failing"
-        ? paymentsOverThreshold(windowCount(c), windowCount(this.counter(projectId, "pay_req", at)))
-        : windowCount(c) >= Floor.crashLoopMinStarts;
+    let crossed: boolean;
+    if (kind === "payments_failing") {
+      crossed = paymentsOverThreshold(windowCount(c), windowCount(this.counter(projectId, "pay_req", at)));
+    } else if (e.type === "deploy") {
+      // A re-announced release is a process start. Serverless apps cold-start all the time, so
+      // restarts alone only count when they are well above the usual rate and errors come with them.
+      const usual = Floor.http5xxBaselineFactor * 2 * (c.ewma ?? 0);
+      crossed =
+        windowCount(c) >= Math.max(Floor.crashLoopMinStarts, usual) &&
+        windowCount(this.counter(projectId, "errors", at)) > 0;
+    } else {
+      crossed = windowCount(c) >= Floor.crashLoopMinStarts;
+    }
     const key = floorKey(projectId, kind);
     const existing = this.openProblemByKey(key);
     if (!crossed && !existing && kind === "crash_loop" && e.type === "deploy") return; // one restart is normal

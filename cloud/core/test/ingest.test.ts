@@ -146,18 +146,29 @@ describe("ingest: floor signals", () => {
     expect(calmP.map((p) => p.decision.floor)).not.toContain("http_5xx");
   });
 
-  it("crash_loop: the same release announced again and again (restarts) wakes", async () => {
+  const deploy = (acc: string) =>
+    msg(acc, event({ type: "deploy", release: "v2", error: undefined, route: undefined }));
+
+  it("crash_loop: the same release announced again and again (restarts) with errors wakes", async () => {
     const acc = uid("acc");
     const out = await inDO(acc, async (o) => {
-      const deploy = () => msg(acc, event({ type: "deploy", release: "v2", error: undefined, route: undefined }));
-      await o.ingest([deploy()]);
-      const one = await o.ingest([deploy()]);
-      await o.ingest([deploy(), deploy()]);
+      await o.ingest([deploy(acc)]);
+      const one = await o.ingest([deploy(acc)]);
+      await o.ingest([msg(acc, event({ error: { type: "Panic", message: "nil map" } })), deploy(acc), deploy(acc)]);
       return { one, problems: await o.listProblems({}) };
     });
     expect(out.one.opened).toHaveLength(0);
-    expect(out.problems).toHaveLength(1);
-    expect(out.problems[0]?.decision).toMatchObject({ level: "wake", floor: "crash_loop" });
+    const crash = out.problems.find((p) => p.decision.floor === "crash_loop");
+    expect(crash?.decision.level).toBe("wake");
+  });
+
+  it("crash_loop: cold starts without errors (serverless) never page", async () => {
+    const acc = uid("acc");
+    const problems = await inDO(acc, async (o) => {
+      await o.ingest(Array.from({ length: 20 }, () => deploy(acc)));
+      return o.listProblems({});
+    });
+    expect(problems).toHaveLength(0);
   });
 
   it("crash_loop: startup-phase errors count as process starts", async () => {
