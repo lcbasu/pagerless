@@ -170,6 +170,7 @@ describe("codemods", () => {
       family: null,
       service: null,
       executionRole: null,
+      executionRoleArn: null,
       container: "app",
       file: "x.tf",
     });
@@ -182,6 +183,7 @@ describe("codemods", () => {
         family: null,
         service: null,
         executionRole: null,
+        executionRoleArn: null,
         container: "app",
         file: "x.tf",
       }),

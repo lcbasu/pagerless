@@ -36,6 +36,8 @@ export interface CliApi {
   mintKey(projectId: string, kind?: "server" | "client"): Promise<{ key: string; id: string }>;
   report(r: CliReport): Promise<{ ok: boolean }>;
   connectHost(b: { projectId: string; hostId: string; resource: string; accessToken: string }): Promise<{ id: string }>;
+  /** Hosts already connected for undo, so a rerun doesn't ask for a token again. */
+  connections(projectId: string): Promise<Array<{ hostId: string; resource: string }>>;
 }
 
 export function cliApi(o: { base: string; fetch: typeof fetch; token?: () => string | null }): CliApi {
@@ -97,5 +99,11 @@ export function cliApi(o: { base: string; fetch: typeof fetch; token?: () => str
     report: (r: CliReport) => call("POST", "/v1/cli/report", z.object({ ok: z.boolean() }), r),
     connectHost: (b: { projectId: string; hostId: string; resource: string; accessToken: string }) =>
       call("POST", "/v1/connections", z.looseObject({ id: z.string() }), b),
+    connections: (projectId: string) =>
+      call(
+        "GET",
+        `/v1/connections?project=${encodeURIComponent(projectId)}`,
+        z.object({ connections: z.array(z.looseObject({ hostId: z.string(), resource: z.string() })) }),
+      ).then((r) => r.connections),
   };
 }

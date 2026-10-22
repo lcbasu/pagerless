@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type ConnectArgs, type ConnectDeps, cloudflareTokenUrl, connect, parseArgs } from "./connect.js";
+import { detect } from "./detect.js";
 import type { Files, Runner, Term } from "./io.js";
 import { diskRepo, memoryRepo, type Repo } from "./repo.js";
 import { FIXTURE, MONO } from "./testing.js";
@@ -94,7 +95,7 @@ function fakeRunner() {
 }
 
 /** cloud/api, as far as the CLI sees it. */
-function fakeServer(o: { approveAfter?: number; deny?: boolean } = {}) {
+function fakeServer(o: { approveAfter?: number; deny?: boolean; connected?: string[] } = {}) {
   let polls = 0;
   const projects: Array<{ id: string; name: string }> = [];
   const requests: Array<{ method: string; path: string; body: unknown; auth: string | null }> = [];
@@ -140,6 +141,10 @@ function fakeServer(o: { approveAfter?: number; deny?: boolean } = {}) {
       }
       case "GET /v1/cli/capabilities":
         return json({ eventsUrl: null, snsEndpoint: "https://events.pagerless.dev/v1/aws/sns", awsRole: null });
+      case "GET /v1/connections":
+        return json({
+          connections: (o.connected ?? []).map((resource) => ({ hostId: "cloudflare", resource })),
+        });
       case "POST /v1/cli/report":
         reports.push(body);
         return json({ ok: true }, 201);
@@ -351,5 +356,45 @@ describe("arguments and links", () => {
       { key: "workers_scripts", type: "edit" },
       { key: "page", type: "edit" },
     ]);
+  });
+});
+
+describe("a rerun asks only for what's missing", () => {
+  const cloudflare = (srv: ReturnType<typeof fakeServer>) =>
+    srv.requests.length > 0 && srv.requests.some((r) => r.path === "/v1/connections");
+  const ask = /undo a bad Cloudflare deploy/;
+
+  it("asks for a Cloudflare token when undo isn't connected, and not again once it is (0.2.1 asked every time)", async () => {
+    const first = fakeTerm({ answers: [true, false] });
+    const w = workspace(diskRepo(MONO));
+    const srv = fakeServer();
+    await connect(
+      { ...ARGS, yes: false },
+      deps({ repo: w.repo(), files: w.fs, term: first.term, run: fakeRunner().runner, fetch: srv.fetch }),
+    );
+    expect(cloudflare(srv)).toBe(true);
+    expect(first.text()).toMatch(ask);
+
+    const d = detect(w.repo(), "proofsource");
+    const all = d.units.flatMap((u) =>
+      u.deploy.kind === "cloudflare-worker"
+        ? [u.deploy.name]
+        : u.deploy.kind === "cloudflare-pages"
+          ? [u.deploy.project]
+          : [],
+    );
+    expect(all.length).toBeGreaterThan(0);
+    const again = fakeTerm({ answers: [true, true] });
+    await connect(
+      { ...ARGS, yes: false },
+      deps({
+        repo: w.repo(),
+        files: w.fs,
+        term: again.term,
+        run: fakeRunner().runner,
+        fetch: fakeServer({ connected: all }).fetch,
+      }),
+    );
+    expect(again.text()).not.toMatch(ask);
   });
 });

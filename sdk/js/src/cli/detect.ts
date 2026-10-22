@@ -52,6 +52,8 @@ export type EcsTask = {
   service: string | null;
   /** `aws_iam_role.<name>` behind execution_role_arn, when it is a plain reference. */
   executionRole: string | null;
+  /** The execution_role_arn expression as written (a module output, a variable), for any other shape. */
+  executionRoleArn: string | null;
   container: string | null;
   file: string;
 };
@@ -609,8 +611,13 @@ function aws(repo: Repo): Aws {
     for (const m of text.matchAll(/variable\s+"([\w-]+)"\s*\{[^}]*?\bdefault\s*=\s*"([^"$]*)"/g)) {
       if (!vars.has(m[1] ?? "")) vars.set(m[1] ?? "", m[2] ?? "");
     }
-    region ??= /provider\s+"aws"\s*\{[^}]*?\bregion\s*=\s*"([^"]+)"/.exec(text)?.[1] ?? null;
-    regionVar ??= /provider\s+"aws"\s*\{[^}]*?\bregion\s*=\s*var\.([\w-]+)/.exec(text)?.[1] ?? null;
+    // The default provider only: an aliased one (proofsource's backup copy region) isn't where things run.
+    for (const p of text.matchAll(/provider\s+"aws"\s*\{([^}]*)\}/g)) {
+      const body = p[1] ?? "";
+      if (/^\s*alias\s*=/m.test(body)) continue;
+      region ??= /^\s*region\s*=\s*"([^"]+)"/m.exec(body)?.[1] ?? null;
+      regionVar ??= /^\s*region\s*=\s*var\.([\w-]+)\s*$/m.exec(body)?.[1] ?? null;
+    }
   }
   // `region = var.region` (proofsource's shape): use the variable's default.
   if (!region && regionVar) region = vars.get(regionVar) || null;
@@ -664,6 +671,7 @@ function aws(repo: Repo): Aws {
       family: strAttr(t.body, "family"),
       service: svc ? (strAttr(svc.body, "name") ?? svc.name) : null,
       executionRole: role,
+      executionRoleArn: exprAttr(t.body, "execution_role_arn")?.trim() || null,
       container: /container_definitions[\s\S]*?\bname\s*=\s*"([^"]+)"/.exec(t.body)?.[1] ?? null,
       file: t.file,
     };

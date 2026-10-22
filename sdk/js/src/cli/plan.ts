@@ -5,7 +5,7 @@ import { alarmCount, type Detection, type Job, type Unit } from "./detect.js";
 import { unifiedDiff } from "./diff.js";
 import { goImports, goModDir } from "./golang.js";
 import { pingLine } from "./jobs.js";
-import { isDevice, langOf } from "./langs/index.js";
+import { isDevice, langOf, usable } from "./langs/index.js";
 import { dirOf, joinPath, type Repo } from "./repo.js";
 import { type Hookup, hookups } from "./tools.js";
 
@@ -63,6 +63,7 @@ export function slug(s: string): string {
 }
 
 function keyTarget(repo: Repo, d: Detection, u: Unit, projectSlug: string, hasVercel: boolean): KeyTarget {
+  if (isDevice(u.runtime) && !usable(langOf(u.runtime))) return { kind: "none", why: "SDK not out yet" };
   if (isDevice(u.runtime))
     return u.entry ? { kind: "in-code", path: u.entry } : { kind: "none", why: "client key by hand" };
   if (u.framework?.startsWith("browser app"))
@@ -103,8 +104,8 @@ export function buildPlan(
   },
 ): Plan {
   const projectSlug = slug(o.projectName);
-  const change = changes(repo, d, { projectSlug });
   const endpoint = o.caps?.snsEndpoint ?? `${DEFAULT_EVENTS}/v1/aws/sns`;
+  const change = changes(repo, d, { projectSlug, snsEndpoint: endpoint });
   const alarms: KeyTarget[] = d.topics
     .filter((t) => t.name !== null && !t.approx)
     .map((t) => ({ kind: "sns", topic: t.name ?? "", region: d.awsRegion, endpoint }));
@@ -320,7 +321,7 @@ export function renderPlan(p: Plan, s: Style): string {
     out.push("  → subscribes each topic to Pagerless (aws sns subscribe; the key goes in on stdin, never into a file)");
     const unnamed = d.topics.filter((t) => t.name === null).map((t) => t.resource);
     if (unnamed.length > 0)
-      out.push(s.amber(`  ! ${unnamed.join(", ")}: name built at apply time; subscribe it by hand`));
+      out.push(`  → ${unnamed.join(", ")}: name built at apply time, so pagerless.tf subscribes it (terraform apply)`);
   }
   out.push("");
   out.push(s.bold("Scheduled jobs"));

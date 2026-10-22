@@ -41,3 +41,14 @@ describe("key placement", () => {
     expect(await hasKey(t, runner(0), files, env)).toBe(true);
   });
 });
+
+describe("onlyClientKeys", () => {
+  it("allows only publishable key lines", async () => {
+    const { onlyClientKeys } = await import("./connect.js");
+    const pub = `pl_pub_${"b".repeat(32)}`;
+    expect(onlyClientKeys(`VITE_PAGERLESS_KEY=${pub}\n`)).toBe(true);
+    expect(onlyClientKeys(`VITE_PAGERLESS_KEY=${pub}\nVITE_STRIPE_SECRET=sk_live_x\n`)).toBe(false);
+    expect(onlyClientKeys("PAGERLESS_KEY=pl_live_abc\n")).toBe(false);
+    expect(onlyClientKeys("")).toBe(false);
+  });
+});

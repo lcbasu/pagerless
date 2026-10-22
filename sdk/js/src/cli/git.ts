@@ -67,20 +67,35 @@ export async function startBranch(run: Runner, editPaths: string[]): Promise<Git
 export async function commitAndOpenPr(
   run: Runner,
   start: GitStart,
-  o: { editPaths: string[]; secretPaths: string[]; title: string; body: string },
+  o: {
+    editPaths: string[];
+    secretPaths: string[];
+    /** Files holding only publishable client keys: added even when .gitignore covers them (.env.*). */
+    publicPaths?: string[];
+    title: string;
+    body: string;
+  },
 ): Promise<PrResult> {
   const secret = new Set(o.secretPaths);
   const now = await dirtyPaths(run);
   const ours = [...new Set([...o.editPaths, ...[...now].filter((p) => !start.dirty.has(p))])].filter(
     (p) => now.has(p) && !secret.has(p),
   );
-  if (ours.length === 0) return { state: "skipped", why: "nothing to commit" };
-  const add = await git(run, ["add", "--", ...ours]);
-  if (add.code !== 0) return { state: "skipped", why: `git add: ${last(add.stderr)}` };
+  const forced = (o.publicPaths ?? []).filter((p) => !secret.has(p));
+  if (ours.length === 0 && forced.length === 0) return { state: "skipped", why: "nothing to commit" };
+  if (ours.length > 0) {
+    const add = await git(run, ["add", "--", ...ours]);
+    if (add.code !== 0) return { state: "skipped", why: `git add: ${last(add.stderr)}` };
+  }
+  if (forced.length > 0) {
+    const add = await git(run, ["add", "--force", "--", ...forced]);
+    if (add.code !== 0) return { state: "skipped", why: `git add: ${last(add.stderr)}` };
+  }
+  const added = [...ours, ...forced];
   // Belt and braces: whatever the plan said, a server key in the staged diff stops the commit.
   const staged = await git(run, ["diff", "--cached"]);
   if (SERVER_KEY.test(staged.stdout)) {
-    await git(run, ["reset", "--quiet", "--", ...ours]);
+    await git(run, ["reset", "--quiet", "--", ...added]);
     return { state: "skipped", why: "a secret key was in the changes, so nothing was committed" };
   }
   const commit = await git(run, ["commit", "--quiet", "--file", "-"], `${o.title}\n\n${o.body}\n`);

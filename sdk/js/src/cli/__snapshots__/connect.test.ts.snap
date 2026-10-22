@@ -1,7 +1,7 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
 exports[`npx pagerless connect --dry-run (proofsource-shaped repo) > prints the short plan and an insert-only diff, sends nothing, writes nothing 1`] = `
-"pagerless connect · proofsource · v0.2.1
+"pagerless connect · proofsource · v0.2.2
 
 12 services in proofsource
   service           runs on                                  change          key
@@ -22,7 +22,7 @@ exports[`npx pagerless connect --dry-run (proofsource-shaped repo) > prints the 
 Alarms
   9 CloudWatch alarms on 3 SNS topics (proofsource-api-ops-alerts, proofsource-api-page, aws_sns_topic.security)
   → subscribes each topic to Pagerless (aws sns subscribe; the key goes in on stdin, never into a file)
-  ! aws_sns_topic.security: name built at apply time; subscribe it by hand
+  → aws_sns_topic.security: name built at apply time, so pagerless.tf subscribes it (terraform apply)
 
 Scheduled jobs
   proofsource-api-edge-probe       rate(1 minute)        EventBridge rule
@@ -37,9 +37,6 @@ Scheduled jobs
 Undo access
   Cloudflare: opens a token page with only Workers/Pages edit filled in; you paste the token
   AWS: a one-click CloudFormation link that creates a role Pagerless can assume (if set up on your server)
-
-By hand (couldn't do these safely)
-  ECS: let the task execution role read the key: ssm:GetParameters on /pagerless/proofsource/key (its role isn't a plain aws_iam_role here)
 
 Then runs
   (apps/dashboard) npm install
@@ -57,7 +54,7 @@ Changes (12 files)
    "type": "module",
    "scripts": { "dev": "vite", "build": "tsc -b && vite build", "build:demo": "VITE_DEMO=1 vite build --outDir dist-demo" },
 -  "dependencies": { "react": "^19.1.0", "react-dom": "^19.1.0" },
-+  "dependencies": { "pagerless": "^0.2.1", "react": "^19.1.0", "react-dom": "^19.1.0" },
++  "dependencies": { "pagerless": "^0.2.2", "react": "^19.1.0", "react-dom": "^19.1.0" },
    "devDependencies": { "vite": "^7.0.0" }
  }
 --- a/apps/dashboard/src/main.tsx
@@ -77,7 +74,7 @@ Changes (12 files)
    "type": "module",
    "scripts": { "build": "vite build" },
 -  "dependencies": { "react": "^19.1.0" },
-+  "dependencies": { "pagerless": "^0.2.1", "react": "^19.1.0" },
++  "dependencies": { "pagerless": "^0.2.2", "react": "^19.1.0" },
    "devDependencies": { "vite": "^7.0.0", "wrangler": "^4.20.0" }
  }
 --- a/apps/marketing/functions/_middleware.ts
@@ -118,7 +115,7 @@ Changes (12 files)
      "@react-router/node": "^7.6.0",
      "@react-router/serve": "^7.6.0",
      "@shopify/shopify-app-react-router": "^1.0.0",
-+    "pagerless": "^0.2.1",
++    "pagerless": "^0.2.2",
      "react": "^19.1.0",
      "react-router": "^7.6.0"
    },
@@ -269,12 +266,30 @@ Changes (12 files)
  }
 --- /dev/null
 +++ b/infra/prod/pagerless.tf
-@@ -0,0 +1,6 @@
+@@ -0,0 +1,24 @@
 +# Added by \`npx pagerless connect\`. Safe to re-run: it rewrites this file the same way.
 +
 +# The Pagerless key, stored by \`npx pagerless connect\` as an SSM SecureString (never in this repo).
 +data "aws_ssm_parameter" "pagerless_key" {
 +  name = "/pagerless/proofsource/key"
++}
++
++# Lets ECS read the key into PAGERLESS_KEY when tasks start.
++resource "aws_iam_role_policy" "pagerless_key_exec" {
++  name = "pagerless-key"
++  role = reverse(split("/", module.landing_zone.task_execution_role_arn))[0]
++  policy = jsonencode({
++    Version   = "2012-10-17"
++    Statement = [{ Effect = "Allow", Action = ["ssm:GetParameters"], Resource = [data.aws_ssm_parameter.pagerless_key.arn] }]
++  })
++}
++
++# Sends aws_sns_topic.security's alarms to Pagerless. The key comes from SSM at apply time; it's never in this file.
++resource "aws_sns_topic_subscription" "pagerless_security" {
++  topic_arn              = aws_sns_topic.security.arn
++  protocol               = "https"
++  endpoint               = "https://pagerless:\${data.aws_ssm_parameter.pagerless_key.value}@events.pagerless.dev/v1/aws/sns"
++  endpoint_auto_confirms = true
 +}
 
 Dry run: nothing was changed and nothing was sent. Run without --dry-run to sign in and apply.
@@ -282,7 +297,7 @@ Dry run: nothing was changed and nothing was sent. Run without --dry-run to sign
 `;
 
 exports[`npx pagerless connect --dry-run > prints the plan and the diff against the fixture, sends nothing, writes nothing 1`] = `
-"pagerless connect · proofsource · v0.2.1
+"pagerless connect · proofsource · v0.2.2
 
 7 services in proofsource
   service          runs on                            change          key
@@ -395,7 +410,7 @@ Changes (11 files)
    "scripts": { "deploy": "wrangler deploy" },
 -  "devDependencies": { "wrangler": "^4.20.0" }
 +  "devDependencies": { "wrangler": "^4.20.0" },
-+  "dependencies": { "pagerless": "^0.2.1" }
++  "dependencies": { "pagerless": "^0.2.2" }
  }
 --- a/edge/src/index.ts
 +++ b/edge/src/index.ts
@@ -423,7 +438,7 @@ Changes (11 files)
      "@react-router/node": "^7.6.0",
      "@react-router/serve": "^7.6.0",
      "@shopify/shopify-app-react-router": "^1.0.0",
-+    "pagerless": "^0.2.1",
++    "pagerless": "^0.2.2",
      "react": "^19.1.0",
      "react-router": "^7.6.0"
    },
@@ -448,7 +463,7 @@ Changes (11 files)
    "scripts": { "build": "vite build", "deploy": "wrangler pages deploy" },
 -  "devDependencies": { "vite": "^7.0.0", "wrangler": "^4.20.0" }
 +  "devDependencies": { "vite": "^7.0.0", "wrangler": "^4.20.0" },
-+  "dependencies": { "pagerless": "^0.2.1" }
++  "dependencies": { "pagerless": "^0.2.2" }
  }
 --- /dev/null
 +++ b/web/functions/_middleware.ts

@@ -104,4 +104,4 @@ function change(repo: Repo, u: Unit): LangChange {
   return out;
 }
 
-export const swift: Lang = { runtime: "swift", label: "Swift", detect, change };
+export const swift: Lang = { runtime: "swift", available: false, label: "Swift", detect, change };

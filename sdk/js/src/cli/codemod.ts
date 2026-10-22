@@ -34,7 +34,7 @@ import {
   wireTemporalClient,
   wireTemporalWorker,
 } from "./golang.js";
-import { langOf } from "./langs/index.js";
+import { langOf, usable } from "./langs/index.js";
 import { filesUnder, joinPath, type Repo, skipped } from "./repo.js";
 import { indentAt, matchBracket } from "./scan.js";
 import { tfBlocks } from "./terraform.js";
@@ -378,10 +378,11 @@ export function ecsSecret(text: string, task: EcsTask): string | null {
 }
 
 /** Everything connect adds to AWS, in one file the person reviews and applies with their usual Terraform. */
-export function pagerlessTf(d: Detection, o: { projectSlug: string }): string | null {
+export function pagerlessTf(d: Detection, o: PlanOptions): string | null {
   const parts: string[] = [];
   const ecs = keyedTasks(d);
-  if (ecs.length > 0) {
+  const topics = tfSubscribed(d).filter((t) => /^aws_sns_topic\.[\w-]+$/.test(t.resource));
+  if (ecs.length > 0 || topics.length > 0) {
     parts.push(`# The Pagerless key, stored by \`npx pagerless connect\` as an SSM SecureString (never in this repo).
 data "aws_ssm_parameter" "pagerless_key" {
   name = "${ssmName(o.projectSlug)}"
@@ -395,6 +396,38 @@ resource "aws_iam_role_policy" "pagerless_key_${role}" {
     Version   = "2012-10-17"
     Statement = [{ Effect = "Allow", Action = ["ssm:GetParameters"], Resource = [${SSM_DATA}.arn] }]
   })
+}`);
+    }
+    // A role from a module or variable (proofsource: module.landing_zone.task_execution_role_arn): its
+    // name is the ARN's last segment, so the same policy attaches without anyone opening the console.
+    const arns = [
+      ...new Set(
+        ecs
+          .filter((t) => t.executionRole === null)
+          .map((t) => t.executionRoleArn)
+          .filter((a): a is string => a !== null && !a.includes("\n")),
+      ),
+    ];
+    arns.forEach((arn, i) => {
+      parts.push(`# Lets ECS read the key into PAGERLESS_KEY when tasks start.
+resource "aws_iam_role_policy" "pagerless_key_exec${arns.length === 1 ? "" : `_${i + 1}`}" {
+  name = "pagerless-key"
+  role = reverse(split("/", ${arn}))[0]
+  policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [{ Effect = "Allow", Action = ["ssm:GetParameters"], Resource = [${SSM_DATA}.arn] }]
+  })
+}`);
+    });
+    const endpoint = new URL(o.snsEndpoint ?? "https://events.pagerless.dev/v1/aws/sns");
+    for (const t of topics) {
+      const name = t.resource.split(".")[1] ?? "topic";
+      parts.push(`# Sends ${t.resource}'s alarms to Pagerless. The key comes from SSM at apply time; it's never in this file.
+resource "aws_sns_topic_subscription" "pagerless_${name}" {
+  topic_arn              = ${t.resource}.arn
+  protocol               = "https"
+  endpoint               = "https://pagerless:\${${SSM_DATA}.value}@${endpoint.host}${endpoint.pathname}"
+  endpoint_auto_confirms = true
 }`);
     }
   }
@@ -418,7 +451,16 @@ export function ssmName(projectSlug: string): string {
 
 // ------------------------------------------------------------------ the whole repo
 
-export type PlanOptions = { projectSlug: string };
+export type PlanOptions = {
+  projectSlug: string;
+  /** Where SNS delivers alarms; Terraform subscribes the topics the CLI can't name. */
+  snsEndpoint?: string;
+};
+
+/** A topic named only at apply time ("${local.prefix}alerts") or not for sure: Terraform subscribes it. */
+export function tfSubscribed(d: Detection): Detection["topics"] {
+  return d.topics.filter((t) => t.name === null || t.approx);
+}
 
 /** Every edit for every unit, plus what couldn't be done automatically. */
 export function changes(base: Repo, d: Detection, o: PlanOptions): Change {
@@ -599,7 +641,8 @@ export function changes(base: Repo, d: Detection, o: PlanOptions): Change {
       case "android":
       case "flutter":
       case "extension": {
-        const c = langOf(u.runtime)?.change(repo, u);
+        const lang = langOf(u.runtime);
+        const c = lang && usable(lang) ? lang.change(repo, u) : null;
         for (const e of c?.edits ?? []) record(e);
         for (const what of c?.manual ?? []) out.manual.push({ unit: u.name, what });
         break;
@@ -619,7 +662,7 @@ export function changes(base: Repo, d: Detection, o: PlanOptions): Change {
       record,
     );
   }
-  const roleless = keyedTasks(d).filter((t) => t.executionRole === null);
+  const roleless = keyedTasks(d).filter((t) => t.executionRole === null && t.executionRoleArn === null);
   if (roleless.length > 0) {
     out.manual.push({
       unit: "ECS",
@@ -630,7 +673,8 @@ export function changes(base: Repo, d: Detection, o: PlanOptions): Change {
     const path = joinPath(d.tfDir, "pagerless.tf");
     const after = pagerlessTf(d, o);
     const before = repo.read(path);
-    if (after !== null && after !== before) record({ path, before, after, why: "let ECS read the key" });
+    if (after !== null && after !== before)
+      record({ path, before, after, why: "let ECS read the key and send every alarm topic to Pagerless" });
   }
   // One edit per file: later edits to the same file build on earlier ones.
   return { edits: mergeEdits(out.edits), manual: out.manual, unitFiles: touched };

@@ -131,4 +131,4 @@ function change(repo: Repo, u: Unit): LangChange {
   return out;
 }
 
-export const extension: Lang = { runtime: "extension", label: "Browser extension", detect, change };
+export const extension: Lang = { runtime: "extension", available: true, label: "Browser extension", detect, change };

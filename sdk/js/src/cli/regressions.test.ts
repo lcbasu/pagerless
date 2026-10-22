@@ -350,3 +350,17 @@ describe("proofsource connect run (0.2.0)", () => {
     expect(detect(repo, "proofsource").awsRegion).toBe("us-east-1");
   });
 });
+
+describe("proofsource connect run (0.2.1)", () => {
+  it("takes the region from the default provider, not an aliased one in an earlier file (was NoRegion again)", () => {
+    const repo = memoryRepo({
+      "infra/prod/backup.tf":
+        'provider "aws" {\n  alias  = "backup_copy"\n  region = var.backup_copy_region != "" ? var.backup_copy_region : var.region\n}\n',
+      "infra/prod/variables.tf":
+        'variable "region" {\n  default = "us-east-1"\n}\nvariable "backup_copy_region" {\n  default = ""\n}\n',
+      "infra/prod/versions.tf":
+        'provider "aws" {\n  region = var.region\n\n  allowed_account_ids = [var.account_id]\n}\n',
+    });
+    expect(detect(repo, "proofsource").awsRegion).toBe("us-east-1");
+  });
+});
