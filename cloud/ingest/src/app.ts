@@ -1,11 +1,13 @@
 import {
   CheckInBody,
   CheckInSlug,
+  clientKeyEvent,
   HookSource,
   Ingest,
   IngestBatch,
   IngestEvent,
   type IngestKeyRecord,
+  keyKind,
 } from "@pagerless/schema";
 import { z } from "zod";
 import { type Accepted, acceptEvents, oversized, QueueUnavailable } from "./accept.js";
@@ -231,7 +233,17 @@ export function createIngest(deps: Deps) {
       return fail(401, msg, { "www-authenticate": sns ? challenge : 'Bearer error="invalid_token"' });
     }
 
-    if (!(await limiterFor(env)(auth.keyHash))) {
+    // A client key lives inside apps on people's devices: events only, and the limit is per device
+    // (its network address), so one noisy phone can't use up the whole app's allowance.
+    const client = keyKind(auth.record) === "client";
+    if (client && route !== "events") {
+      return fail(
+        403,
+        `This is a client key (for apps on people's devices). It only sends errors and events to ${Ingest.eventsPath}. Use a server key here.`,
+      );
+    }
+    const limitKey = client ? `${auth.keyHash}:${req.headers.get("cf-connecting-ip") ?? "unknown"}` : auth.keyHash;
+    if (!(await limiterFor(env)(limitKey))) {
       return fail(429, `Too many requests for this key. Retry after ${RETRY_AFTER_RATE_S} seconds.`, {
         "retry-after": String(RETRY_AFTER_RATE_S),
       });
@@ -325,14 +337,23 @@ export function createIngest(deps: Deps) {
     }
     const parsed = IngestBatch.safeParse(value);
     if (!parsed.success) return json(400, { error: "Some events are not valid.", issues: issues(parsed.error) });
-    const big = oversized(parsed.data.events);
+    let events = parsed.data.events;
+    if (keyKind(key) === "client") {
+      const checked = events.map(clientKeyEvent);
+      const refused = checked.flatMap((r, i) => (r.ok ? [] : [{ path: `events.${i}.type`, message: r.reason }]));
+      if (refused.length > 0) {
+        return json(400, { error: "Some events can't be sent with a client key.", issues: refused.slice(0, 50) });
+      }
+      events = checked.flatMap((r) => (r.ok ? [r.event] : []));
+    }
+    const big = oversized(events);
     if (big.length > 0) {
       return json(400, {
         error: "Some events are too large. Shorten the stack or send fewer tags.",
         issues: big.slice(0, 50).map((i) => ({ path: `events.${i}`, message: "event is larger than 120 KB" })),
       });
     }
-    return json(202, await enqueue(parsed.data.events, key, env));
+    return json(202, await enqueue(events, key, env));
   }
 
   async function handleHeartbeat(value: unknown, url: URL, key: IngestKeyRecord, env: Env): Promise<Response> {

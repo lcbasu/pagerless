@@ -516,3 +516,101 @@ describe("OTLP", () => {
     expect((await call(post("/v1/otlp/v1/logs", logs, { authorization: "Bearer nope" }))).status).toBe(401);
   });
 });
+
+describe("client keys (apps on people's devices)", () => {
+  const CLIENT = "pl_pub_test_client_0001";
+  const fromPhone = (path: string, body: unknown, ip = "203.0.113.7") =>
+    post(path, body, {
+      authorization: `Bearer ${CLIENT}`,
+      "cf-connecting-ip": ip,
+    });
+
+  beforeEach(async () => {
+    await putKey(env.KEYS, CLIENT, { ...RECORD, kind: "client" });
+  });
+
+  it("sends errors, custom events and metrics", async () => {
+    const r = await call(
+      fromPhone("/v1/events", {
+        events: [
+          event(),
+          event({
+            type: "custom",
+            title: "Checkout stuck",
+            severity: "tell",
+            error: undefined,
+          }),
+          event({
+            type: "metric",
+            metric: { name: "cold_start_ms", value: 812 },
+            error: undefined,
+          }),
+        ],
+      }),
+    );
+    expect(r.status).toBe(202);
+    expect(queue.messages).toHaveLength(3);
+  });
+
+  it("can't wake anyone by itself: a custom wake arrives as tell", async () => {
+    const r = await call(
+      fromPhone("/v1/events", {
+        events: [event({ type: "custom", title: "x", severity: "wake" })],
+      }),
+    );
+    expect(r.status).toBe(202);
+    expect(queue.messages[0]?.event.severity).toBe("tell");
+  });
+
+  it("refuses events that steer alerting, and queues nothing from that batch", async () => {
+    for (const type of ["heartbeat", "deploy", "resolve"] as const) {
+      const r = await call(
+        fromPhone("/v1/events", {
+          events: [event(), event({ type, error: undefined })],
+        }),
+      );
+      expect(r.status).toBe(400);
+      expect(JSON.stringify(r.body.issues)).toContain("events.1.type");
+    }
+    expect(queue.messages).toHaveLength(0);
+  });
+
+  it("works only on /v1/events", async () => {
+    for (const path of ["/v1/heartbeat", "/v1/checkins/nightly", "/v1/otlp/v1/logs"]) {
+      const r = await call(fromPhone(path, { service: "web" }));
+      expect(r.status, path).toBe(403);
+      expect(String(r.body.error)).toContain("client key");
+    }
+    expect(queue.messages).toHaveLength(0);
+  });
+
+  it("rate-limits per device, not per key", async () => {
+    app = createIngest({
+      now: () => clock,
+      randomId: () => "x",
+      limiter: () =>
+        tokenBucketLimiter({
+          now: () => clock,
+          capacity: 1,
+          refillPerSecond: 0.001,
+        }),
+    });
+    expect((await call(fromPhone("/v1/events", { events: [event()] }, "198.51.100.1"))).status).toBe(202);
+    expect((await call(fromPhone("/v1/events", { events: [event()] }, "198.51.100.1"))).status).toBe(429);
+    // Another phone with the same app is unaffected.
+    expect((await call(fromPhone("/v1/events", { events: [event()] }, "198.51.100.2"))).status).toBe(202);
+  });
+
+  it("server keys keep every path", async () => {
+    expect((await call(post("/v1/heartbeat", { service: "web" }))).status).toBe(202);
+    expect(
+      (
+        await call(
+          post("/v1/events", {
+            events: [event({ type: "deploy", error: undefined })],
+          }),
+        )
+      ).status,
+    ).toBe(202);
+  });
+});
