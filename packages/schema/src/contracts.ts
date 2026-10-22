@@ -215,7 +215,19 @@ export interface Helper {
 export type PolicyVerdict = { mode: PolicyMode; rule: PolicyRule | null; reason: string };
 
 export type ConnectorCapabilities = { undo: boolean; restart: boolean; scale: boolean; events: boolean };
-export type ConnectorContext = { accessToken: string; fetch: typeof fetch; now: () => number };
+/** Static AWS credentials (Pagerless's own IAM principal), used only to call STS AssumeRole. Never logged. */
+export type AwsCredentials = { accessKeyId: string; secretAccessKey: string; sessionToken?: string };
+/** Cross-account access the customer granted: their role ARN plus the ExternalId Pagerless issued for them. */
+export type AwsRoleGrant = { roleArn: string; externalId: string; source: AwsCredentials };
+export type ConnectorContext = {
+  accessToken: string;
+  fetch: typeof fetch;
+  now: () => number;
+  /** Self-hosted hosts (e.g. Coolify): the customer's API base URL, like `https://coolify.example.com/api/v1`. */
+  baseUrl?: string;
+  /** AWS hosts: the role to assume. `accessToken` is unused for AWS. */
+  aws?: AwsRoleGrant;
+};
 export type Version = { id: string; createdAt: number; label: string; live: boolean };
 export type ConnectorResult = { ok: boolean; detail: string };
 
