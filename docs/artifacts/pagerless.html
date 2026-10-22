@@ -190,25 +190,25 @@ details.appendix>summary .small{display:block;font-family:var(--sans);font-size:
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=VT323&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <style>
 /* Product palette "Pager": warm paper, charcoal plastic, LCD green, signal orange. Scoped to .mock. */
-.mock{--pg-paper:#F2EEE3;--pg-card:#FBF9F2;--pg-ink:#1E2022;--pg-ink2:#55595B;--pg-ink3:#8A8C88;--pg-rule:#D6D0BF;
+.mock{--pg-line:rgba(30,32,34,.13);--pg-line2:rgba(30,32,34,.22);--pg-shadow:0 1px 2px rgba(30,32,34,.06),0 12px 32px -16px rgba(30,32,34,.28);--pg-paper:#F2EEE3;--pg-card:#FBF9F2;--pg-ink:#1E2022;--pg-ink2:#55595B;--pg-ink3:#8A8C88;--pg-rule:#D6D0BF;
   --pg-lcd:#B5C994;--pg-lcd-ink:#1D2812;--pg-hot:#FF5A1F;--pg-hot-bg:#FFE3D5;--pg-ok:#3E6B2E;--pg-ok-bg:#E1EBCF;
   font-family:"IBM Plex Sans",-apple-system,"Segoe UI",sans-serif;color:var(--pg-ink);font-size:13.5px;line-height:1.45;margin:10px 0 8px}
 .mock p{margin:0 0 10px}
 .mock b{font-weight:600}
-.mock .mk-win{background:var(--pg-paper);border:2px solid var(--pg-ink);border-radius:14px;box-shadow:6px 6px 0 var(--pg-ink);overflow:hidden}
-.mock .mk-bar{display:flex;align-items:center;gap:14px;padding:8px 14px;border-bottom:2px solid var(--pg-ink);background:var(--pg-card);font-size:12.5px}
-.mock .mk-url{font-family:"IBM Plex Mono",monospace;font-size:12px;background:var(--pg-paper);border:1.5px solid var(--pg-ink);border-radius:999px;padding:2px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:60%}
+.mock .mk-win{background:var(--pg-paper);border:1px solid var(--pg-line2);border-radius:12px;box-shadow:var(--pg-shadow);overflow:hidden}
+.mock .mk-bar{display:flex;align-items:center;gap:14px;padding:8px 14px;border-bottom:1px solid var(--pg-line);background:var(--pg-card);font-size:12.5px}
+.mock .mk-url{font-family:"IBM Plex Mono",monospace;font-size:12px;background:var(--pg-paper);border:1px solid var(--pg-line);border-radius:6px;padding:3px 10px;color:var(--pg-ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:60%}
 .mock .mk-sp{flex:1}
 .mock .mk-link{color:var(--pg-ink2)}
 .mock .mk-small{font-size:12px;color:var(--pg-ink2)}
-.mock .mk-btn{display:inline-block;font-weight:600;padding:9px 16px;border-radius:10px;background:var(--pg-ink);color:var(--pg-paper);border:2px solid var(--pg-ink);box-shadow:0 3px 0 #000;white-space:nowrap;margin:0 6px 6px 0}
-.mock .mk-btn.alt{background:var(--pg-card);color:var(--pg-ink);box-shadow:0 3px 0 var(--pg-ink)}
-.mock .mk-btn.hot{background:var(--pg-hot);color:var(--pg-ink);box-shadow:0 3px 0 var(--pg-ink)}
-.mock .mk-btn.sm{padding:4px 11px;font-size:12px;box-shadow:0 2px 0 var(--pg-ink);margin:0}
+.mock .mk-btn{display:inline-block;font-weight:500;padding:8px 15px;border-radius:8px;background:var(--pg-ink);color:var(--pg-paper);border:1px solid var(--pg-ink);box-shadow:0 1px 1px rgba(0,0,0,.12),inset 0 1px 0 rgba(255,255,255,.08);white-space:nowrap;margin:0 6px 6px 0}
+.mock .mk-btn.alt{background:#fff;color:var(--pg-ink);border-color:var(--pg-line2);box-shadow:0 1px 1px rgba(30,32,34,.06)}
+.mock .mk-btn.hot{background:var(--pg-hot);color:#fff;border-color:#E24A12;box-shadow:0 1px 1px rgba(0,0,0,.12),inset 0 1px 0 rgba(255,255,255,.18)}
+.mock .mk-btn.sm{padding:4px 11px;font-size:12px;margin:0}
 .mock .mk-btn.wide{display:block;text-align:center;margin:0 0 10px}
 .mock .mk-lcd{background:linear-gradient(180deg,#BACE99,#A3B985);border-radius:8px;box-shadow:inset 0 2px 6px rgba(0,0,0,.32);font-family:VT323,"IBM Plex Mono",monospace;color:var(--pg-lcd-ink);font-size:23px;line-height:1.05;padding:11px 13px;letter-spacing:.02em}
 .mock .mk-lcd.sm{font-size:20px;padding:9px 11px}
-.mock .mk-box{background:var(--pg-card);border:1.5px solid var(--pg-ink);border-radius:10px}
+.mock .mk-box{background:var(--pg-card);border:1px solid var(--pg-line);border-radius:10px}
 .mock .mk-pad{padding:20px 22px}
 .mock .mk-h1{font-family:"IBM Plex Sans";font-weight:700;font-size:44px;line-height:1.02;letter-spacing:-.03em;margin:4px 0 14px;color:var(--pg-ink)}
 .mock .mk-h2{font-family:"IBM Plex Sans";font-weight:700;font-size:20px;letter-spacing:-.015em;margin:0 0 12px;color:var(--pg-ink)}
@@ -218,36 +218,36 @@ details.appendix>summary .small{display:block;font-family:var(--sans);font-size:
 .mock .mk-note{font-size:12px;color:var(--pg-ink3)}
 .mock .mk-muted{color:var(--pg-ink2);margin:2px 0 0;font-size:12.5px}
 .mock .mk-land{display:grid;grid-template-columns:1.2fr 1fr;gap:30px;align-items:center;padding:40px 36px 26px}
-.mock .mk-steps3{display:grid;grid-template-columns:repeat(3,1fr);border-top:2px solid var(--pg-ink)}
-.mock .mk-steps3>div{padding:16px 22px;border-left:2px solid var(--pg-ink)}
+.mock .mk-steps3{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--pg-line)}
+.mock .mk-steps3>div{padding:16px 22px;border-left:1px solid var(--pg-line)}
 .mock .mk-steps3>div:first-child{border-left:none}
 .mock .mk-steps3 p{color:var(--pg-ink2);margin:4px 0 0}
-.mock .mk-num{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:6px;background:var(--pg-lcd);font-family:VT323;font-size:19px;margin-right:8px;border:1.5px solid var(--pg-ink)}
-.mock .mk-works{border-top:2px solid var(--pg-ink);padding:10px 22px;font-size:12.5px;color:var(--pg-ink2);background:var(--pg-card)}
+.mock .mk-num{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:6px;background:var(--pg-lcd);font-family:VT323;font-size:19px;margin-right:8px}
+.mock .mk-works{border-top:1px solid var(--pg-line);padding:10px 22px;font-size:12.5px;color:var(--pg-ink2);background:var(--pg-card)}
 .mock .mk-two{display:grid;grid-template-columns:1fr 1fr;gap:20px}
 .mock .mk-three{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
 .mock .mk-three-win{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
 .mock .mk-auth{padding:26px 30px;max-width:380px;margin:0 auto}
 .mock .mk-or{text-align:center;color:var(--pg-ink3);font-size:12px;margin:2px 0 10px}
-.mock .mk-field{border:1.5px solid var(--pg-ink);border-radius:10px;padding:9px 12px;background:#fff;margin-bottom:10px;color:var(--pg-ink2)}
+.mock .mk-field{border:1px solid var(--pg-line2);border-radius:10px;padding:9px 12px;background:#fff;margin-bottom:10px;color:var(--pg-ink2)}
 .mock .mk-prog{display:flex;gap:5px}
-.mock .mk-prog i{width:26px;height:6px;border-radius:3px;background:var(--pg-rule);border:1px solid var(--pg-ink)}
+.mock .mk-prog i{width:26px;height:5px;border-radius:3px;background:var(--pg-rule)}
 .mock .mk-prog i.on{background:var(--pg-lcd)}
 .mock .pick{padding:14px}
 .mock .pick p{color:var(--pg-ink2);margin:6px 0 8px}
-.mock .pick.on{background:#fff;box-shadow:4px 4px 0 var(--pg-ink);border-width:2px}
+.mock .pick.on{background:#fff;border-color:var(--pg-ink);box-shadow:0 0 0 1px var(--pg-ink),0 6px 18px -10px rgba(30,32,34,.35)}
 .mock .mk-rec{display:block;font-size:11.5px;color:var(--pg-ok);font-weight:600;margin-top:2px}
 .mock .mk-code{font-family:"IBM Plex Mono",monospace;font-size:12px;background:var(--pg-ink);color:#E9E5D6;border-radius:8px;padding:9px 11px;margin:0 0 10px;line-height:1.6}
-.mock .mk-live{display:grid;grid-template-columns:auto 1fr auto;gap:18px;align-items:center;margin-top:16px;padding-top:16px;border-top:1.5px solid var(--pg-rule)}
-.mock .mk-r{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;padding:11px 14px;border-top:1px solid var(--pg-rule)}
+.mock .mk-live{display:grid;grid-template-columns:auto 1fr auto;gap:18px;align-items:center;margin-top:16px;padding-top:16px;border-top:1px solid var(--pg-line)}
+.mock .mk-r{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;padding:11px 14px;border-top:1px solid var(--pg-line)}
 .mock .mk-r:first-child{border-top:none}
-.mock .mk-av{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--pg-lcd);border:1.5px solid var(--pg-ink);font-weight:700}
-.mock .mk-plus{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;border:1.5px dotted var(--pg-ink2);color:var(--pg-ink2)}
-.mock .mk-chk{width:18px;height:18px;border-radius:5px;border:1.5px solid var(--pg-ink);background:#fff}
-.mock .mk-chk.on{background:var(--pg-ink);box-shadow:inset 0 0 0 3px #fff}
-.mock .mk-st{font-size:12px;font-weight:600;padding:2px 9px;border-radius:6px;border:1.5px solid var(--pg-ink);background:#fff;white-space:nowrap}
-.mock .mk-st.ok{background:var(--pg-lcd)}
-.mock .mk-st.hot{background:var(--pg-hot)}
+.mock .mk-av{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--pg-lcd);color:var(--pg-lcd-ink);font-weight:600}
+.mock .mk-plus{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--pg-line2);color:var(--pg-ink2)}
+.mock .mk-chk{width:17px;height:17px;border-radius:5px;border:1px solid var(--pg-line2);background:#fff}
+.mock .mk-chk.on{background:var(--pg-ink);border-color:var(--pg-ink);box-shadow:inset 0 0 0 3px #fff}
+.mock .mk-st{font-size:12px;font-weight:500;padding:2px 8px;border-radius:5px;background:var(--pg-paper);color:var(--pg-ink2);white-space:nowrap}
+.mock .mk-st.ok{background:var(--pg-ok-bg);color:var(--pg-ok)}
+.mock .mk-st.hot{background:var(--pg-hot-bg);color:#B23A0C}
 .mock .mk-app{display:grid;grid-template-columns:170px 1fr;min-height:420px}
 .mock .mk-side{background:var(--pg-ink);color:#CFCBBE;padding:16px 10px;display:flex;flex-direction:column;gap:2px;font-size:13px}
 .mock .mk-side a{padding:7px 10px;border-radius:7px;color:#CFCBBE;text-decoration:none;display:flex;justify-content:space-between}
@@ -265,24 +265,24 @@ details.appendix>summary .small{display:block;font-family:var(--sans);font-size:
 .mock .mk-when{font-family:"IBM Plex Mono";font-size:11.5px;color:var(--pg-ink3);white-space:nowrap}
 .mock .mk-crumb{font-size:12.5px;color:var(--pg-ink2);margin:0}
 .mock .mk-plain{padding:14px 16px}
-.mock .mk-ask{margin-top:14px;padding:14px 16px;border:2px solid var(--pg-ink);border-radius:10px;background:#fff;box-shadow:4px 4px 0 var(--pg-hot)}
+.mock .mk-ask{margin-top:14px;padding:14px 16px;border:1px solid rgba(226,74,18,.35);border-radius:10px;background:#FFF8F4}
 .mock .mk-tline{padding:14px 16px}
-.mock .mk-tline>div{display:grid;grid-template-columns:44px 1fr;gap:8px;padding:6px 0;border-top:1px solid var(--pg-rule)}
+.mock .mk-tline>div{display:grid;grid-template-columns:44px 1fr;gap:8px;padding:6px 0;border-top:1px solid var(--pg-line)}
 .mock .mk-tline>div.hot{color:#B23A0C;font-weight:600}
 .mock .mk-r.rule{grid-template-columns:1fr auto}
 .mock .mk-r.changed{background:#F4F8EC}
-.mock .mk-tri{display:inline-flex;border:1.5px solid var(--pg-ink);border-radius:9px;overflow:hidden;font-size:12px;background:#fff}
-.mock .mk-tri span{padding:5px 11px;color:var(--pg-ink2);border-left:1.5px solid var(--pg-ink)}
-.mock .mk-tri span:first-child{border-left:none}
-.mock .mk-tri span.on{background:var(--pg-lcd);color:var(--pg-lcd-ink);font-weight:600}
+.mock .mk-tri{display:inline-flex;gap:2px;padding:2px;border-radius:8px;font-size:12px;background:var(--pg-paper);border:1px solid var(--pg-line)}
+.mock .mk-tri span{padding:4px 10px;color:var(--pg-ink2);border-radius:6px}
+
+.mock .mk-tri span.on{background:#fff;color:var(--pg-ink);font-weight:500;box-shadow:0 1px 2px rgba(30,32,34,.15)}
 .mock .mk-tri span.on.no{background:var(--pg-ink);color:var(--pg-paper)}
-.mock .mk-dotk{width:12px;height:12px;border-radius:3px;border:1.5px solid var(--pg-ink)}
-.mock .mk-dotk.ok{background:var(--pg-lcd)} .mock .mk-dotk.off{background:var(--pg-rule)}
+.mock .mk-dotk{width:9px;height:9px;border-radius:50%}
+.mock .mk-dotk.ok{background:#5E9B3E} .mock .mk-dotk.off{background:var(--pg-rule)}
 .mock .mk-planc{padding:12px 14px;margin-bottom:10px;display:block}
-.mock .mk-planc.on{box-shadow:4px 4px 0 var(--pg-ink)}
+.mock .mk-planc.on{border-color:var(--pg-ink);box-shadow:0 0 0 1px var(--pg-ink)}
 .mock .mk-planc p{margin:2px 0 8px}
 /* devices */
-.mock .mk-dark{background:#1E2022;box-shadow:6px 6px 0 #000}
+.mock .mk-dark{background:#1E2022;border-color:#1E2022}
 .mock .mk-devs{display:flex;justify-content:center;align-items:center;gap:34px;padding:34px 20px;flex-wrap:wrap}
 .mock .mk-pager{width:250px;border-radius:24px 24px 28px 28px;padding:16px 14px 18px;background:linear-gradient(160deg,#2D3134,#17191B 72%);box-shadow:inset 0 2px 0 rgba(255,255,255,.08),0 14px 26px -12px rgba(0,0,0,.6)}
 .mock .mk-pager.big{width:300px;justify-self:center}
@@ -304,7 +304,7 @@ details.appendix>summary .small{display:block;font-family:var(--sans);font-size:
 .mock .mk-notif .acts{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:9px}
 .mock .mk-notif .acts span{text-align:center;padding:7px 4px;border-radius:10px;background:rgba(0,0,0,.07);font-weight:600;font-size:12px}
 .mock .mk-notif .acts span.go{background:var(--pg-hot)}
-@media (max-width:860px){.mock .mk-land,.mock .mk-two,.mock .mk-three,.mock .mk-three-win,.mock .mk-steps3,.mock .mk-stats,.mock .mk-app,.mock .mk-live,.mock .mk-hello{grid-template-columns:1fr}.mock .mk-side{flex-direction:row;flex-wrap:wrap}.mock .mk-me{display:none}.mock .mk-h1{font-size:34px}.mock .mk-steps3>div{border-left:none;border-top:2px solid var(--pg-ink)}}
+@media (max-width:860px){.mock .mk-land,.mock .mk-two,.mock .mk-three,.mock .mk-three-win,.mock .mk-steps3,.mock .mk-stats,.mock .mk-app,.mock .mk-live,.mock .mk-hello{grid-template-columns:1fr}.mock .mk-side{flex-direction:row;flex-wrap:wrap}.mock .mk-me{display:none}.mock .mk-h1{font-size:34px}.mock .mk-steps3>div{border-left:none;border-top:1px solid var(--pg-line)}}
 .story{display:flex;gap:14px;align-items:baseline;margin:40px 0 12px;max-width:820px}
 .story .sn{font-family:var(--serif);font-size:30px;line-height:1;color:var(--ink-3);min-width:30px}
 .story p{margin:0;font-size:16px;color:var(--ink-2)}
@@ -319,7 +319,7 @@ details.appendix>summary .small{display:block;font-family:var(--sans);font-size:
 <div class="wrap">
 
 <header>
-  <div class="kicker">Pagerless (codename) · version 7 · 22 October 2026</div>
+  <div class="kicker">Pagerless (codename) · version 7.1 · 22 October 2026</div>
   <h1>The human loop for <mark>software that agents run</mark></h1>
   <p class="lede">Add one package. Agents watch and fix your app; Pagerless pulls in a human only when it truly needs one, and makes that moment take seconds.</p>
   <nav class="toc2">
