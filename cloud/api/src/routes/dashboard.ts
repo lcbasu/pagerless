@@ -27,7 +27,7 @@ const WEEK_MS = 7 * DAY_MS;
 
 /** Same meaning as the counts (bug #18): a person acked it or said yes to a fix → "needed". */
 function feedKind(p: Problem, approved: boolean): FeedItem["kind"] {
-  if (p.ackedBy !== null || approved) return "needed";
+  if (p.ackedBy !== null || (p.firstHumanAt ?? null) !== null || approved) return "needed";
   if (p.state === "resolved") return "fixed";
   return "told";
 }
@@ -48,13 +48,13 @@ home.get("/", async (c) => {
   ]);
   const weekCounts = outcomes(week, resolvedIn(resolved, now - WEEK_MS, now));
   const shown = recent.filter((p) => p.lastSeenAt >= now - WEEK_MS && p.decision.level !== "log");
-  // Problem has no "a person approved" flag, so resolved items nobody acked check their fixes.
-  // At most 20 small reads on the same AccountDO, in parallel.
+  // AccountDO sends firstHumanAt (ack or approval). Only a server that predates it makes us check
+  // the fixes of resolved items nobody acked: at most 20 small reads on the same AccountDO, in parallel.
   const approved = new Set(
     (
       await Promise.all(
         shown
-          .filter((p) => p.state === "resolved" && p.ackedBy === null)
+          .filter((p) => p.state === "resolved" && p.ackedBy === null && p.firstHumanAt === undefined)
           .map(async (p) => {
             const list = await upstream(c, "load fixes", () => acc.listActions(p.id));
             return list.some((x) => x.approval !== null) ? p.id : null;

@@ -406,6 +406,31 @@ describe("dashboard views (apps/web shapes)", () => {
     ]);
   });
 
+  it("uses firstHumanAt from AccountDO for the feed and passes it through on problems (#18)", async () => {
+    const h = harness();
+    const me = await h.signIn(email());
+    me.acc.stats = { fromMs: 0, toMs: 1, problems: 2, fixedByHelper: 1, told: 0, neededYou: 1, humanSeconds: 9 };
+    const t = h.clock.t;
+    me.acc.addProblem({ id: "prb_yes", state: "resolved", lastSeenAt: t - 1, firstHumanAt: t - 10 });
+    me.acc.addProblem({ id: "prb_alone", state: "resolved", lastSeenAt: t - 2, firstHumanAt: null });
+    let actionReads = 0;
+    const listActions = me.acc.listActions.bind(me.acc);
+    me.acc.listActions = async (id: string) => {
+      actionReads++;
+      return listActions(id);
+    };
+    const home = HomeView.parse(await json(await h.req("GET", "/v1/home")));
+    expect(home.feed.map((f) => [f.id, f.kind])).toEqual([
+      ["prb_yes", "needed"],
+      ["prb_alone", "fixed"],
+    ]);
+    expect(actionReads).toBe(0);
+    const list = (await json(await h.req("GET", "/v1/problems?state=resolved"))) as {
+      problems: Array<{ id: string; firstHumanAt: number | null }>;
+    };
+    expect(list.problems.find((p) => p.id === "prb_yes")?.firstHumanAt).toBe(t - 10);
+  });
+
   it("serves a ProblemView with actions, timeline and pagedAt, and 'I'll handle it' rejects + acks", async () => {
     const h = harness();
     const me = await h.signIn(email());
