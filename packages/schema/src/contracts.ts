@@ -31,6 +31,7 @@ export const Bindings = {
   escalate: "ESCALATE",
   fix: "FIX",
   digest: "DIGEST",
+  channelCheck: "CHANNEL_CHECK",
   auditBucket: "AUDIT",
   /** KV: sha256(ingest key) → { accountId, projectId, revoked }. Written by api, read by ingest. */
   keys: "KEYS",
@@ -278,6 +279,11 @@ export type EscalateParams = { accountId: string; problemId: string };
 export type FixParams = { accountId: string; problemId: string; actionId: string; mode?: "act" | "verify" };
 /** `weekEndMs` defaults to the time the workflow starts; the week is the 7 days before it. */
 export type DigestParams = { accountId: string; weekEndMs?: number };
+/**
+ * Daily channel test (started by core's alarm, ID WorkflowIds.channelCheck(accountId, dayStartMs)):
+ * DELIVER.test per channel, records lastTestAt/lastTestOk, reports broken ones on a working one.
+ */
+export type ChannelCheckParams = { accountId: string };
 
 /**
  * Deterministic Workflow instance IDs, so a retried start is idempotent ("already exists" = started).
@@ -289,6 +295,7 @@ export const WorkflowIds = {
   fix: (actionId: string) => `fix_${actionId}`,
   verify: (actionId: string) => `vfy_${actionId}`,
   digest: (accountId: string, weekEndMs: number) => `dig_${accountId}_${weekEndMs}`,
+  channelCheck: (accountId: string, dayMs: number) => `chk_${accountId}_${dayMs}`,
 } as const;
 
 /**
