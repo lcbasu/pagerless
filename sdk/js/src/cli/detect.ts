@@ -601,6 +601,7 @@ function aws(repo: Repo): Aws {
   const archives: TfResource[] = [];
   const vars: Vars = new Map();
   let region: string | null = null;
+  let regionVar: string | null = null;
   for (const f of repo.files.filter((x) => x.endsWith(".tf"))) {
     const text = repo.read(f) ?? "";
     res.push(...tfBlocks(f, text));
@@ -609,7 +610,10 @@ function aws(repo: Repo): Aws {
       if (!vars.has(m[1] ?? "")) vars.set(m[1] ?? "", m[2] ?? "");
     }
     region ??= /provider\s+"aws"\s*\{[^}]*?\bregion\s*=\s*"([^"]+)"/.exec(text)?.[1] ?? null;
+    regionVar ??= /provider\s+"aws"\s*\{[^}]*?\bregion\s*=\s*var\.([\w-]+)/.exec(text)?.[1] ?? null;
   }
+  // `region = var.region` (proofsource's shape): use the variable's default.
+  if (!region && regionVar) region = vars.get(regionVar) || null;
   const of = (t: string) => res.filter((r) => r.type === t);
   const topics = of("aws_sns_topic").map((r) => ({
     resource: `aws_sns_topic.${r.name}`,
