@@ -143,3 +143,23 @@ struct ModelDecodingTests {
         #expect(Base64URL.decode("a") == nil)
     }
 }
+
+/// Regression (walkthrough, 22 Oct): the app decoded the sign-in response as a bare `Session`, but the API
+/// wraps it (`{ user, isNew, next, session }`), so every email-link and passkey sign-in failed with
+/// "That sign-in link has expired or was used" even though the server had signed the user in.
+@Suite("Sign-in responses decode the API shape")
+struct SignInResponseTests {
+    @Test func returningUserSession() throws {
+        let json = #"{"user":{"id":"usr_1","email":"maya@mayasshop.com","name":"Maya","createdAt":1},"isNew":false,"next":"/home","session":{"token":"tok_abc","personId":"per_maya","expiresAt":1792640000000}}"#
+        let r = try JSONDecoder().decode(SignInResponse.self, from: Data(json.utf8))
+        #expect(r.session.token == "tok_abc")
+        #expect(r.session.personId == "per_maya")
+    }
+
+    @Test func brandNewUserHasNoPersonYet() throws {
+        let json = #"{"user":{"id":"usr_2","email":"new@x.test","name":null,"createdAt":1},"isNew":true,"next":"/setup","session":{"token":"tok_new","personId":null,"expiresAt":1792640000000}}"#
+        let r = try JSONDecoder().decode(SignInResponse.self, from: Data(json.utf8))
+        #expect(r.session.token == "tok_new")
+        #expect(r.session.personId == nil)
+    }
+}

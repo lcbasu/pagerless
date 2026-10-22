@@ -84,14 +84,21 @@ public enum Endpoint: Sendable, Equatable {
 
 public struct Session: Codable, Hashable, Sendable {
     public var token: String
-    public var personId: String
+    /// Null for a brand-new user who has no account membership yet (before setup).
+    public var personId: String?
     public var expiresAt: EpochMs
 
-    public init(token: String, personId: String, expiresAt: EpochMs) {
+    public init(token: String, personId: String?, expiresAt: EpochMs) {
         self.token = token
         self.personId = personId
         self.expiresAt = expiresAt
     }
+}
+
+/// What `/v1/auth/email/verify` and `/v1/auth/passkey/login/verify` return to a native caller:
+/// `{ user, isNew, next, session: { token, personId, expiresAt } }`. The app needs only `session`.
+public struct SignInResponse: Decodable, Sendable {
+    public var session: Session
 }
 
 public struct EmailLinkStartBody: Codable, Sendable { public var email: String }

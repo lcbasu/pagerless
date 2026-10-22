@@ -329,9 +329,10 @@ export function PeopleList() {
                 {p.id === myId && me.status === "ok" && me.data.hasPasskey ? " · passkey saved" : ""}
               </p>
             </div>
-            {p.id === myId && me.status === "ok" && !me.data.hasPasskey ? (
+            {p.id === myId && me.status === "ok" ? (
+              // Always offered: people approve from several devices, and a passkey lives on one device.
               <button type="button" className="btn sm" onClick={savePasskey} disabled={savingKey}>
-                {savingKey ? "Waiting…" : "Save a passkey"}
+                {savingKey ? "Waiting…" : me.data.hasPasskey ? "Add a passkey for this device" : "Save a passkey"}
               </button>
             ) : (
               <span className={`st${p.id === myId || p.role === "owner" ? " ok" : ""}`}>

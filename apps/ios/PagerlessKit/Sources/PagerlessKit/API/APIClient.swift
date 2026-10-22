@@ -229,7 +229,8 @@ extension APIClient {
     }
 
     public func verifyEmailLink(token: String) async throws(APIError) -> Session {
-        try await send(.emailLinkVerify, body: EmailLinkVerifyBody(token: token))
+        let r: SignInResponse = try await send(.emailLinkVerify, body: EmailLinkVerifyBody(token: token))
+        return r.session
     }
 
     public func passkeyLoginOptions() async throws(APIError) -> PasskeyOptions {
@@ -237,7 +238,8 @@ extension APIClient {
     }
 
     public func passkeyLoginVerify(_ body: PasskeyLoginBody) async throws(APIError) -> Session {
-        try await send(.passkeyLoginVerify, body: body)
+        let r: SignInResponse = try await send(.passkeyLoginVerify, body: body)
+        return r.session
     }
 
     public func passkeyRegisterOptions() async throws(APIError) -> PasskeyOptions {
