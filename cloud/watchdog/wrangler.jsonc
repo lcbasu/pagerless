@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pl-watchdog",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  // D-5: runs away from core. The Worker is pinned to a European region and its Durable Object
+  // gets the matching location hint (WATCHDOG_LOCATION_HINT), so a core-region outage does not
+  // take the watchdog with it.
+  "placement": { "mode": "targeted", "region": "aws:eu-west-1" },
+  "triggers": { "crons": ["* * * * *"] },
+  "durable_objects": { "bindings": [{ "name": "WATCHDOG", "class_name": "WatchdogDO" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["WatchdogDO"] }],
+  "observability": { "enabled": true },
+  // Non-secret defaults for local dev (make dev). Secrets: .dev.vars locally, `wrangler secret put` in prod:
+  // CANARY_INGEST_KEY, CANARY_ACK_SECRET, OPERATOR_ACK_TOKEN, TWILIO_AUTH_TOKEN, RESEND_API_KEY.
+  "vars": {
+    "INGEST_URL": "http://localhost:8787/v1/events",
+    "PUBLIC_URL": "http://localhost:8790",
+    "ACK_TIMEOUT_S": "60",
+    "REPAGE_BASE_S": "300",
+    "REPAGE_MAX_S": "3600",
+    "WATCHDOG_LOCATION_HINT": "weur",
+    "TWILIO_BASE_URL": "http://localhost:3300",
+    "TWILIO_ACCOUNT_SID": "ACwatchdoglocal",
+    "TWILIO_FROM": "+15005550006",
+    "ONCALL_PHONE": "+15555550100",
+    "ONCALL_EMAIL": "oncall@pagerless.test",
+    "RESEND_FROM": "Pagerless Watchdog <watchdog@pagerless.test>"
+  }
+}

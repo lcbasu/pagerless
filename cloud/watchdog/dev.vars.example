@@ -1,0 +1,6 @@
+# Copy to .dev.vars (gitignored) for `pnpm dev` (wrangler dev :8790). Local values only; never real secrets.
+CANARY_INGEST_KEY=pl_canary_local_key
+CANARY_ACK_SECRET=local-canary-ack-secret-0123456789
+OPERATOR_ACK_TOKEN=local-operator-ack-token-0123456789
+TWILIO_AUTH_TOKEN=local-fake-twilio-token
+# RESEND_API_KEY is unset locally: email backup reports "not configured"; call and SMS still go to fake-twilio.
