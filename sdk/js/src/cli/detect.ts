@@ -1,12 +1,14 @@
-import { baseName, dirOf, filesIn, filesUnder, joinPath, type Repo } from "./repo.js";
+import { type GoAdapter, goUnit, temporalSchedules } from "./golang.js";
+import { baseName, dirOf, filesUnder, joinPath, type Repo } from "./repo.js";
 import { exprAttr, multiplicity, refs, strAttr, type TfResource, tfBlocks } from "./terraform.js";
+import { detectTools, type ToolFinding } from "./tools.js";
 
 /**
  * What `connect` finds in a repo. Every function here is pure over a Repo, so a fixture repo on disk
  * or in memory gives the same answer every time.
  */
 
-export type Runtime = "node" | "go" | "cloudflare" | "python";
+export type Runtime = "node" | "bun" | "deno" | "go" | "cloudflare" | "python";
 
 /** Where a unit runs, which decides where its key goes. */
 export type Deploy =
@@ -25,9 +27,13 @@ export type Unit = {
   runtime: Runtime;
   /** "gin", "temporal", "net/http", "react-router", "next", "express", "workers", "pages", "lambda"… */
   framework: string | null;
+  /** Libraries inside the app that get their own hook: "trpc". */
+  extras?: string[];
   /** The file a codemod edits or creates; null when there is no code change for this unit. */
   entry: string | null;
   deploy: Deploy;
+  /** Go: the Pagerless adapters its frameworks need (gin, grpc, temporal…). */
+  adapters?: GoAdapter[];
 };
 
 export type Topic = { resource: string; name: string | null; file: string; approx: boolean };
@@ -62,6 +68,10 @@ export type Detection = {
   packageManager: "pnpm" | "yarn" | "npm" | "bun" | null;
   /** Programs found but not deployed anywhere we can see (one-off tools, backfills, seeds): left alone. */
   skipped: string[];
+  /** Temporal schedule ID prefixes the app makes at run time (per customer): not jobs, left unwatched. */
+  temporalDynamic: string[];
+  /** Other monitoring tools set up here (Alertmanager, Grafana, Datadog, Sentry). */
+  tools: ToolFinding[];
 };
 
 // ------------------------------------------------------------------ helpers
@@ -218,11 +228,13 @@ function cloudflareUnits(repo: Repo, jobs: Job[]): Unit[] {
       jobs.push({ name: n, schedule: cron, source: "wrangler", file: path });
     });
     if (w.main) {
+      const pkg = readJson<Pkg>(repo, joinPath(dir, "package.json"));
       out.push({
         name: unitName(dir, name),
         dir,
         runtime: "cloudflare",
-        framework: "workers",
+        // Hono answers errors itself, so the Worker wrapper alone would only see 500s.
+        framework: pkg && deps(pkg).hono ? "hono" : "workers",
         entry: joinPath(dir, w.main),
         deploy: { kind: "cloudflare-worker", name },
       });
@@ -240,7 +252,25 @@ function cloudflareUnits(repo: Repo, jobs: Job[]): Unit[] {
 
 // ------------------------------------------------------------------ Node
 
-const NODE_SERVERS = ["express", "fastify", "koa", "@hono/node-server", "@nestjs/core"];
+/** First match wins: Nest apps also depend on express or fastify. */
+const NODE_SERVERS: ReadonlyArray<[string, string]> = [
+  ["@nestjs/core", "nestjs"],
+  ["fastify", "fastify"],
+  ["koa", "koa"],
+  ["hono", "hono"],
+  ["express", "express"],
+];
+
+/** Apps that run wherever they are installed (desktop, phones) or are full-stack frameworks: always kept. */
+export const APP_FRAMEWORKS: ReadonlySet<string> = new Set([
+  "next",
+  "nuxt",
+  "sveltekit",
+  "astro",
+  "electron",
+  "expo",
+  "react-native",
+]);
 
 function nodeDeploy(repo: Repo, dir: string): Deploy {
   if (firstExisting(repo, dir, ["vercel.json", ".vercel/project.json"])) return { kind: "vercel" };
@@ -248,10 +278,43 @@ function nodeDeploy(repo: Repo, dir: string): Deploy {
   return { kind: "local" };
 }
 
-/** A start script's file: `node dist/server.js`, `tsx src/index.ts`. */
+/** A start script's file: `node dist/server.js`, `tsx src/index.ts`, `bun run --hot src/index.ts`. */
 function scriptEntry(script: string | undefined): string | null {
-  const m = /\b(?:node|tsx|ts-node|bun)\s+(?:--[\w-]+(?:=\S+)?\s+)*([\w./-]+\.[cm]?[jt]sx?)\b/.exec(script ?? "");
+  const m =
+    /\b(?:node|tsx|ts-node|bun(?:\s+run)?|deno\s+(?:run|serve))\s+(?:--?[\w-]+(?:=\S+)?\s+)*([\w./-]+\.[cm]?[jt]sx?)\b/.exec(
+      script ?? "",
+    );
   return m?.[1] ?? null;
+}
+
+/** Scripts run with Bun: `bun run x.ts`, `bun --watch x.ts`. */
+function runsOnBun(pkg: Pkg): boolean {
+  return [pkg.scripts?.start, pkg.scripts?.dev].some((s) =>
+    /(^|[\s;&|])bun\s+(?:run\s+)?(?:--?[\w-]+(?:=\S+)?\s+)*[\w./-]+\.[cm]?[jt]sx?\b/.test(s ?? ""),
+  );
+}
+
+/** The source file a start script or `main` points at: dist/server.js → src/server.ts. */
+function sourceEntry(repo: Repo, dir: string, pkg: Pkg): string | null {
+  const fromScript = scriptEntry(pkg.scripts?.start) ?? scriptEntry(pkg.scripts?.dev);
+  const fromMain = pkg.main ? joinPath(dir, pkg.main) : null;
+  const b = fromScript ? joinPath(dir, fromScript) : fromMain;
+  return b
+    ? firstExisting(repo, ".", [
+        b.replace(/(^|\/)(dist|build|lib|out)\//, "$1src/").replace(/\.[cm]?js$/, ".ts"),
+        b.replace(/(^|\/)(dist|build|lib|out)\//, "$1src/"),
+        b,
+      ])
+    : null;
+}
+
+/** Astro renders on a server only with an adapter or `output: "server"`; a static site has nothing to hook. */
+function astroServer(repo: Repo, dir: string, d: Record<string, string>): boolean {
+  if (Object.keys(d).some((k) => /^@astrojs\/(node|vercel|netlify|cloudflare)$/.test(k))) return true;
+  const cfg = ["astro.config.mjs", "astro.config.ts", "astro.config.js"]
+    .map((f) => repo.read(joinPath(dir, f)) ?? "")
+    .join("\n");
+  return /\boutput\s*:\s*["'](server|hybrid)["']/.test(cfg);
 }
 
 const SPA_LIBS = ["react", "vue", "svelte", "solid-js", "preact"];
@@ -282,6 +345,18 @@ function nodeUnits(repo: Repo, cfDirs: Set<string>, repoName: string, built: (di
     const name = unitName(dir, pkg.name ?? repoName);
     const deploy = nodeDeploy(repo, dir);
     const hosted = deploy.kind !== "local" || built(dir);
+    const ts = !!repo.read(joinPath(dir, "tsconfig.json"));
+    const ext = ts ? "ts" : "js";
+    const extras = d["@trpc/server"] ? { extras: ["trpc"] } : {};
+    const unit = (framework: string, entry: string | null, runtime: Runtime = "node"): Unit => ({
+      name,
+      dir,
+      runtime,
+      framework,
+      entry,
+      deploy,
+      ...extras,
+    });
     if (d.next) {
       const existing = firstExisting(repo, dir, [
         "instrumentation.ts",
@@ -292,15 +367,29 @@ function nodeUnits(repo: Repo, cfDirs: Set<string>, repoName: string, built: (di
       const src = filesUnder(repo, dir).some((f) =>
         /^src\/(app|pages)\//.test(dir === "." ? f : f.slice(dir.length + 1)),
       );
-      const ts = !!repo.read(joinPath(dir, "tsconfig.json"));
-      out.push({
-        name,
-        dir,
-        runtime: "node",
-        framework: "next",
-        entry: existing ?? joinPath(dir, `${src ? "src/" : ""}instrumentation.${ts ? "ts" : "js"}`),
-        deploy,
-      });
+      out.push(unit("next", existing ?? joinPath(dir, `${src ? "src/" : ""}instrumentation.${ext}`)));
+      continue;
+    }
+    if (d.nuxt) {
+      const tsNuxt = ts || !!repo.read(joinPath(dir, "nuxt.config.ts"));
+      const existing = firstExisting(repo, dir, ["server/plugins/pagerless.ts", "server/plugins/pagerless.js"]);
+      out.push(unit("nuxt", existing ?? joinPath(dir, `server/plugins/pagerless.${tsNuxt ? "ts" : "js"}`)));
+      continue;
+    }
+    if (d["@sveltejs/kit"]) {
+      const existing = firstExisting(repo, dir, ["src/hooks.server.ts", "src/hooks.server.js"]);
+      out.push(unit("sveltekit", existing ?? joinPath(dir, `src/hooks.server.${ext}`)));
+      continue;
+    }
+    if (d.astro) {
+      if (!astroServer(repo, dir, d)) continue;
+      const existing = firstExisting(repo, dir, [
+        "src/middleware.ts",
+        "src/middleware.js",
+        "src/middleware/index.ts",
+        "src/middleware/index.js",
+      ]);
+      out.push(unit("astro", existing ?? joinPath(dir, `src/middleware.${ext}`)));
       continue;
     }
     const rr = d["react-router"] && (d["@react-router/dev"] || d["@react-router/node"]);
@@ -313,46 +402,87 @@ function nodeUnits(repo: Repo, cfDirs: Set<string>, repoName: string, built: (di
         "app/entry.server.jsx",
         "app/entry.server.js",
       ]);
-      out.push({
-        name,
-        dir,
-        runtime: "node",
-        framework: `${rr ? "react-router" : "remix"}${shopify ? " (Shopify app)" : ""}`,
-        entry,
-        deploy,
-      });
+      out.push(unit(`${rr ? "react-router" : "remix"}${shopify ? " (Shopify app)" : ""}`, entry));
       continue;
     }
-    const server = NODE_SERVERS.find((s) => d[s]);
-    if (server) {
-      const fromScript = scriptEntry(pkg.scripts?.start) ?? scriptEntry(pkg.scripts?.dev);
-      const fromMain = pkg.main ? joinPath(dir, pkg.main) : null;
-      // Prefer the source file over a built one: dist/server.js → src/server.ts.
-      const b = fromScript ? joinPath(dir, fromScript) : fromMain;
-      const src = b
-        ? firstExisting(repo, ".", [
-            b.replace(/(^|\/)(dist|build|lib)\//, "$1src/").replace(/\.[cm]?js$/, ".ts"),
-            b.replace(/(^|\/)(dist|build|lib)\//, "$1src/"),
-            b,
-          ])
-        : null;
+    if (d.electron) {
       const entry =
-        src ??
-        firstExisting(repo, dir, ["src/index.ts", "src/server.ts", "src/app.ts", "index.js", "server.js", "app.js"]);
-      out.push({
-        name,
-        dir,
-        runtime: "node",
-        framework: server.replace(/^@\w+\//, "").replace("-server", ""),
-        entry,
-        deploy,
-      });
+        sourceEntry(repo, dir, pkg) ??
+        firstExisting(repo, dir, [
+          "src/main.ts",
+          "src/main/index.ts",
+          "electron/main.ts",
+          "main.js",
+          "src/main.js",
+          "electron/main.js",
+        ]);
+      out.push(unit("electron", entry));
+      continue;
+    }
+    if (d.expo || d["react-native"]) {
+      const expoRouter = pkg.main === "expo-router/entry" || !!d["expo-router"];
+      // Expo starts from the router layout or App; bare React Native from index.js (AppRegistry).
+      const main = pkg.main && !pkg.main.includes("/entry") && !pkg.main.includes("node_modules") ? [pkg.main] : [];
+      const apps = ["App.tsx", "App.jsx", "App.js"];
+      const index = ["index.js", "index.ts", "index.tsx"];
+      const entry = firstExisting(repo, dir, [
+        ...(expoRouter ? ["app/_layout.tsx", "app/_layout.jsx", "app/_layout.js", "src/app/_layout.tsx"] : []),
+        ...main,
+        ...(d.expo ? [...apps, ...index] : [...index, ...apps]),
+      ]);
+      out.push(unit(d.expo ? "expo" : "react-native", entry));
+      continue;
+    }
+    const server = NODE_SERVERS.find(([dep]) => d[dep])?.[1];
+    const bun = runsOnBun(pkg);
+    if (server || bun) {
+      const entry =
+        sourceEntry(repo, dir, pkg) ??
+        firstExisting(repo, dir, [
+          "src/main.ts",
+          "src/index.ts",
+          "src/server.ts",
+          "src/app.ts",
+          "index.ts",
+          "index.js",
+          "server.js",
+          "app.js",
+        ]);
+      out.push(unit(server ?? (bun ? "bun" : "node"), entry, bun ? "bun" : "node"));
       continue;
     }
     // A single-page app shipped as files (nginx image, Pages): errors come from the browser.
     if (d.vite && SPA_LIBS.some((l) => d[l]) && hosted) {
       out.push({ name, dir, runtime: "node", framework: "browser app (vite)", entry: spaEntry(repo, dir), deploy });
     }
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ Deno
+
+type DenoJson = { tasks?: Record<string, string>; imports?: Record<string, string>; main?: string };
+
+/** Deno projects (deno.json / deno.jsonc): their entry from the start task, or main.ts. */
+function denoUnits(repo: Repo, repoName: string): Unit[] {
+  const out: Unit[] = [];
+  for (const path of repo.files.filter((f) => /(^|\/)deno\.jsonc?$/.test(f))) {
+    const dir = dirOf(path);
+    const cfg = readJson<DenoJson>(repo, path) ?? {};
+    const task = scriptEntry(cfg.tasks?.start) ?? scriptEntry(cfg.tasks?.dev) ?? scriptEntry(cfg.tasks?.serve);
+    const entry =
+      (task ? firstExisting(repo, dir, [task.replace(/^\.\//, "")]) : null) ??
+      firstExisting(repo, dir, ["main.ts", "src/main.ts", "server.ts", "main.tsx", "mod.ts"]);
+    if (!entry) continue;
+    const imports = Object.keys(cfg.imports ?? {}).join(" ") + (repo.read(entry) ?? "");
+    const framework = /\$fresh|@fresh\/core/.test(imports)
+      ? "fresh"
+      : /\bhono\b/.test(imports)
+        ? "hono"
+        : /\boak\b/.test(imports)
+          ? "oak"
+          : null;
+    out.push({ name: unitName(dir, repoName), dir, runtime: "deno", framework, entry, deploy: { kind: "local" } });
   }
   return out;
 }
@@ -372,56 +502,32 @@ function goUnits(repo: Repo): Unit[] {
       if (/^package main\b/m.test(text) && /^func main\(\)/m.test(text)) mains.set(dirOf(f), f);
     }
     for (const [dir, file] of mains) {
-      const src = filesIn(repo, dir)
-        .filter((f) => f.endsWith(".go"))
-        .map((f) => repo.read(f) ?? "")
-        .join("\n");
-      const framework = src.includes('"github.com/gin-gonic/gin"')
-        ? "gin"
-        : src.includes('"go.temporal.io/sdk/worker"')
-          ? "temporal"
-          : src.includes('"github.com/labstack/echo')
-            ? "echo"
-            : src.includes('"net/http"')
-              ? "net/http"
-              : null;
+      // Its own package and the module packages it imports: the router is often built elsewhere.
+      const g = goUnit(repo, dir);
       out.push({
         name: unitName(dir, baseName(modName)),
         dir,
         runtime: "go",
-        framework,
+        framework: g.framework,
         entry: file,
         deploy: { kind: "local" },
+        adapters: g.adapters,
       });
     }
   }
   return out;
 }
 
-/** Temporal schedules created in Go code: `ScheduleOptions{ ID: "…", Spec: … }`. */
-function temporalJobs(repo: Repo): Job[] {
-  const out: Job[] = [];
-  for (const f of repo.files.filter((x) => x.endsWith(".go") && !x.endsWith("_test.go"))) {
-    const text = repo.read(f) ?? "";
-    for (const m of text.matchAll(/ScheduleOptions\{/g)) {
-      const block = text.slice(m.index ?? 0, (m.index ?? 0) + 800);
-      const id = /\bID:\s*"([^"]+)"/.exec(block)?.[1];
-      if (!id) continue;
-      const cron = /CronExpressions:\s*\[\]string\{\s*"([^"]+)"/.exec(block)?.[1];
-      const schedule = cron ?? goEvery(/Every:\s*([^,}\n]+)/.exec(block)?.[1] ?? "") ?? "on a schedule";
-      out.push({ name: id, schedule, source: "temporal", file: f });
-    }
-  }
-  return out;
+/** Temporal schedules created in Go code, as jobs; plus the prefixes of runtime-made ones. */
+function temporalJobs(repo: Repo): { jobs: Job[]; dynamic: string[] } {
+  const t = temporalSchedules(repo);
+  return {
+    jobs: t.schedules.map((s) => ({ name: s.id, schedule: s.schedule, source: "temporal" as const, file: s.file })),
+    dynamic: t.dynamic,
+  };
 }
 
-/** `30 * time.Minute` → "every 30 minutes"; `time.Hour` → "every 1 hour". */
-export function goEvery(expr: string): string | null {
-  const m = /^\s*(?:(\d+)\s*\*\s*)?time\.(Second|Minute|Hour)\s*$/.exec(expr);
-  if (!m) return null;
-  const n = Number(m[1] ?? 1);
-  return `every ${n} ${(m[2] ?? "").toLowerCase()}${n === 1 ? "" : "s"}`;
-}
+export { goEvery } from "./golang.js";
 
 // ------------------------------------------------------------------ Python
 
@@ -613,8 +719,9 @@ export function detect(repo: Repo, repoName: string): Detection {
   const a = aws(repo);
   const docker = dockerfiles(repo);
   const hasDocker = (dir: string) => docker.some((x) => x.dir === dir);
-  // Folders with a server on Cloudflare (Workers, Pages Functions) aren't also Node services.
-  const cfServer = new Set(cf.filter((u) => u.entry !== null).map((u) => u.dir));
+  const deno = denoUnits(repo, repoName);
+  // Folders with a server on Cloudflare (Workers, Pages Functions) or Deno aren't also Node services.
+  const cfServer = new Set([...cf.filter((u) => u.entry !== null).map((u) => u.dir), ...deno.map((u) => u.dir)]);
   const node = nodeUnits(repo, cfServer, repoName, (dir) => hasDocker(dir) || hasStart(repo, dir));
   const skipped: string[] = [];
   const deployed = (u: Unit): Unit | null => {
@@ -624,8 +731,14 @@ export function detect(repo: Repo, repoName: string): Detection {
         ...u,
         deploy: { kind: "ecs", service: t.service ?? t.family ?? t.resource, taskDefinition: t.resource },
       };
-    if (u.runtime === "node") {
-      if (u.framework === "next" || u.deploy.kind !== "local" || hasDocker(u.dir) || hasStart(repo, u.dir)) return u;
+    if (u.runtime === "node" || u.runtime === "bun") {
+      if (
+        APP_FRAMEWORKS.has(u.framework ?? "") ||
+        u.deploy.kind !== "local" ||
+        hasDocker(u.dir) ||
+        hasStart(repo, u.dir)
+      )
+        return u;
       skipped.push(u.name);
       return null;
     }
@@ -641,27 +754,31 @@ export function detect(repo: Repo, repoName: string): Detection {
   };
   const kept = [...goUnits(repo), ...node].map(deployed).filter((u): u is Unit => u !== null);
   const py = pythonUnits(a.lambdas, a.archives, a.vars);
-  const units = dedupe([...kept, ...cf, ...py]).sort(
+  const units = dedupe([...kept, ...cf, ...deno, ...py]).sort(
     (x, y) => x.dir.localeCompare(y.dir) || x.name.localeCompare(y.name),
   );
   const lock = (f: string) => repo.files.includes(f);
+  const temporal = temporalJobs(repo);
   return {
     repoName,
     units,
     topics: a.topics,
     alarms: a.alarms,
-    jobs: [...a.jobs, ...jobs, ...temporalJobs(repo)],
+    jobs: [...a.jobs, ...jobs, ...temporal.jobs],
+    temporalDynamic: temporal.dynamic,
     ecs: a.ecs,
     tfDir: a.tfDir,
     awsRegion: a.region,
     skipped: skipped.sort(),
+    tools: detectTools(repo),
     packageManager: lock("pnpm-lock.yaml")
       ? "pnpm"
       : lock("yarn.lock")
         ? "yarn"
         : lock("bun.lockb") || lock("bun.lock")
           ? "bun"
-          : lock("package-lock.json") || units.some((u) => u.runtime === "node" || u.runtime === "cloudflare")
+          : lock("package-lock.json") ||
+              units.some((u) => u.runtime === "node" || u.runtime === "bun" || u.runtime === "cloudflare")
             ? "npm"
             : null,
   };

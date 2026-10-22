@@ -340,3 +340,11 @@ export function cliSetupPager(n: { services: number }): PagerView {
 
 /** While a screen's data loads. */
 export const LOADING_PAGER: PagerView = { lines: ["LOADING", "ONE MOMENT"], tone: "off" };
+
+// ------------------------------------------------------------------ Other tools (alert webhooks)
+
+/** Before a key: say what to do. After: the count of tools ready, and the next step. */
+export function sourcesPager(hasKey: boolean, tools: number): PagerView {
+  if (!hasKey) return view("ALERTS FROM TOOLS", pick("MAKE A KEY TO START", "MAKE A KEY"), "off");
+  return view(pick(`${tools} TOOLS READY`, "TOOLS READY"), pick("PASTE A URL IN ONE", "PASTE A URL"), "amber");
+}

@@ -1,4 +1,4 @@
-.PHONY: install dev test typecheck lint fmt e2e drill ci hooks deploy-prod prod-secrets publish-sdk-js publish-sdk-go
+.PHONY: install dev test typecheck lint fmt e2e drill ci hooks deploy-prod prod-secrets publish-sdk-js publish-sdk-go publish-sdk-python
 
 install:
 	pnpm install
@@ -48,7 +48,7 @@ prod-secrets:
 ## SDK releases: the owner runs these. No tokens in the repo.
 ## make publish-sdk-js: tests, builds and publishes sdk/js as "pagerless" on npm with your own
 ##   `npm login`. pnpm publish (not npm publish) so the workspace:* dev dependency is rewritten.
-## make publish-sdk-go VERSION=v0.1.0: vets, tests and leak-checks sdk/go, then pushes it as a clean
+## make publish-sdk-go VERSION=v0.2.0: vets, tests and leak-checks sdk/go (core and adapter modules), then pushes it as a clean
 ##   snapshot (no private history) to the public repo github.com/lcbasu/pagerless-go with tag <version>.
 publish-sdk-js:
 	@npm whoami >/dev/null 2>&1 || { echo "Not logged in to npm. Run: npm login"; exit 1; }
@@ -60,6 +60,25 @@ publish-sdk-js:
 	cd sdk/js && node scripts/leak-check.mjs
 	cd sdk/js && pnpm publish --access public --no-git-checks
 
-VERSION ?= v0.1.0
+VERSION ?= v0.2.0
 publish-sdk-go:
 	scripts/publish-sdk-go.sh $(VERSION)
+
+## make publish-sdk-python: type-checks and tests sdk/python, builds the sdist and wheel, leak-checks
+##   both, then uploads them as "pagerless" on PyPI. twine asks for your token (or reads ~/.pypirc /
+##   TWINE_PASSWORD); nothing is stored in the repo. Tools go in sdk/python/.venv-release.
+PY_SDK := sdk/python
+PY_VENV := $(PY_SDK)/.venv-release
+publish-sdk-python:
+	@v=$$(sed -n 's/^version = "\(.*\)"/\1/p' $(PY_SDK)/pyproject.toml); \
+	  grep -q "VERSION = \"$$v\"" $(PY_SDK)/src/pagerless/_version.py || { echo "Version mismatch: pyproject.toml says $$v, src/pagerless/_version.py differs."; exit 1; }; \
+	  if curl -fsS -o /dev/null "https://pypi.org/pypi/pagerless/$$v/json"; then echo "pagerless $$v is already on PyPI. Bump pyproject.toml and src/pagerless/_version.py."; exit 1; fi
+	test -x $(PY_VENV)/bin/python || python3 -m venv $(PY_VENV)
+	$(PY_VENV)/bin/python -m pip install -q --upgrade pip -r $(PY_SDK)/requirements-dev.txt
+	cd $(PY_SDK) && .venv-release/bin/python -m mypy
+	cd $(PY_SDK) && .venv-release/bin/python -m pytest
+	rm -rf $(PY_SDK)/dist
+	cd $(PY_SDK) && .venv-release/bin/python -m build
+	cd $(PY_SDK) && .venv-release/bin/python scripts/leak_check.py dist/*.whl dist/*.tar.gz
+	cd $(PY_SDK) && .venv-release/bin/python -m twine check --strict dist/*
+	cd $(PY_SDK) && .venv-release/bin/python -m twine upload dist/*

@@ -181,21 +181,33 @@ export function withPagerless<H>(handler: H, options: PagerlessOptions = {}): H 
   return handler;
 }
 
+export interface FetchInstrumentOptions {
+  /** Whose `fetch` to wrap. Default globalThis. */
+  target?: { fetch?: typeof fetch };
+  /** Return true for a network failure that is not worth reporting (browser: aborted, offline). */
+  ignore?: (err: unknown) => boolean;
+}
+
 /**
  * Wraps the global fetch so calls to other services that fail (network error, 5xx, 429) are
- * reported. Our own sends use the original fetch. Installed once; safe to call again.
+ * reported. Our own sends use the original fetch. Installed once; safe to call again. Returns a
+ * function that puts the original back (tests, hot reload).
  */
-export function instrumentGlobalFetch(): void {
+export function instrumentGlobalFetch(options: FetchInstrumentOptions = {}): () => void {
   try {
-    const g = globalThis as { fetch?: typeof fetch };
+    const g = options.target ?? (globalThis as { fetch?: typeof fetch });
     const original = g.fetch;
-    if (typeof original !== "function" || (original as unknown as Record<symbol, unknown>)[ORIGINAL_FETCH]) return;
+    if (typeof original !== "function" || (original as unknown as Record<symbol, unknown>)[ORIGINAL_FETCH]) {
+      return () => undefined;
+    }
+    const ignore = options.ignore;
     const wrapped = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       let host = "";
       let method = "GET";
       try {
         const req = isRequest(input) ? input : undefined;
-        const url = new URL(req ? req.url : String(input));
+        const base = (globalThis as { location?: { href?: string } }).location?.href;
+        const url = new URL(req ? req.url : String(input), base);
         host = url.host;
         method = init?.method ?? req?.method ?? "GET";
       } catch {
@@ -208,7 +220,7 @@ export function instrumentGlobalFetch(): void {
         }
         return res;
       } catch (err) {
-        if (host) {
+        if (host && !ignore?.(err)) {
           const e = err as { name?: unknown; message?: unknown };
           getClient()?.recordOutbound({
             host,
@@ -222,7 +234,11 @@ export function instrumentGlobalFetch(): void {
     };
     Object.defineProperty(wrapped, ORIGINAL_FETCH, { value: original });
     g.fetch = wrapped as typeof fetch;
+    return () => {
+      if (g.fetch === (wrapped as typeof fetch)) g.fetch = original;
+    };
   } catch {
     // A frozen global fetch just means no outbound reporting.
+    return () => undefined;
   }
 }

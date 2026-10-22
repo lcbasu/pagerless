@@ -57,15 +57,20 @@ function scheduleGo(s: JobSchedule | null): string {
     : `, pagerless.WithSchedule(pagerless.Schedule{Every: ${s.expectEverySeconds} * time.Second})`;
 }
 
-/** The one line that makes this job report each run, in the job's own language. */
-export function pingLine(j: Job, eventsBase: string): string {
+/**
+ * The one line that makes this job report each run, in the job's own language. A Temporal
+ * schedule needs none once its worker has the Pagerless interceptor (`temporalWired`).
+ */
+export function pingLine(j: Job, eventsBase: string, temporalWired = false): string {
   const slug = j.name === "<job>" ? "<job>" : jobSlug(j.name);
   const sch = jobSchedule(j);
   switch (j.source) {
     case "wrangler":
       return `in scheduled(): await checkIn("${slug}"${scheduleJs(sch)}) (from "pagerless")`;
     case "temporal":
-      return `at the end of the workflow: pagerless.CheckIn(ctx, "${slug}"${scheduleGo(sch)})`;
+      return temporalWired
+        ? "nothing: the worker's Pagerless interceptor checks in every scheduled run"
+        : `in worker.Options: Interceptors: []interceptor.WorkerInterceptor{pagerlesstemporal.New(c)} (or pagerless.CheckIn(ctx, "${slug}"${scheduleGo(sch)}) at the end of the workflow)`;
     default:
       return `at the end of its target: POST ${eventsBase}/v1/checkins/${slug} with Authorization: Bearer $PAGERLESS_KEY`;
   }

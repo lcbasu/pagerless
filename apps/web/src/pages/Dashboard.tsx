@@ -458,7 +458,13 @@ export function Apps() {
                 <b>{p.name}</b>
                 <p className="muted">{appLine(p, now(), openFor(p.id))}</p>
               </div>
-              <span />
+              <Link
+                to={`/apps/${encodeURIComponent(p.id)}/tools`}
+                className="btn alt sm"
+                aria-label={`Other tools for ${p.name}`}
+              >
+                Other tools
+              </Link>
             </li>
             <Jobs projectId={p.id} />
           </Fragment>

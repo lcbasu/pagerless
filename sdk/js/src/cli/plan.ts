@@ -2,8 +2,10 @@ import type { CliCapabilities } from "@pagerless/schema/cli";
 import { type Change, changes, GO_MODULE, gitIgnores, ssmName } from "./codemod.js";
 import { alarmCount, type Detection, type Job, type Unit } from "./detect.js";
 import { unifiedDiff } from "./diff.js";
+import { goImports, goModDir } from "./golang.js";
 import { pingLine } from "./jobs.js";
-import { joinPath, type Repo } from "./repo.js";
+import { dirOf, joinPath, type Repo } from "./repo.js";
+import { type Hookup, hookups } from "./tools.js";
 
 /**
  * The plan: what connect will change, where each key goes, which alarms and jobs it found. Built
@@ -35,6 +37,10 @@ export type Plan = {
   /** null = not known yet (dry run without signing in). */
   caps: CliCapabilities | null;
   projectSlug: string;
+  /** A Temporal worker has (or gets) the Pagerless interceptor: its schedules check in on their own. */
+  temporalWired: boolean;
+  /** How to send each monitoring tool's alerts here. */
+  tools: Hookup[];
 };
 
 export function slug(s: string): string {
@@ -51,6 +57,8 @@ function keyTarget(repo: Repo, d: Detection, u: Unit, projectSlug: string, hasVe
   if (u.framework?.startsWith("browser app")) {
     return { kind: "none", why: "VITE_PAGERLESS_KEY at build" };
   }
+  if (u.framework === "expo") return { kind: "none", why: "EXPO_PUBLIC_PAGERLESS_KEY at build" };
+  if (u.framework === "react-native") return { kind: "none", why: "PAGERLESS_KEY inlined at build" };
   if (u.framework === "pages (static)") return { kind: "none", why: "static files" };
   switch (u.deploy.kind) {
     case "cloudflare-worker":
@@ -74,7 +82,14 @@ function keyTarget(repo: Repo, d: Detection, u: Unit, projectSlug: string, hasVe
 export function buildPlan(
   repo: Repo,
   d: Detection,
-  o: { caps: CliCapabilities | null; projectName: string; hasVercel: boolean; install: boolean },
+  o: {
+    caps: CliCapabilities | null;
+    projectName: string;
+    hasVercel: boolean;
+    install: boolean;
+    /** The web page listing each tool's URL; default: the product's Apps screen. */
+    toolsPage?: string;
+  },
 ): Plan {
   const projectSlug = slug(o.projectName);
   const change = changes(repo, d, { projectSlug });
@@ -109,24 +124,37 @@ export function buildPlan(
     );
     if (root && pkgDirs.length > 0) installs.push({ cmd: pm, args: ["install"], cwd: ".", why: "install pagerless" });
     else for (const dir of pkgDirs) installs.push({ cmd: pm, args: ["install"], cwd: dir, why: "install pagerless" });
-    const goDirs = new Set(
-      d.units
-        .filter((u) => u.runtime === "go" && change.edits.some((e) => e.path === u.entry))
-        .map((u) => goModDir(repo, u.dir)),
-    );
-    for (const dir of goDirs)
-      installs.push({ cmd: "go", args: ["get", `${GO_MODULE}@latest`], cwd: dir, why: "add the Go package" });
+    // Per Go module: the core and every adapter its edited files now import.
+    const goPkgs = new Map<string, Set<string>>();
+    for (const e of change.edits.filter((x) => x.path.endsWith(".go"))) {
+      const dir = goModDir(repo, dirOf(e.path));
+      const pkgs = goPkgs.get(dir) ?? new Set<string>();
+      for (const p of goImports(e.after)) if (p === GO_MODULE || p.startsWith(`${GO_MODULE}/`)) pkgs.add(p);
+      goPkgs.set(dir, pkgs);
+    }
+    for (const [dir, pkgs] of goPkgs) {
+      const mods = [GO_MODULE, ...[...pkgs].filter((p) => p !== GO_MODULE).sort()];
+      const adapters =
+        mods.length > 1
+          ? ` and its ${mods
+              .slice(1)
+              .map((m) => m.split("/").at(-1))
+              .join(", ")} adapter${mods.length > 2 ? "s" : ""}`
+          : "";
+      installs.push({
+        cmd: "go",
+        args: ["get", ...mods.map((m) => `${m}@latest`)],
+        cwd: dir,
+        why: `add the Go package${adapters}`,
+      });
+    }
   }
-  return { detection: d, change, keys, alarms, installs, caps: o.caps, projectSlug };
-}
-
-function goModDir(repo: Repo, dir: string): string {
-  let cur = dir;
-  for (;;) {
-    if (repo.files.includes(joinPath(cur, "go.mod"))) return cur;
-    if (cur === ".") return ".";
-    cur = cur.includes("/") ? cur.slice(0, cur.lastIndexOf("/")) : ".";
-  }
+  const wired = (t: string | null) => (t ?? "").includes("pagerlesstemporal.New(");
+  const temporalWired =
+    change.edits.some((e) => wired(e.after)) || repo.files.some((f) => f.endsWith(".go") && wired(repo.read(f)));
+  const ingestBase = (o.caps?.eventsUrl ?? `${DEFAULT_EVENTS}/v1/events`).replace(/\/v1\/events$/, "");
+  const tools = hookups(d.tools, { ingestBase, toolsPage: o.toolsPage ?? "https://app.pagerless.dev/apps" });
+  return { detection: d, change, keys, alarms, installs, caps: o.caps, projectSlug, temporalWired, tools };
 }
 
 // ------------------------------------------------------------------ rendering
@@ -165,13 +193,19 @@ export function keyWhere(t: KeyTarget): string {
 
 function unitChange(p: Plan, u: Unit): string {
   if (p.change.manual.some((m) => m.unit === u.name)) return "by hand (below)";
-  const e = u.entry ? p.change.edits.find((x) => x.path === u.entry) : undefined;
-  if (!e) return u.entry ? "already done" : "no code change";
-  if (e.before === null) return "new file";
-  const diff = unifiedDiff(e.path, e.before, e.after).split("\n");
-  const added = diff.filter((l) => l.startsWith("+") && !l.startsWith("+++")).length;
-  const removed = diff.filter((l) => l.startsWith("-") && !l.startsWith("---")).length;
-  return removed ? `+${added} −${removed} lines` : `+${added} line${added === 1 ? "" : "s"}`;
+  const paths = new Set([...(u.entry ? [u.entry] : []), ...(p.change.unitFiles?.[u.name] ?? [])]);
+  const es = p.change.edits.filter((x) => paths.has(x.path));
+  if (es.length === 0) return u.entry ? "already done" : "no code change";
+  if (es.length === 1 && es[0]?.before === null) return "new file";
+  let added = 0;
+  let removed = 0;
+  for (const e of es) {
+    const diff = unifiedDiff(e.path, e.before, e.after).split("\n");
+    added += diff.filter((l) => l.startsWith("+") && !l.startsWith("+++")).length;
+    removed += diff.filter((l) => l.startsWith("-") && !l.startsWith("---")).length;
+  }
+  const n = es.length > 1 ? ` in ${es.length} files` : "";
+  return removed ? `+${added} −${removed} lines${n}` : `+${added} line${added === 1 ? "" : "s"}${n}`;
 }
 
 /** Where a unit runs, in two words. */
@@ -229,7 +263,8 @@ export function renderPlan(p: Plan, s: Style): string {
   const pad = (x: string, n: number) => x + " ".repeat(Math.max(1, n - x.length));
   const rows = d.units.map((u) => [
     u.name,
-    [fw(u), where(u)].filter(Boolean).join(" · "),
+    // "Cloudflare · Workers", not "Cloudflare · Workers · Worker".
+    [fw(u), fw(u).includes(where(u)) ? "" : where(u)].filter(Boolean).join(" · "),
     unitChange(p, u),
     keyShort(p.keys.find((x) => x.unit === u)?.target),
   ]);
@@ -278,7 +313,17 @@ export function renderPlan(p: Plan, s: Style): string {
       if (!kinds.has(k)) kinds.set(k, j);
     }
     for (const [k, j] of kinds)
-      out.push(`    ${pad(`${k}:`, 15)}${s.dim(pingLine({ ...j, name: "<job>" }, base).replace("job", "job"))}`);
+      out.push(`    ${pad(`${k}:`, 15)}${s.dim(pingLine({ ...j, name: "<job>" }, base, p.temporalWired))}`);
+  }
+  if (p.tools.length > 0) {
+    out.push("");
+    out.push(s.bold("Other monitoring tools"));
+    out.push("  → their alerts open and close problems here. Connect changes nothing in them; do this once:");
+    for (const t of p.tools) {
+      out.push(`  ${t.title}`);
+      for (const step of t.steps) out.push(`    ${step}`);
+      if (t.snippet) for (const line of t.snippet.split("\n")) out.push(s.dim(`      ${line}`));
+    }
   }
   out.push("");
   out.push(s.bold("Undo access"));
@@ -298,10 +343,52 @@ export function renderPlan(p: Plan, s: Style): string {
   return `${out.join("\n")}\n`;
 }
 
+/** Framework ids → the names people know them by. */
+const FRAMEWORK_NAMES: Record<string, string> = {
+  next: "Next.js",
+  nuxt: "Nuxt",
+  sveltekit: "SvelteKit",
+  astro: "Astro",
+  "react-router": "React Router",
+  remix: "Remix",
+  nestjs: "NestJS",
+  express: "Express",
+  fastify: "Fastify",
+  koa: "Koa",
+  hono: "Hono",
+  fresh: "Fresh",
+  oak: "Oak",
+  electron: "Electron",
+  expo: "Expo",
+  "react-native": "React Native",
+  workers: "Workers",
+  pages: "Pages Functions",
+  "pages (static)": "Pages (static)",
+  gin: "Gin",
+  echo: "Echo",
+  temporal: "Temporal",
+  lambda: "Lambda",
+  trpc: "tRPC",
+};
+
+/** "next" → "Next.js"; "react-router (Shopify app)" → "React Router (Shopify app)". */
+export function frameworkName(id: string): string {
+  const exact = FRAMEWORK_NAMES[id];
+  if (exact) return exact;
+  const m = /^([^(]+?)(\s*\(.*\))?$/.exec(id);
+  const base = m?.[1] ?? id;
+  return `${FRAMEWORK_NAMES[base] ?? base}${m?.[2] ?? ""}`;
+}
+
+/** Desktop and phone apps: the runtime word would only mislead ("Node · Expo"). */
+const CLIENT_APPS = new Set(["electron", "expo", "react-native"]);
+
 function fw(u: Unit): string {
-  const r =
-    u.runtime === "cloudflare" ? "Cloudflare" : u.runtime === "node" ? "Node" : u.runtime === "go" ? "Go" : "Python";
-  return u.framework ? `${r} · ${u.framework}` : r;
+  const r = { cloudflare: "Cloudflare", node: "Node", bun: "Bun", deno: "Deno", go: "Go", python: "Python" }[u.runtime];
+  const own = u.framework && u.framework !== u.runtime ? frameworkName(u.framework) : null;
+  const name = own ? [own, ...(u.extras ?? []).map(frameworkName)].join(" + ") : null;
+  if (name && CLIENT_APPS.has(u.framework ?? "")) return name;
+  return name ? `${r} · ${name}` : r;
 }
 
 export function undoHosts(p: Plan): string[] {

@@ -2,9 +2,10 @@ import {
   CheckInEdit,
   CheckInSlug,
   type HeartbeatStatus,
+  HookSource,
   hashIngestKey,
   IdPrefix,
-  type IngestKeyRecord,
+  IngestKeyRecord,
   type ProjectStatusView,
   type ProjectView,
   type WeeklyView,
@@ -220,6 +221,41 @@ projects.delete("/:id/keys/:keyId", async (c) => {
   await upstream(c, "turn off the key", () => deps.keys.put(r.hash, JSON.stringify(record)));
   return c.json({ revoked: true, stopsWithinS: REVOKE_PROPAGATION_S });
 });
+
+// ------------------------------------------------------------------ webhook signing secrets, per key and tool
+
+const HookSecretBody = z.object({ secret: z.string().trim().min(8).max(256) });
+
+/**
+ * Saves (or, with null, removes) a tool's signing secret on an ingest key: Stripe's whsec_…,
+ * Sentry's client secret, or one the owner chose for GitHub, Grafana, Checkly or generic. Ingest
+ * then refuses deliveries for that tool that are not signed with it. Write-only: never echoed.
+ */
+async function setHookSecret(c: Ctx, secret: string | null) {
+  const a = await requireAccount(c, { ownerOnly: true });
+  const deps = c.var.deps;
+  const source = HookSource.safeParse(c.req.param("source"));
+  if (!source.success) throw notFound("Pagerless does not know this tool.");
+  const k = await deps.directory.getIngestKey(a.accountId, c.req.param("keyId") ?? "");
+  if (!k || k.projectId !== c.req.param("id")) throw notFound("We couldn't find this key.");
+  if (k.revokedAt !== null) throw new ApiError("conflict", "This key is turned off. Use a current key.");
+  const raw = await upstream(c, "read the key", () => deps.keys.get(k.hash));
+  const current = IngestKeyRecord.safeParse(raw === null ? null : JSON.parse(raw));
+  if (!current.success) throw new ApiError("internal", "This key could not be read. Create a new key.");
+  const hookSecrets = { ...current.data.hookSecrets };
+  if (secret === null) delete hookSecrets[source.data];
+  else hookSecrets[source.data] = secret;
+  const { hookSecrets: _old, ...rest } = current.data;
+  const next: IngestKeyRecord = Object.keys(hookSecrets).length > 0 ? { ...rest, hookSecrets } : rest;
+  await upstream(c, "save the secret", () => deps.keys.put(k.hash, JSON.stringify(next)));
+  return c.json({ source: source.data, saved: secret !== null, takesEffectWithinS: REVOKE_PROPAGATION_S });
+}
+
+projects.put("/:id/keys/:keyId/hook-secrets/:source", async (c) => {
+  const { secret } = await readJson(c, HookSecretBody);
+  return setHookSecret(c, secret);
+});
+projects.delete("/:id/keys/:keyId/hook-secrets/:source", (c) => setHookSecret(c, null));
 
 // ------------------------------------------------------------------ API tokens for agents (MCP + REST)
 

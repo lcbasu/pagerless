@@ -1,6 +1,40 @@
 import { SDK_VERSION } from "../version.js";
-import type { Detection, EcsTask } from "./detect.js";
-import { joinPath, type Repo } from "./repo.js";
+import type { Detection, EcsTask, Unit } from "./detect.js";
+import {
+  astroMiddleware,
+  electronMain,
+  expressMain,
+  type FrameworkEdit,
+  fastifyMain,
+  hasTrpcAdapter,
+  honoMain,
+  koaMain,
+  nestMain,
+  nextInstrumentation as nextInstrumentationFor,
+  nuxtPlugin,
+  reactNativeEntry,
+  remixEntry,
+  svelteHooks,
+  topOfModule,
+  trpcFile,
+} from "./frameworks.js";
+import {
+  GO_ADAPTERS,
+  GO_MODULE,
+  type GoWire,
+  goAlias,
+  goImports,
+  goUnitFiles,
+  isRouter,
+  routerUseLine,
+  wireGrpcClients,
+  wireGrpcServer,
+  wireRouter,
+  wireSlog,
+  wireTemporalClient,
+  wireTemporalWorker,
+} from "./golang.js";
+import { filesUnder, joinPath, type Repo, skipped } from "./repo.js";
 import { indentAt, matchBracket } from "./scan.js";
 import { tfBlocks } from "./terraform.js";
 
@@ -12,12 +46,18 @@ import { tfBlocks } from "./terraform.js";
 
 export type Edit = { path: string; before: string | null; after: string; why: string };
 export type Manual = { unit: string; what: string };
-export type Change = { edits: Edit[]; manual: Manual[] };
+export type Change = {
+  edits: Edit[];
+  manual: Manual[];
+  /** The files changed for each unit (a Go router is often built outside main.go). */
+  unitFiles?: Record<string, string[]>;
+};
 
-export const GO_MODULE = "github.com/lcbasu/pagerless-go";
+export { GO_MODULE };
 export const SSM_DATA = "data.aws_ssm_parameter.pagerless_key";
 
-const AUTO_RE = /(?:from\s+|import\s+|require\(\s*)["']pagerless\/auto["']/;
+/** `pagerless/auto`, also as Deno's `npm:pagerless@0.2.0/auto`. */
+const AUTO_RE = /(?:from\s+|import\s+|require\(\s*)["'](?:npm:)?pagerless(?:@[^/"']+)?\/auto["']/;
 
 /** Applies `fn` to a file's text: an Edit when it changed, nothing when it was already done. */
 function edit(repo: Repo, path: string, why: string, fn: (text: string) => string | null): Edit | Manual | null {
@@ -41,35 +81,20 @@ function push(out: Change, x: Edit | Manual | null, manualText?: string, record?
 
 // ------------------------------------------------------------------ JS/TS
 
-/** Index after shebang, directives ("use client"…) and leading comments: where a first import goes. */
-function topOfModule(text: string): number {
-  const re = /^(?:#![^\n]*\n|\s+|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/|(["'])use [a-z ]+\1;?[^\S\n]*\n)/;
-  let i = 0;
-  for (;;) {
-    const m = re.exec(text.slice(i));
-    if (!m || m[0].length === 0) return i;
-    i += m[0].length;
-  }
-}
-
 /** Adds `import "pagerless/auto";` as the first import (it must load before the app's own code). */
-export function addAutoImport(text: string, cjs = false): string {
+export function addAutoImport(text: string, cjs = false, spec = "pagerless/auto"): string {
   if (AUTO_RE.test(text)) return text;
   const at = topOfModule(text);
-  const line = cjs ? `require("pagerless/auto");\n` : `import "pagerless/auto";\n`;
+  const line = cjs ? `require("${spec}");\n` : `import "${spec}";\n`;
   return `${text.slice(0, at)}${line}${text.slice(at)}`;
 }
 
-/** Next.js loads `instrumentation.ts` once per server start; Node only (the edge runtime has no process hooks). */
+/**
+ * Next.js `instrumentation.ts`: `register` starts Pagerless, `onRequestError` reports what Next
+ * catches (render, route handlers, actions, middleware) on both runtimes.
+ */
 export function nextInstrumentation(text: string | null): string | null {
-  const body = `if (process.env.NEXT_RUNTIME === "nodejs") await import("pagerless/auto");`;
-  if (text === null) return `export async function register() {\n  ${body}\n}\n`;
-  if (AUTO_RE.test(text)) return text;
-  const m = /export\s+async\s+function\s+register\s*\([^)]*\)\s*(?::\s*[^{]+)?\{/.exec(text);
-  if (!m)
-    return /\bregister\b/.test(text) ? null : `${text.trimEnd()}\n\nexport async function register() {\n  ${body}\n}\n`;
-  const at = (m.index ?? 0) + m[0].length;
-  return `${text.slice(0, at)}\n  ${body}${text.slice(at)}`;
+  return nextInstrumentationFor(text, (t) => AUTO_RE.test(t));
 }
 
 /** Workers: `export default {…}` / `export default app` → wrapped with withPagerless. */
@@ -218,7 +243,10 @@ export function addDependency(text: string, name: string, range: string): string
 export function addGoImports(text: string, paths: string[]): string {
   const pathOf = (l: string) => /"([^"]+)"/.exec(l)?.[1] ?? "";
   const isStd = (p: string) => !p.split("/")[0]?.includes(".");
-  const line = (p: string) => (p === GO_MODULE ? `\tpagerless "${p}"` : `\t"${p}"`);
+  const line = (p: string) => {
+    const alias = goAlias(p);
+    return alias ? `\t${alias} "${p}"` : `\t"${p}"`;
+  };
   const block = /^import \(\n([\s\S]*?)\n\)/m.exec(text);
   if (!block) {
     const imports = [...text.matchAll(/^import\s+(?:\w+\s+)?"([^"]+)"[^\S\n]*\n/gm)];
@@ -284,8 +312,9 @@ export function addGoImports(text: string, paths: string[]): string {
 }
 
 /**
- * Go main: Init on start, flush on exit, and the HTTP handler wrapped. Gin's engine is an
- * http.Handler, so the same wrap reports its 5xx (gin.Recovery turns panics into 500s).
+ * Go main: Init on start, flush on exit, and, for a plain net/http server, the handler wrapped.
+ * Routers (Gin, Echo, chi…) get their own adapter where they are built instead (goChanges): it
+ * sees panics before the router's recovery and names routes by template.
  */
 export function goMain(text: string, framework: string | null): { text: string; manual: string | null } {
   if (/\bpagerless\.Init\(/.test(text)) return { text, manual: null };
@@ -300,8 +329,7 @@ export function goMain(text: string, framework: string | null): { text: string; 
 \t}()
 ${text.slice(at)}`;
   let manual: string | null = null;
-  const http = framework === "gin" || framework === "net/http" || framework === "echo";
-  if (http) {
+  if (framework === "net/http") {
     // Only inside main's own body, line by line in code: never a comment, a const block or another func.
     const open = at - 2;
     const close = matchBracket(out, open, "go");
@@ -404,6 +432,7 @@ export function changes(base: Repo, d: Detection, o: PlanOptions): Change {
     working.set(e.path, e.after);
     out.edits.push(e);
   };
+  const touched: Record<string, string[]> = {};
   const range = `^${SDK_VERSION}`;
   const pkgDone = new Set<string>();
   const addPkg = (dir: string) => {
@@ -417,34 +446,117 @@ export function changes(base: Repo, d: Detection, o: PlanOptions): Change {
       record,
     );
   };
+  /** A framework codemod on one file: its edit, and its by-hand note when it couldn't finish. */
+  const framework = (u: Unit, path: string, why: string, fn: (text: string) => FrameworkEdit): void => {
+    const before = repo.read(path);
+    if (before === null) return;
+    const r = fn(before);
+    if (r.text !== before) record({ path, before, after: r.text, why });
+    if (r.manual) out.manual.push({ unit: u.name, what: r.manual });
+  };
+  /** A file Pagerless owns or creates: null from `fn` means it couldn't be done safely. */
+  const file = (
+    u: Unit,
+    path: string,
+    why: string,
+    fn: (text: string | null) => string | null,
+    manual: string,
+  ): void => {
+    const before = repo.read(path);
+    const after = fn(before);
+    if (after === null) out.manual.push({ unit: u.name, what: manual });
+    else if (after !== before) record({ path, before, after, why });
+  };
+  const jsUnit = (u: Unit): void => {
+    const fw = u.framework ?? "";
+    if (!u.entry) {
+      out.manual.push({
+        unit: u.name,
+        what: fw.startsWith("react-router")
+          ? "run npx react-router reveal entry.server, then npx pagerless connect again"
+          : `add import "pagerless/auto" as the first line of your server entry`,
+      });
+      return;
+    }
+    const entry = u.entry;
+    const denoSpec = u.runtime === "deno" && repo.read(joinPath(u.dir, "package.json")) === null;
+    if (!denoSpec) addPkg(u.dir);
+    if (fw.startsWith("browser app")) {
+      push(out, edit(repo, entry, "start Pagerless in the browser", addBrowserInit), undefined, record);
+    } else if (fw === "next") {
+      file(
+        u,
+        entry,
+        "start Pagerless and report what Next.js catches",
+        nextInstrumentation,
+        `export register and onRequestError from "pagerless/next" in ${entry}`,
+      );
+    } else if (fw === "nuxt") {
+      file(
+        u,
+        entry,
+        "report Nuxt server errors (Nitro plugin)",
+        (t) => nuxtPlugin(t)?.text ?? null,
+        `export { default } from "pagerless/nuxt" in a Nitro plugin`,
+      );
+    } else if (fw === "sveltekit") {
+      file(
+        u,
+        entry,
+        "report what SvelteKit's handleError sees",
+        svelteHooks,
+        `export const handleError = handleErrorWithPagerless(yours) (pagerless/sveltekit) in ${entry}`,
+      );
+    } else if (fw === "astro") {
+      file(
+        u,
+        entry,
+        "report what Astro pages and endpoints throw",
+        astroMiddleware,
+        `put onRequest from "pagerless/astro" first in ${entry}'s sequence(), or add pagerless() to astro.config integrations`,
+      );
+    } else if (fw === "electron") {
+      framework(u, entry, "start Pagerless in the main process", electronMain);
+    } else if (fw === "expo" || fw === "react-native") {
+      framework(u, entry, "start Pagerless before the app renders", (t) => reactNativeEntry(t, fw === "expo"));
+    } else {
+      const text = repo.read(entry) ?? "";
+      const cjs = entry.endsWith(".cjs") || (/\brequire\(/.test(text) && !/^\s*(import|export)\s/m.test(text));
+      const spec = denoSpec ? `npm:pagerless@^${SDK_VERSION}/auto` : "pagerless/auto";
+      push(
+        out,
+        edit(repo, entry, "load Pagerless first", (t) => addAutoImport(t, cjs, spec)),
+        undefined,
+        record,
+      );
+      if (fw.startsWith("react-router") || fw.startsWith("remix")) {
+        const spec2 = fw.startsWith("remix") ? "pagerless/remix" : "pagerless/react-router";
+        file(
+          u,
+          entry,
+          "report loader, action and render errors",
+          (t) => (t === null ? null : remixEntry(t, spec2)),
+          `call handleError from "${spec2}" in ${entry}'s handleError`,
+        );
+      } else if (fw === "nestjs") framework(u, entry, "report errors Nest answers itself", nestMain);
+      else if (fw === "express") framework(u, entry, "report errors Express answers itself", expressMain);
+      else if (fw === "fastify") framework(u, entry, "report errors Fastify answers itself", fastifyMain);
+      else if (fw === "koa") framework(u, entry, "report errors Koa answers itself", koaMain);
+      else if (fw === "hono") framework(u, entry, "report errors Hono answers itself", honoMain);
+    }
+    if (u.extras?.includes("trpc")) {
+      for (const f of filesUnder(repo, u.dir)) {
+        if (!/\.[cm]?[jt]sx?$/.test(f) || /\.(test|spec)\.[cm]?[jt]sx?$/.test(f) || skipped(f)) continue;
+        if (hasTrpcAdapter(repo.read(f) ?? "")) framework(u, f, "report tRPC procedure errors", trpcFile);
+      }
+    }
+  };
   for (const u of d.units) {
     switch (u.runtime) {
       case "node":
-        if (!u.entry) {
-          out.manual.push({ unit: u.name, what: `add import "pagerless/auto" as the first line of your server entry` });
-          break;
-        }
-        addPkg(u.dir);
-        if (u.framework?.startsWith("browser app")) {
-          push(out, edit(repo, u.entry, "start Pagerless in the browser", addBrowserInit), undefined, record);
-        } else if (u.framework === "next") {
-          const before = repo.read(u.entry);
-          const after = nextInstrumentation(before);
-          if (after === null)
-            out.manual.push({ unit: u.name, what: `call import("pagerless/auto") in ${u.entry}'s register()` });
-          else if (after !== before)
-            record({ path: u.entry, before, after, why: "load Pagerless when the server starts" });
-        } else {
-          const cjs =
-            u.entry.endsWith(".cjs") ||
-            (/\brequire\(/.test(repo.read(u.entry) ?? "") && !/^\s*(import|export)\s/m.test(repo.read(u.entry) ?? ""));
-          push(
-            out,
-            edit(repo, u.entry, "load Pagerless first", (t) => addAutoImport(t, cjs)),
-            undefined,
-            record,
-          );
-        }
+      case "bun":
+      case "deno":
+        jsUnit(u);
         break;
       case "cloudflare":
         if (!u.entry) break;
@@ -474,25 +586,12 @@ export function changes(base: Repo, d: Detection, o: PlanOptions): Change {
             `wrap your Worker's default export: export default withPagerless(worker) in ${u.entry}`,
             record,
           );
+          if (u.framework === "hono") framework(u, u.entry, "report errors Hono answers itself", honoMain);
         }
         break;
-      case "go": {
-        if (!u.entry) break;
-        const before = repo.read(u.entry);
-        if (before === null) break;
-        const r = goMain(before, u.framework);
-        if (r.text !== before)
-          record({
-            path: u.entry,
-            before,
-            after: r.text,
-            why:
-              "start Pagerless, flush on exit" +
-              (u.framework && u.framework !== "temporal" ? ", report 5xx and panics" : ""),
-          });
-        if (r.manual) out.manual.push({ unit: u.name, what: r.manual });
+      case "go":
+        goChanges(repo, u, d, record, out, touched);
         break;
-      }
       case "python":
         break;
     }
@@ -524,7 +623,83 @@ export function changes(base: Repo, d: Detection, o: PlanOptions): Change {
     if (after !== null && after !== before) record({ path, before, after, why: "let ECS read the key" });
   }
   // One edit per file: later edits to the same file build on earlier ones.
-  return { edits: mergeEdits(out.edits), manual: out.manual };
+  return { edits: mergeEdits(out.edits), manual: out.manual, unitFiles: touched };
+}
+
+/**
+ * A Go unit: Init and flush in main, then each framework's adapter where that framework is set
+ * up, in whichever of the unit's own files that is. Each step only inserts and checks for its
+ * own line first, so a second run changes nothing.
+ */
+function goChanges(
+  repo: Repo,
+  u: Unit,
+  d: Detection,
+  record: (e: Edit) => void,
+  out: Change,
+  touched: Record<string, string[]>,
+): void {
+  if (!u.entry) return;
+  const files = goUnitFiles(repo, u.dir);
+  const adapters = u.adapters ?? [];
+  const routers = adapters.filter(isRouter);
+  // A plain net/http server (no router, gRPC or Temporal adapter) gets the handler wrapped.
+  const plainHttp =
+    adapters.length === 0 &&
+    u.framework === "net/http" &&
+    files.some((f) => goImports(repo.read(f) ?? "").includes("net/http"));
+  const mark = (path: string) => {
+    touched[u.name] = [...new Set([...(touched[u.name] ?? []), path])];
+  };
+  const save = (path: string, before: string, after: string, why: string) => {
+    if (after === before) return;
+    record({ path, before, after, why });
+    mark(path);
+  };
+  const entry = repo.read(u.entry);
+  if (entry !== null) {
+    const r = goMain(entry, plainHttp ? "net/http" : u.framework);
+    save(u.entry, entry, r.text, `start Pagerless, flush on exit${plainHttp ? ", report 5xx and panics" : ""}`);
+    if (r.manual) out.manual.push({ unit: u.name, what: r.manual });
+  }
+  /** Runs one wiring over the unit's files; false when no file had the thing to wire. */
+  const wire = (fn: (text: string) => GoWire | null, imports: string[], why: string, once = false): boolean => {
+    let found = false;
+    for (const f of files) {
+      if (once && found) break;
+      const before = repo.read(f);
+      if (before === null) continue;
+      const r = fn(before);
+      if (r === null) continue;
+      found = true;
+      if ("manual" in r) {
+        out.manual.push({ unit: u.name, what: r.manual });
+        continue;
+      }
+      if (r.text !== before) save(f, before, addGoImports(r.text, imports), why);
+    }
+    return found;
+  };
+  for (const a of routers) {
+    const info = GO_ADAPTERS[a];
+    const ok = wire((t) => wireRouter(t, a), [info.path], `report ${info.label} panics and per-route health`);
+    if (!ok)
+      out.manual.push({ unit: u.name, what: `add ${routerUseLine(a, "r")} where your ${info.label} router is built` });
+  }
+  if (routers.length > 0 && files.some((f) => /\bpagerless\.Middleware\(/.test(repo.read(f) ?? ""))) {
+    out.manual.push({
+      unit: u.name,
+      what: `remove pagerless.Middleware(…) around the ${GO_ADAPTERS[routers[0] ?? "gin"].label} router: its adapter records requests now (else they count twice)`,
+    });
+  }
+  if (adapters.includes("grpc")) {
+    const g = GO_ADAPTERS.grpc.path;
+    wire(wireGrpcServer, ["google.golang.org/grpc", g], "report gRPC server failures and per-method health");
+    wire(wireGrpcClients, ["google.golang.org/grpc", g], "report failed outbound gRPC calls");
+  }
+  if (adapters.includes("temporal")) temporalChanges(repo, u, d, files, save, out);
+  // One logger is the default: wrap it once.
+  wire(wireSlog, [GO_MODULE], "capture Error logs", true);
 }
 
 function mergeEdits(edits: Edit[]): Edit[] {
@@ -563,4 +738,47 @@ export function gitIgnores(repo: Repo, path: string): boolean {
     }
   }
   return false;
+}
+
+/**
+ * Temporal: the interceptor goes where the client is in reach, best first: the worker's options
+ * next to worker.New(c, …) (it can then read each schedule's timing), else the client's options
+ * at client.Dial (it learns timing from the schedules the process creates), else options a
+ * helper function returns. Exactly one place: Temporal would run it twice otherwise.
+ */
+function temporalChanges(
+  repo: Repo,
+  u: Unit,
+  d: Detection,
+  files: string[],
+  save: (path: string, before: string, after: string, why: string) => void,
+  out: Change,
+): void {
+  if (files.some((f) => (repo.read(f) ?? "").includes("pagerlesstemporal.New("))) return;
+  const imports = ["go.temporal.io/sdk/interceptor", GO_ADAPTERS.temporal.path];
+  const why = "report Temporal failures; each scheduled run checks in";
+  const tries: Array<(t: string) => GoWire | null> = [
+    (t) => wireTemporalWorker(t, d.temporalDynamic),
+    (t) => wireTemporalClient(t, d.temporalDynamic),
+    (t) => wireTemporalWorker(t, d.temporalDynamic, true),
+  ];
+  let manual: string | null = null;
+  for (const attempt of tries) {
+    for (const f of files) {
+      const before = repo.read(f);
+      if (before === null) continue;
+      const r = attempt(before);
+      if (r === null) continue;
+      if ("manual" in r) {
+        manual ??= r.manual;
+        continue;
+      }
+      save(f, before, addGoImports(r.text, imports), why);
+      return;
+    }
+  }
+  out.manual.push({
+    unit: u.name,
+    what: manual ?? "add pagerlesstemporal.New(c) to your Temporal worker's (or client's) Interceptors",
+  });
 }
