@@ -1,7 +1,7 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
 exports[`npx pagerless connect --dry-run (proofsource-shaped repo) > prints the short plan and an insert-only diff, sends nothing, writes nothing 1`] = `
-"pagerless connect · proofsource · v0.2.6
+"pagerless connect · proofsource · v0.2.7
 
 12 services in proofsource
   service           runs on                                  change          key
@@ -30,8 +30,8 @@ Scheduled jobs
   proofsource-api-status-page      rate(5 minutes)       EventBridge rule
   proofsource-api-security-digest  cron(0 8 ? * MON *)   EventBridge rule
   nightly-digest                   0 6 * * *             Temporal schedule
-  → each is watched from its first ping (then a missed or failed run pages you). Add to each job:
-    AWS schedule:  at the end of its target: POST https://events.pagerless.dev/v1/checkins/<job> with Authorization: Bearer $PAGERLESS_KEY
+  → 4 EventBridge rules: pagerless.tf adds alarms that page on a failed or missed run (no code change)
+  → the others are watched from their first ping (then a missed or failed run pages you):
     Temporal:      nothing: the worker's Pagerless interceptor checks in every scheduled run
 
 Undo access
@@ -54,7 +54,7 @@ Changes (12 files)
    "type": "module",
    "scripts": { "dev": "vite", "build": "tsc -b && vite build", "build:demo": "VITE_DEMO=1 vite build --outDir dist-demo" },
 -  "dependencies": { "react": "^19.1.0", "react-dom": "^19.1.0" },
-+  "dependencies": { "pagerless": "^0.2.6", "react": "^19.1.0", "react-dom": "^19.1.0" },
++  "dependencies": { "pagerless": "^0.2.7", "react": "^19.1.0", "react-dom": "^19.1.0" },
    "devDependencies": { "vite": "^7.0.0" }
  }
 --- a/apps/dashboard/src/main.tsx
@@ -74,7 +74,7 @@ Changes (12 files)
    "type": "module",
    "scripts": { "build": "vite build" },
 -  "dependencies": { "react": "^19.1.0" },
-+  "dependencies": { "pagerless": "^0.2.6", "react": "^19.1.0" },
++  "dependencies": { "pagerless": "^0.2.7", "react": "^19.1.0" },
    "devDependencies": { "vite": "^7.0.0", "wrangler": "^4.20.0" }
  }
 --- a/apps/marketing/functions/_middleware.ts
@@ -115,7 +115,7 @@ Changes (12 files)
      "@react-router/node": "^7.6.0",
      "@react-router/serve": "^7.6.0",
      "@shopify/shopify-app-react-router": "^1.0.0",
-+    "pagerless": "^0.2.6",
++    "pagerless": "^0.2.7",
      "react": "^19.1.0",
      "react-router": "^7.6.0"
    },
@@ -266,7 +266,7 @@ Changes (12 files)
  }
 --- /dev/null
 +++ b/infra/prod/pagerless.tf
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,138 @@
 +# Added by \`npx pagerless connect\`. Safe to re-run: it rewrites this file the same way.
 +
 +# The Pagerless key, stored by \`npx pagerless connect\` as an SSM SecureString (never in this repo).
@@ -284,6 +284,120 @@ Changes (12 files)
 +  })
 +}
 +
++# Where the scheduled-job alarms below go: one topic, sent to Pagerless.
++resource "aws_sns_topic" "pagerless" {
++  name = "pagerless-proofsource"
++}
++
++resource "aws_sns_topic_subscription" "pagerless" {
++  topic_arn              = aws_sns_topic.pagerless.arn
++  protocol               = "https"
++  endpoint               = "https://pagerless:\${data.aws_ssm_parameter.pagerless_key.value}@events.pagerless.dev/v1/aws/sns"
++  endpoint_auto_confirms = true
++}
++
++# proofsource-api-edge-probe (rate(1 minute)): a failed run pages you.
++resource "aws_cloudwatch_metric_alarm" "pagerless_edge_probe_failed" {
++  alarm_name          = "pagerless-\${aws_cloudwatch_event_rule.edge_probe.name}-failed"
++  alarm_description   = "\${aws_cloudwatch_event_rule.edge_probe.name} failed to run its target"
++  namespace           = "AWS/Events"
++  metric_name         = "FailedInvocations"
++  dimensions          = { RuleName = aws_cloudwatch_event_rule.edge_probe.name }
++  statistic           = "Sum"
++  period              = 300
++  evaluation_periods  = 1
++  threshold           = 0
++  comparison_operator = "GreaterThanThreshold"
++  treat_missing_data  = "notBreaching"
++  alarm_actions       = [aws_sns_topic.pagerless.arn]
++  ok_actions          = [aws_sns_topic.pagerless.arn]
++}
++
++# proofsource-api-edge-probe: no run in 5 minutes (twice its schedule) pages you.
++resource "aws_cloudwatch_metric_alarm" "pagerless_edge_probe_missed" {
++  alarm_name          = "pagerless-\${aws_cloudwatch_event_rule.edge_probe.name}-missed"
++  alarm_description   = "\${aws_cloudwatch_event_rule.edge_probe.name} didn't run on schedule"
++  namespace           = "AWS/Events"
++  metric_name         = "Invocations"
++  dimensions          = { RuleName = aws_cloudwatch_event_rule.edge_probe.name }
++  statistic           = "Sum"
++  period              = 300
++  evaluation_periods  = 1
++  threshold           = 1
++  comparison_operator = "LessThanThreshold"
++  treat_missing_data  = "breaching"
++  alarm_actions       = [aws_sns_topic.pagerless.arn]
++  ok_actions          = [aws_sns_topic.pagerless.arn]
++}
++
++# proofsource-api-fleet-compactor (cron(15 3 * * ? *)): a failed run pages you.
++resource "aws_cloudwatch_metric_alarm" "pagerless_fleet_compactor_failed" {
++  alarm_name          = "pagerless-\${aws_cloudwatch_event_rule.fleet_compactor.name}-failed"
++  alarm_description   = "\${aws_cloudwatch_event_rule.fleet_compactor.name} failed to run its target"
++  namespace           = "AWS/Events"
++  metric_name         = "FailedInvocations"
++  dimensions          = { RuleName = aws_cloudwatch_event_rule.fleet_compactor.name }
++  statistic           = "Sum"
++  period              = 300
++  evaluation_periods  = 1
++  threshold           = 0
++  comparison_operator = "GreaterThanThreshold"
++  treat_missing_data  = "notBreaching"
++  alarm_actions       = [aws_sns_topic.pagerless.arn]
++  ok_actions          = [aws_sns_topic.pagerless.arn]
++}
++
++# proofsource-api-status-page (rate(5 minutes)): a failed run pages you.
++resource "aws_cloudwatch_metric_alarm" "pagerless_status_page_failed" {
++  alarm_name          = "pagerless-\${aws_cloudwatch_event_rule.status_page.name}-failed"
++  alarm_description   = "\${aws_cloudwatch_event_rule.status_page.name} failed to run its target"
++  namespace           = "AWS/Events"
++  metric_name         = "FailedInvocations"
++  dimensions          = { RuleName = aws_cloudwatch_event_rule.status_page.name }
++  statistic           = "Sum"
++  period              = 300
++  evaluation_periods  = 1
++  threshold           = 0
++  comparison_operator = "GreaterThanThreshold"
++  treat_missing_data  = "notBreaching"
++  alarm_actions       = [aws_sns_topic.pagerless.arn]
++  ok_actions          = [aws_sns_topic.pagerless.arn]
++}
++
++# proofsource-api-status-page: no run in 10 minutes (twice its schedule) pages you.
++resource "aws_cloudwatch_metric_alarm" "pagerless_status_page_missed" {
++  alarm_name          = "pagerless-\${aws_cloudwatch_event_rule.status_page.name}-missed"
++  alarm_description   = "\${aws_cloudwatch_event_rule.status_page.name} didn't run on schedule"
++  namespace           = "AWS/Events"
++  metric_name         = "Invocations"
++  dimensions          = { RuleName = aws_cloudwatch_event_rule.status_page.name }
++  statistic           = "Sum"
++  period              = 600
++  evaluation_periods  = 1
++  threshold           = 1
++  comparison_operator = "LessThanThreshold"
++  treat_missing_data  = "breaching"
++  alarm_actions       = [aws_sns_topic.pagerless.arn]
++  ok_actions          = [aws_sns_topic.pagerless.arn]
++}
++
++# proofsource-api-security-digest (cron(0 8 ? * MON *)): a failed run pages you.
++resource "aws_cloudwatch_metric_alarm" "pagerless_security_digest_failed" {
++  alarm_name          = "pagerless-\${aws_cloudwatch_event_rule.security_digest.name}-failed"
++  alarm_description   = "\${aws_cloudwatch_event_rule.security_digest.name} failed to run its target"
++  namespace           = "AWS/Events"
++  metric_name         = "FailedInvocations"
++  dimensions          = { RuleName = aws_cloudwatch_event_rule.security_digest.name }
++  statistic           = "Sum"
++  period              = 300
++  evaluation_periods  = 1
++  threshold           = 0
++  comparison_operator = "GreaterThanThreshold"
++  treat_missing_data  = "notBreaching"
++  alarm_actions       = [aws_sns_topic.pagerless.arn]
++  ok_actions          = [aws_sns_topic.pagerless.arn]
++}
++
 +# Sends aws_sns_topic.security's alarms to Pagerless. The key comes from SSM at apply time; it's never in this file.
 +resource "aws_sns_topic_subscription" "pagerless_security" {
 +  topic_arn              = aws_sns_topic.security.arn
@@ -297,7 +411,7 @@ Dry run: nothing was changed and nothing was sent. Run without --dry-run to sign
 `;
 
 exports[`npx pagerless connect --dry-run > prints the plan and the diff against the fixture, sends nothing, writes nothing 1`] = `
-"pagerless connect · proofsource · v0.2.6
+"pagerless connect · proofsource · v0.2.7
 
 7 services in proofsource
   service          runs on                            change          key
@@ -321,7 +435,8 @@ Scheduled jobs
   proofsource-edge-cron-2     0 3 * * *             Workers cron
   reconcile-payouts           0 */6 * * *           Temporal schedule
   expire-drafts               every 30 minutes      Temporal schedule
-  → each is watched from its first ping (then a missed or failed run pages you). Add to each job:
+  → 1 EventBridge rule: pagerless.tf adds alarms that page on a failed or missed run (no code change)
+  → the others are watched from their first ping (then a missed or failed run pages you):
     AWS schedule:  at the end of its target: POST https://events.pagerless.dev/v1/checkins/<job> with Authorization: Bearer $PAGERLESS_KEY
     Workers cron:  in scheduled(): await checkIn("<job>", { schedule: { cron: "*/15 * * * *" } }) (from "pagerless")
     Temporal:      nothing: the worker's Pagerless interceptor checks in every scheduled run
@@ -410,7 +525,7 @@ Changes (11 files)
    "scripts": { "deploy": "wrangler deploy" },
 -  "devDependencies": { "wrangler": "^4.20.0" }
 +  "devDependencies": { "wrangler": "^4.20.0" },
-+  "dependencies": { "pagerless": "^0.2.6" }
++  "dependencies": { "pagerless": "^0.2.7" }
  }
 --- a/edge/src/index.ts
 +++ b/edge/src/index.ts
@@ -438,7 +553,7 @@ Changes (11 files)
      "@react-router/node": "^7.6.0",
      "@react-router/serve": "^7.6.0",
      "@shopify/shopify-app-react-router": "^1.0.0",
-+    "pagerless": "^0.2.6",
++    "pagerless": "^0.2.7",
      "react": "^19.1.0",
      "react-router": "^7.6.0"
    },
@@ -463,7 +578,7 @@ Changes (11 files)
    "scripts": { "build": "vite build", "deploy": "wrangler pages deploy" },
 -  "devDependencies": { "vite": "^7.0.0", "wrangler": "^4.20.0" }
 +  "devDependencies": { "vite": "^7.0.0", "wrangler": "^4.20.0" },
-+  "dependencies": { "pagerless": "^0.2.6" }
++  "dependencies": { "pagerless": "^0.2.7" }
  }
 --- /dev/null
 +++ b/web/functions/_middleware.ts
@@ -502,7 +617,7 @@ Changes (11 files)
      }
 --- /dev/null
 +++ b/infra/pagerless.tf
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,45 @@
 +# Added by \`npx pagerless connect\`. Safe to re-run: it rewrites this file the same way.
 +
 +# The Pagerless key, stored by \`npx pagerless connect\` as an SSM SecureString (never in this repo).
@@ -518,6 +633,35 @@ Changes (11 files)
 +    Version   = "2012-10-17"
 +    Statement = [{ Effect = "Allow", Action = ["ssm:GetParameters"], Resource = [data.aws_ssm_parameter.pagerless_key.arn] }]
 +  })
++}
++
++# Where the scheduled-job alarms below go: one topic, sent to Pagerless.
++resource "aws_sns_topic" "pagerless" {
++  name = "pagerless-proofsource"
++}
++
++resource "aws_sns_topic_subscription" "pagerless" {
++  topic_arn              = aws_sns_topic.pagerless.arn
++  protocol               = "https"
++  endpoint               = "https://pagerless:\${data.aws_ssm_parameter.pagerless_key.value}@events.pagerless.dev/v1/aws/sns"
++  endpoint_auto_confirms = true
++}
++
++# proofsource-weekly-cleanup (cron(0 4 ? * SUN *)): a failed run pages you.
++resource "aws_cloudwatch_metric_alarm" "pagerless_weekly_cleanup_failed" {
++  alarm_name          = "pagerless-\${aws_cloudwatch_event_rule.weekly_cleanup.name}-failed"
++  alarm_description   = "\${aws_cloudwatch_event_rule.weekly_cleanup.name} failed to run its target"
++  namespace           = "AWS/Events"
++  metric_name         = "FailedInvocations"
++  dimensions          = { RuleName = aws_cloudwatch_event_rule.weekly_cleanup.name }
++  statistic           = "Sum"
++  period              = 300
++  evaluation_periods  = 1
++  threshold           = 0
++  comparison_operator = "GreaterThanThreshold"
++  treat_missing_data  = "notBreaching"
++  alarm_actions       = [aws_sns_topic.pagerless.arn]
++  ok_actions          = [aws_sns_topic.pagerless.arn]
 +}
 --- /dev/null
 +++ b/shopify-app/.gitignore

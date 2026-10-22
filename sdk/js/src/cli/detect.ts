@@ -45,6 +45,8 @@ export type Job = {
   schedule: string;
   source: "aws-scheduler" | "eventbridge" | "wrangler" | "temporal";
   file: string;
+  /** The Terraform resource ("aws_cloudwatch_event_rule.edge_probe"), for alarms on its own metrics. */
+  resource?: string;
 };
 export type EcsTask = {
   resource: string;
@@ -622,13 +624,15 @@ function aws(repo: Repo): Aws {
   // `region = var.region` (proofsource's shape): use the variable's default.
   if (!region && regionVar) region = vars.get(regionVar) || null;
   const of = (t: string) => res.filter((r) => r.type === t);
-  const topics = of("aws_sns_topic").map((r) => ({
+  // connect's own pagerless.tf (its topic and job alarms) is Pagerless wiring, not the person's alarms.
+  const theirs = (t: string) => of(t).filter((r) => !/(^|\/)pagerless\.tf$/.test(r.file));
+  const topics = theirs("aws_sns_topic").map((r) => ({
     resource: `aws_sns_topic.${r.name}`,
     name: literal(strAttr(r.body, "name"), vars),
     file: r.file,
     approx: multiplicity(r.body).n !== 1 || multiplicity(r.body).approx,
   }));
-  const alarms = of("aws_cloudwatch_metric_alarm").map((r) => {
+  const alarms = theirs("aws_cloudwatch_metric_alarm").map((r) => {
     const m = multiplicity(r.body);
     const actions = [exprAttr(r.body, "alarm_actions"), exprAttr(r.body, "ok_actions")].join(" ");
     return {
@@ -658,6 +662,7 @@ function aws(repo: Repo): Aws {
         schedule: s,
         source: "eventbridge",
         file: r.file,
+        resource: `aws_cloudwatch_event_rule.${r.name}`,
       });
   }
   const services = of("aws_ecs_service");
