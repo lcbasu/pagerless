@@ -2,6 +2,7 @@ import {
   type AlertSettingsView,
   type FeedItem,
   type HomeView,
+  type HostConnection,
   IdPrefix,
   IngestEvent,
   type Problem,
@@ -157,24 +158,29 @@ connections.post("/", async (c) => {
       acc.putSecret(HOST_WEBHOOK_SECRET, id, webhookSecret, a.actor),
     ]),
   );
-  const connection = {
+  const hostConnection: HostConnection = {
     id,
-    accountId: a.accountId,
     projectId: body.projectId,
     hostId: body.hostId,
     resource: body.resource,
+    secretRef: tokenRef,
+    createdAt: deps.now(),
+  };
+  // AccountDO owns the connection (helper targeting, Fix tokens); the directory keeps the routing
+  // index for unauthenticated deploy webhooks (connection id → account, webhook secret, base URL).
+  const saved = await upstream(c, "save the connection", () => acc.upsertConnection(hostConnection, a.actor));
+  await deps.directory.createConnection({
+    ...hostConnection,
+    accountId: a.accountId,
     baseUrl: body.baseUrl ?? null,
     tokenRef,
     webhookRef,
-    createdAt: deps.now(),
-  };
-  await deps.directory.createConnection(connection);
+  });
   await deps.directory.updateProject(a.accountId, body.projectId, { host: body.hostId }, deps.now());
-  const { accountId: _, ...publicConnection } = connection;
   return c.json(
     {
       id,
-      connection: publicConnection,
+      connection: { ...saved, baseUrl: body.baseUrl ?? null },
       webhook: { url: `${deps.config.apiOrigin}/v1/hooks/hosts/${id}`, secret: webhookSecret },
     },
     201,
@@ -183,8 +189,17 @@ connections.post("/", async (c) => {
 
 connections.get("/", async (c) => {
   const a = await requireAccount(c);
-  const list = await c.var.deps.directory.listConnections(a.accountId);
-  return c.json({ connections: list.map(({ accountId: _, ...x }) => x) });
+  const projectId = c.req.query("project");
+  const list = await upstream(c, "load connections", () => c.var.deps.account(a.accountId).listConnections(projectId));
+  return c.json({ connections: list });
+});
+
+connections.delete("/:id", async (c) => {
+  const a = await requireAccount(c, { ownerOnly: true });
+  await upstream(c, "remove the connection", () =>
+    c.var.deps.account(a.accountId).removeConnection(c.req.param("id"), a.actor),
+  );
+  return c.json({ removed: true });
 });
 
 /** One-click OAuth connect for hosts. Each host's OAuth app is a separate piece of work (tasks 15, 33). */

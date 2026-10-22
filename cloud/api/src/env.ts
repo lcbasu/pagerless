@@ -1,4 +1,11 @@
-import type { AccountApi, AccountPasskeysApi, AccountSecretsApi, AgentLoopApi, DeliverApi } from "@pagerless/schema";
+import type {
+  AccountApi,
+  AccountConnectionsApi,
+  AccountPasskeysApi,
+  AccountSecretsApi,
+  AgentLoopApi,
+  DeliverApi,
+} from "@pagerless/schema";
 import { platformRandom, type Random } from "./crypto.js";
 import { type DirectoryDO, directoryName } from "./directory.js";
 
@@ -30,7 +37,7 @@ export interface Env {
 export type DirectoryApi = Pick<DirectoryDO, Exclude<keyof DirectoryDO, keyof DurableObject>>;
 
 /** Everything AccountDO (pl-core) exposes over RPC. */
-export type AccountStub = AccountApi & AccountPasskeysApi & AgentLoopApi & AccountSecretsApi;
+export type AccountStub = AccountApi & AccountPasskeysApi & AgentLoopApi & AccountSecretsApi & AccountConnectionsApi;
 
 export type Config = {
   rpId: string;

@@ -68,6 +68,30 @@ describe("ingest keys", () => {
     expect((await json<{ error: { code: string } }>(r)).error.code).toBe("plan_limit");
   });
 
+  it("reports an app online once its SDK heartbeats", async () => {
+    const h = harness();
+    const me = await h.signIn(email());
+    const prj = await project(h);
+    expect(await json(await h.req("GET", `/v1/projects/${prj}/status`))).toEqual({
+      online: false,
+      service: null,
+      found: [],
+    });
+    me.acc.beats = [
+      { projectId: prj, service: "mayas-shop", env: "production", lastAt: h.clock.t - 1000, armed: true },
+    ];
+    expect(await json(await h.req("GET", `/v1/projects/${prj}/status`))).toEqual({
+      online: true,
+      service: "mayas-shop",
+      found: ["mayas-shop"],
+    });
+    const list = await json<{ projects: Array<{ state: string }> }>(await h.req("GET", "/v1/projects"));
+    expect(list.projects[0]?.state).toBe("up");
+    h.clock.t += 600_000;
+    const later = await json<{ projects: Array<{ state: string }> }>(await h.req("GET", "/v1/projects"));
+    expect(later.projects[0]?.state).toBe("down");
+  });
+
   it("setup/connect makes the first app and a key in one step", async () => {
     const h = harness();
     await h.signIn(email());
@@ -419,6 +443,15 @@ describe("host connections and deploy webhooks", () => {
     const conn = await json<{ id: string; webhook: { url: string; secret: string } }>(r);
     expect(conn.webhook.url).toBe(`http://localhost:8787/v1/hooks/hosts/${conn.id}`);
     expect(me.acc.secrets.get(`secret:host_access_token:${conn.id}`)).toBe("fh_token");
+    expect(me.acc.connections).toEqual([
+      expect.objectContaining({
+        id: conn.id,
+        projectId: prj,
+        hostId: "fake-host",
+        secretRef: `secret:host_access_token:${conn.id}`,
+      }),
+    ]);
+    expect(await me.acc.connectionAccessToken(conn.id)).toBe("fh_token");
 
     const body = JSON.stringify({
       id: "evt_123456",

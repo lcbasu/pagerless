@@ -9,6 +9,7 @@ import {
   type DeliverApi,
   type DeliveryRequest,
   type DeliveryResult,
+  type HostConnection,
   type IngestResult,
   type PasskeyCredential,
   type Person,
@@ -74,6 +75,28 @@ export class ApiFakeAccount extends FakeAccount {
     this.acks.push({ problemId: p.id, personId: personId ?? "" });
     return { ...p, state: "acked", ackedBy: personId ?? null };
   }
+  connections: HostConnection[] = [];
+  async upsertConnection(c: HostConnection): Promise<HostConnection> {
+    this.connections = [...this.connections.filter((x) => x.id !== c.id), c];
+    return c;
+  }
+  async listConnections(projectId?: string): Promise<HostConnection[]> {
+    return this.connections.filter((x) => !projectId || x.projectId === projectId);
+  }
+  async removeConnection(id: string): Promise<void> {
+    this.connections = this.connections.filter((x) => x.id !== id);
+  }
+  async connectionAccessToken(id: string): Promise<string> {
+    const c = this.connections.find((x) => x.id === id);
+    if (!c) throw new AccountError("not_found", "no connection");
+    return this.resolveSecret(c.secretRef);
+  }
+
+  beats: Array<{ projectId: string; service: string; env: string; lastAt: number; armed: boolean }> = [];
+  async heartbeatStatus() {
+    return this.beats;
+  }
+
   ingested: QueueMessage[] = [];
   override async ingest(messages?: QueueMessage[]): Promise<IngestResult> {
     this.ingested.push(...(messages ?? []));

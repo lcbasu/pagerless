@@ -32,6 +32,11 @@ export const PLAN_LIMITS: Record<Plan, { people: number | null; apps: number | n
   team: { people: null, apps: null },
 };
 
+export type Heartbeat = { projectId: string; service: string; env: string; lastAt: number; armed: boolean };
+type HeartbeatApi = { heartbeatStatus(): Promise<Heartbeat[]> };
+/** A service counts as up while its last heartbeat is this recent (core's HEARTBEAT_SILENT_S default). */
+const HEARTBEAT_FRESH_MS = 300_000;
+
 /** Ingest keys look like the mock: `pl_live_` + 32 hex chars (128 bits). */
 export const INGEST_KEY_PREFIX = "pl_live_";
 /** How long ingest may keep accepting a revoked key (its cache TTL plus KV propagation). */
@@ -49,28 +54,43 @@ export const projects = new Hono<AppEnv>();
  * The dashboard's app card. Liveness needs a per-project "last event" signal the contract doesn't
  * carry yet, so a running app shows "waiting" until it does.
  */
-export function projectView(p: Project): ProjectView {
-  return {
-    id: p.id,
-    name: p.name,
-    host: p.host,
-    state: p.pausedAt !== null ? "paused" : "waiting",
-    since: p.pausedAt ?? p.createdAt,
-  };
+export function projectView(p: Project, beats: Heartbeat[] = [], now = 0): ProjectView {
+  if (p.pausedAt !== null) return { id: p.id, name: p.name, host: p.host, state: "paused", since: p.pausedAt };
+  const mine = beats.filter((b) => b.projectId === p.id);
+  if (mine.length === 0) return { id: p.id, name: p.name, host: p.host, state: "waiting", since: p.createdAt };
+  const last = Math.max(...mine.map((b) => b.lastAt));
+  const up = now - last <= HEARTBEAT_FRESH_MS;
+  return { id: p.id, name: p.name, host: p.host, state: up ? "up" : "down", since: up ? p.createdAt : last };
+}
+
+/** Heartbeats per service from AccountDO (pl-core; not yet in the shared contract). Empty when unavailable. */
+async function heartbeats(c: Ctx, accountId: string): Promise<Heartbeat[]> {
+  const acc = c.var.deps.account(accountId) as unknown as Partial<HeartbeatApi>;
+  if (typeof acc.heartbeatStatus !== "function") return [];
+  return upstream(c, "load app status", () => (acc as HeartbeatApi).heartbeatStatus());
 }
 
 projects.get("/", async (c) => {
   const a = await requireAccount(c);
-  const list = await c.var.deps.directory.listProjects(a.accountId);
-  return c.json({ projects: list.map((p) => ({ ...p, ...projectView(p) })) });
+  const [list, beats] = await Promise.all([c.var.deps.directory.listProjects(a.accountId), heartbeats(c, a.accountId)]);
+  const now = c.var.deps.now();
+  return c.json({ projects: list.map((p) => ({ ...p, ...projectView(p, beats, now) })) });
 });
 
+/** Setup screen: "MAYAS-SHOP IS ONLINE" once the SDK's first heartbeat arrives. */
 projects.get("/:id/status", async (c) => {
   const a = await requireAccount(c);
-  if (!(await c.var.deps.directory.getProject(a.accountId, c.req.param("id")))) {
-    throw notFound("We couldn't find this app.");
-  }
-  const status: ProjectStatusView = { online: false, service: null, found: [] };
+  const p = await c.var.deps.directory.getProject(a.accountId, c.req.param("id"));
+  if (!p) throw notFound("We couldn't find this app.");
+  const mine = (await heartbeats(c, a.accountId))
+    .filter((b) => b.projectId === p.id)
+    .sort((x, y) => y.lastAt - x.lastAt);
+  const first = mine[0];
+  const status: ProjectStatusView = {
+    online: first !== undefined && c.var.deps.now() - first.lastAt <= HEARTBEAT_FRESH_MS,
+    service: first?.service.slice(0, 100) ?? null,
+    found: [...new Set(mine.map((b) => b.service.slice(0, 100)))],
+  };
   return c.json(status);
 });
 
