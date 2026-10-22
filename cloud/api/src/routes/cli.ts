@@ -36,7 +36,6 @@ export const CLI_SCOPE: ReadonlyArray<RegExp> = [
   /^\/v1\/cli\/(capabilities|report)$/,
   /^\/v1\/projects(\/[^/]+(\/keys(\/[^/]+)?|\/status)?)?$/,
   /^\/v1\/connections$/,
-  /^\/v1\/checkins(\/.*)?$/,
   /^\/v1\/integrations\/aws(\/.*)?$/,
 ];
 
@@ -62,6 +61,11 @@ export function eventsUrlFor(apiOrigin: string): string | null {
   const host = new URL(apiOrigin).host;
   const product = new URL(Ingest.baseUrl).host.replace(/^[^.]+\./, "");
   return host === product || host.endsWith(`.${product}`) ? null : `${apiOrigin}/ingest${Ingest.eventsPath}`;
+}
+
+/** Ingest's SNS intake: the product's events host, or this server's /ingest when self-hosted. */
+export function snsEndpointFor(apiOrigin: string): string {
+  return eventsUrlFor(apiOrigin) ? `${apiOrigin}/ingest/v1/aws/sns` : `${Ingest.baseUrl}/v1/aws/sns`;
 }
 
 function grantView(g: CliGrant): CliGrantView {
@@ -224,8 +228,7 @@ cli.get("/capabilities", async (c) => {
   const aws = config.cli.awsRole;
   const caps: CliCapabilities = {
     eventsUrl: eventsUrlFor(config.apiOrigin),
-    alarmIntake: config.cli.alarmIntakeUrl ? { snsEndpoint: config.cli.alarmIntakeUrl } : null,
-    checkins: config.cli.checkins,
+    snsEndpoint: snsEndpointFor(config.apiOrigin),
     awsRole: aws
       ? {
           ...aws,

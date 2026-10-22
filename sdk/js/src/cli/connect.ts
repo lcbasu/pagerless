@@ -151,8 +151,7 @@ export async function connect(args: ConnectArgs, deps: ConnectDeps): Promise<num
 
     const env: KeyEnv = { endpoint: caps?.eventsUrl ?? null, awsProfile: args.awsProfile };
     const missing = await missingKeys(plan, run, deps.files, env);
-    const pendingJobs = caps?.checkins ? d.jobs.length : 0;
-    if (plan.change.edits.length === 0 && missing.length === 0 && pendingJobs === 0) {
+    if (plan.change.edits.length === 0 && missing.length === 0) {
       say(`${s.green("✓")} Already connected. Nothing to change.`);
       await report(api, plan, project);
       return 0;
@@ -187,22 +186,9 @@ export async function connect(args: ConnectArgs, deps: ConnectDeps): Promise<num
         );
     }
 
-    let jobs = 0;
-    if (caps?.checkins && project) {
-      for (const j of d.jobs) {
-        try {
-          await api.checkin({ projectId: project.id, name: j.name, schedule: j.schedule, source: j.source });
-          jobs++;
-        } catch (e) {
-          say(`${s.red("✗")} Check-in for ${j.name}: ${e instanceof Error ? e.message : String(e)}`);
-        }
-      }
-      say(`${s.green("✓")} ${jobs} scheduled job${jobs === 1 ? "" : "s"} registered as check-ins`);
-    }
-
     await connectHosts(api, plan, project, caps, args, term, s);
 
-    const r = await report(api, plan, project, jobs);
+    const r = await report(api, plan, project);
     say();
     say(s.bold(`${connectedLine(r)}.`));
     for (const line of nextSteps(plan)) say(`  ${line}`);
@@ -277,7 +263,7 @@ async function chooseProject(api: CliApi, name: string, term: Term, s: ReturnTyp
 async function missingKeys(plan: Plan, run: Runner, files: Files, env: KeyEnv) {
   const seen = new Set<string>();
   const out: Plan["keys"][number]["target"][] = [];
-  for (const { target } of plan.keys) {
+  for (const target of [...plan.keys.map((k) => k.target), ...plan.alarms]) {
     const id = targetId(target);
     if (seen.has(id) || target.kind === "none") continue;
     seen.add(id);
@@ -371,7 +357,7 @@ export function awsQuickCreateUrl(role: NonNullable<CliCapabilities["awsRole"]>,
   return `https://${r}.console.aws.amazon.com/cloudformation/home?region=${r}#/stacks/quickcreate?${q.toString()}`;
 }
 
-async function report(api: CliApi, plan: Plan, project: { id: string } | null, jobs?: number): Promise<CliReport> {
+async function report(api: CliApi, plan: Plan, project: { id: string } | null): Promise<CliReport> {
   const d = plan.detection;
   const r: CliReport = {
     projectId: project?.id ?? "local",
@@ -379,8 +365,8 @@ async function report(api: CliApi, plan: Plan, project: { id: string } | null, j
       .slice(0, 100)
       .map((u) => ({ name: u.name.slice(0, 100), runtime: u.runtime, framework: u.framework?.slice(0, 100) ?? null })),
     services: d.units.length,
-    alarms: plan.caps?.alarmIntake ? alarmCount(d).n : 0,
-    jobs: jobs ?? (plan.caps?.checkins ? d.jobs.length : 0),
+    alarms: plan.alarms.length > 0 ? alarmCount(d).n : 0,
+    jobs: d.jobs.length,
   };
   if (project) await api.report(r);
   return r;
@@ -391,10 +377,7 @@ export function nextSteps(plan: Plan): string[] {
   const d = plan.detection;
   const out: string[] = [];
   const tf = plan.change.edits.some((e) => e.path.endsWith(".tf"));
-  if (tf && d.tfDir)
-    out.push(
-      `Next: terraform apply in ${d.tfDir}/ (gives ECS its key${plan.caps?.alarmIntake ? ", subscribes your alarm topics" : ""})`,
-    );
+  if (tf && d.tfDir) out.push(`Next: terraform apply in ${d.tfDir}/ (gives ECS its key)`);
   if (plan.change.edits.some((e) => !e.path.endsWith(".tf")))
     out.push("Then deploy as usual. Your setup screen lights up when the first service checks in.");
   const keys = [...new Set(plan.keys.map((k) => keyWhere(k.target)))];

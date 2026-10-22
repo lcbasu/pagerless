@@ -96,17 +96,15 @@ export const CliTokenPoll = z.discriminatedUnion("status", [
 ]);
 export type CliTokenPoll = z.infer<typeof CliTokenPoll>;
 
-/**
- * What this server can do for `connect`. Integrations still being built report null/false, and the
- * CLI shows what it found without acting on it.
- */
+/** What this server tells `connect`. */
 export const CliCapabilities = z.object({
   /** Where an app sends events, when it is not the package default (Ingest.baseUrl + eventsPath). */
   eventsUrl: z.string().url().nullable(),
-  /** HTTPS endpoint SNS topics subscribe to for CloudWatch alarms; null until alarm intake is on. */
-  alarmIntake: z.object({ snsEndpoint: z.string().url() }).nullable(),
-  /** POST /v1/checkins exists: scheduled jobs can be registered as check-ins. */
-  checkins: z.boolean(),
+  /**
+   * Where SNS topics deliver CloudWatch alarms (ingest's /v1/aws/sns). The CLI adds the ingest key as
+   * basic auth (`https://pagerless:<key>@host/v1/aws/sns`) when it subscribes, so the key never sits in a file.
+   */
+  snsEndpoint: z.string().url(),
   /** AWS undo access: a CloudFormation template that creates a role Pagerless assumes with this ExternalId. */
   awsRole: z
     .object({ templateUrl: z.string().url(), externalId: z.string().min(16).max(128), principalArn: z.string() })

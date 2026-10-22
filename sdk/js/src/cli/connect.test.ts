@@ -66,6 +66,19 @@ function fakeRunner() {
         secrets.set(`p:${args[args.indexOf("--project-name") + 1]}`, o.input ?? "");
         return ok();
       }
+      if (cmd === "aws" && args[1] === "list-topics") {
+        return ok("arn:aws:sns:us-east-1:111:proofsource-alerts\tarn:aws:sns:us-east-1:111:proofsource-critical\n");
+      }
+      if (cmd === "aws" && args[1] === "list-subscriptions-by-topic") {
+        const arn = args[args.indexOf("--topic-arn") + 1] ?? "";
+        // AWS shows basic-auth endpoints with the password masked.
+        return ok(secrets.has(`sns:${arn}`) ? "https://pagerless:****@events.pagerless.dev/v1/aws/sns\n" : "\n");
+      }
+      if (cmd === "aws" && args[1] === "subscribe") {
+        const body = JSON.parse(o.input ?? "{}") as { TopicArn: string; Endpoint: string };
+        secrets.set(`sns:${body.TopicArn}`, body.Endpoint);
+        return ok('{ "SubscriptionArn": "pending confirmation" }');
+      }
       if (cmd === "aws" && args[1] === "describe-parameters") {
         return ok(secrets.has("ssm") ? "/pagerless/proofsource/key\n" : "\n");
       }
@@ -81,13 +94,12 @@ function fakeRunner() {
 }
 
 /** cloud/api, as far as the CLI sees it. */
-function fakeServer(o: { approveAfter?: number; deny?: boolean; checkins?: boolean } = {}) {
+function fakeServer(o: { approveAfter?: number; deny?: boolean } = {}) {
   let polls = 0;
   const projects: Array<{ id: string; name: string }> = [];
   const requests: Array<{ method: string; path: string; body: unknown; auth: string | null }> = [];
   let keysMinted = 0;
   const reports: unknown[] = [];
-  const checkins: unknown[] = [];
   const json = (data: unknown, status = 200) =>
     new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
   const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -127,18 +139,10 @@ function fakeServer(o: { approveAfter?: number; deny?: boolean; checkins?: boole
         return json({ project: p }, 201);
       }
       case "GET /v1/cli/capabilities":
-        return json({
-          eventsUrl: null,
-          alarmIntake: { snsEndpoint: "https://app.pagerless.dev/v1/hooks/sns/acc_1" },
-          checkins: o.checkins ?? true,
-          awsRole: null,
-        });
+        return json({ eventsUrl: null, snsEndpoint: "https://events.pagerless.dev/v1/aws/sns", awsRole: null });
       case "POST /v1/cli/report":
         reports.push(body);
         return json({ ok: true }, 201);
-      case "POST /v1/checkins":
-        checkins.push(body);
-        return json({ checkin: { id: `chk_${checkins.length}` } }, 201);
     }
     if (method === "POST" && /^\/v1\/projects\/[^/]+\/keys$/.test(url.pathname)) {
       keysMinted++;
@@ -146,7 +150,7 @@ function fakeServer(o: { approveAfter?: number; deny?: boolean; checkins?: boole
     }
     return json({ error: { code: "not_found", message: `no route ${method} ${url.pathname}` } }, 404);
   };
-  return { fetch, requests, projects, reports, checkins, minted: () => keysMinted };
+  return { fetch, requests, projects, reports, minted: () => keysMinted };
 }
 
 const ARGS: ConnectArgs = {
@@ -181,7 +185,7 @@ describe("npx pagerless connect --dry-run", () => {
 });
 
 describe("npx pagerless connect --yes", () => {
-  it("signs in, edits, places keys without ever printing them, registers jobs, reports", async () => {
+  it("signs in, edits, places keys and subscribes alarm topics without ever printing the key, reports", async () => {
     const t = fakeTerm();
     const w = workspace(diskRepo(FIXTURE));
     const srv = fakeServer();
@@ -202,6 +206,17 @@ describe("npx pagerless connect --yes", () => {
       "npx --yes wrangler secret put PAGERLESS_KEY --name proofsource-edge",
       "npx --yes wrangler pages secret put PAGERLESS_KEY --project-name proofsource-web",
     ]);
+    // SNS: the key rides only inside the subscription JSON on stdin, as basic auth.
+    const subs = r.calls.filter((c) => c.args[1] === "subscribe");
+    expect(subs.map((c) => JSON.parse(c.input ?? "{}"))).toEqual([
+      {
+        TopicArn: "arn:aws:sns:us-east-1:111:proofsource-alerts",
+        Protocol: "https",
+        Endpoint: `https://pagerless:${KEY}@events.pagerless.dev/v1/aws/sns`,
+        ReturnSubscriptionArn: true,
+      },
+      expect.objectContaining({ TopicArn: "arn:aws:sns:us-east-1:111:proofsource-critical" }),
+    ]);
     expect(w.files["shopify-app/.env.local"]).toBe(`PAGERLESS_KEY=${KEY}\n`);
     expect(w.modes.get("shopify-app/.env.local")).toBe(0o600);
     expect(w.files["shopify-app/.gitignore"]).toBe(".env.local\n");
@@ -212,13 +227,10 @@ describe("npx pagerless connect --yes", () => {
 
     // Edits landed; the CLI token only went to the api.
     expect(w.files["edge/src/index.ts"]).toContain("export default withPagerless({");
-    expect(w.files["infra/pagerless.tf"]).toContain('resource "aws_sns_topic_subscription" "pagerless_alerts"');
+    expect(w.files["infra/pagerless.tf"]).not.toContain(KEY);
     expect(
-      srv.requests
-        .filter((q) => q.path.startsWith("/v1/projects") || q.path === "/v1/checkins")
-        .every((q) => q.auth === `Bearer ${CLI_TOKEN}`),
+      srv.requests.filter((q) => q.path.startsWith("/v1/projects")).every((q) => q.auth === `Bearer ${CLI_TOKEN}`),
     ).toBe(true);
-    expect(srv.checkins).toHaveLength(7);
     expect(srv.reports).toEqual([
       {
         projectId: "prj_1",
@@ -234,7 +246,7 @@ describe("npx pagerless connect --yes", () => {
 
   it("a second run changes nothing and mints no key", async () => {
     const w = workspace(diskRepo(FIXTURE));
-    const srv = fakeServer({ checkins: false });
+    const srv = fakeServer();
     const r = fakeRunner();
     await connect(ARGS, deps({ repo: w.repo(), files: w.fs, term: fakeTerm().term, run: r.runner, fetch: srv.fetch }));
     const before = JSON.stringify(w.files);

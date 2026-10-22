@@ -2,6 +2,7 @@ import type { CliCapabilities } from "@pagerless/schema";
 import { type Change, changes, GO_MODULE, gitIgnores, ssmName } from "./codemod.js";
 import { alarmCount, type Detection, type Unit } from "./detect.js";
 import { unifiedDiff } from "./diff.js";
+import { pingLine } from "./jobs.js";
 import { joinPath, type Repo } from "./repo.js";
 
 /**
@@ -15,8 +16,12 @@ export type KeyTarget =
   | { kind: "wrangler-pages"; project: string; dir: string }
   | { kind: "ssm"; name: string; region: string | null }
   | { kind: "vercel"; dir: string }
+  /** CloudWatch alarms: subscribe the topic to ingest's SNS intake (key as basic auth, on stdin). */
+  | { kind: "sns"; topic: string; region: string | null; endpoint: string }
   | { kind: "env-file"; path: string; ignored: boolean }
   | { kind: "none"; why: string };
+
+const DEFAULT_EVENTS = "https://events.pagerless.dev";
 
 export type Command = { cmd: string; args: string[]; cwd: string; why: string };
 
@@ -24,6 +29,8 @@ export type Plan = {
   detection: Detection;
   change: Change;
   keys: Array<{ unit: Unit; target: KeyTarget }>;
+  /** One per SNS topic the alarms notify. */
+  alarms: KeyTarget[];
   installs: Command[];
   /** null = not known yet (dry run without signing in). */
   caps: CliCapabilities | null;
@@ -66,7 +73,11 @@ export function buildPlan(
   o: { caps: CliCapabilities | null; projectName: string; hasVercel: boolean; install: boolean },
 ): Plan {
   const projectSlug = slug(o.projectName);
-  const change = changes(repo, d, { projectSlug, snsEndpoint: o.caps?.alarmIntake?.snsEndpoint ?? null });
+  const change = changes(repo, d, { projectSlug });
+  const endpoint = o.caps?.snsEndpoint ?? `${DEFAULT_EVENTS}/v1/aws/sns`;
+  const alarms: KeyTarget[] = d.topics
+    .filter((t) => t.name !== null && !t.approx)
+    .map((t) => ({ kind: "sns", topic: t.name ?? "", region: d.awsRegion, endpoint }));
   const keys = d.units.map((unit) => ({ unit, target: keyTarget(repo, d, unit, projectSlug, o.hasVercel) }));
   // A key file that git would pick up gets a .gitignore line first, shown in the diff like any edit.
   for (const k of keys) {
@@ -102,7 +113,7 @@ export function buildPlan(
     for (const dir of goDirs)
       installs.push({ cmd: "go", args: ["get", `${GO_MODULE}@latest`], cwd: dir, why: "add the Go package" });
   }
-  return { detection: d, change, keys, installs, caps: o.caps, projectSlug };
+  return { detection: d, change, keys, alarms, installs, caps: o.caps, projectSlug };
 }
 
 function goModDir(repo: Repo, dir: string): string {
@@ -139,6 +150,8 @@ export function keyWhere(t: KeyTarget): string {
       return `AWS SSM ${t.name} → ECS secret`;
     case "vercel":
       return "Vercel env (production)";
+    case "sns":
+      return `SNS subscription on ${t.topic}`;
     case "env-file":
       return `${t.path}${t.ignored ? "" : " (+ .gitignore)"}`;
     case "none":
@@ -190,18 +203,17 @@ export function renderPlan(p: Plan, s: Style): string {
     out.push(
       `  ${ac.n}${ac.approx ? "+" : ""} CloudWatch alarm${ac.n === 1 ? "" : "s"} on ${d.topics.length} SNS topic${d.topics.length === 1 ? "" : "s"} (${topics})`,
     );
-    out.push(
-      `  ${integrationState(p.caps === null ? null : p.caps.alarmIntake !== null, "subscribe each topic to Pagerless (in pagerless.tf)", "alarm intake")}`,
-    );
+    out.push("  → subscribes each topic to Pagerless (aws sns subscribe; the key goes in on stdin, never into a file)");
   }
   out.push("");
   out.push(s.bold("Scheduled jobs"));
   if (d.jobs.length === 0) out.push(`  ${s.dim("None found.")}`);
   for (const j of d.jobs) out.push(`  ${pad(j.name, 32)}${pad(j.schedule, 22)}${s.dim(SOURCE[j.source] ?? j.source)}`);
-  if (d.jobs.length > 0)
-    out.push(
-      `  ${integrationState(p.caps === null ? null : p.caps.checkins, "register each as a check-in: a missed run pages you", "check-ins")}`,
-    );
+  if (d.jobs.length > 0) {
+    out.push("  → each is watched from its first ping; then a missed or failed run pages you. One line per job:");
+    const base = (p.caps?.eventsUrl ?? `${DEFAULT_EVENTS}/v1/events`).replace(/\/v1\/events$/, "");
+    for (const j of d.jobs) out.push(`    ${pad(j.name, 30)}${s.dim(pingLine(j, base))}`);
+  }
   out.push("");
   out.push(s.bold("Undo access"));
   const hosts = undoHosts(p);
@@ -224,12 +236,6 @@ function fw(u: Unit): string {
   const r =
     u.runtime === "cloudflare" ? "Cloudflare" : u.runtime === "node" ? "Node" : u.runtime === "go" ? "Go" : "Python";
   return u.framework ? `${r} · ${u.framework}` : r;
-}
-
-function integrationState(on: boolean | null, does: string, name: string): string {
-  if (on === true) return `→ ${does}`;
-  if (on === false) return `→ not yet: ${name} isn't on for your Pagerless server. Rerun connect when it is.`;
-  return `→ ${does}, if ${name} is on for your server`;
 }
 
 export function undoHosts(p: Plan): string[] {

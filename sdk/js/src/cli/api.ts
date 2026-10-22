@@ -35,7 +35,6 @@ export interface CliApi {
   createProject(name: string): Promise<{ id: string; name: string }>;
   mintKey(projectId: string): Promise<{ key: string; id: string }>;
   report(r: CliReport): Promise<{ ok: boolean }>;
-  checkin(b: { projectId: string; name: string; schedule: string; source: string }): Promise<unknown>;
   connectHost(b: { projectId: string; hostId: string; resource: string; accessToken: string }): Promise<{ id: string }>;
 }
 
@@ -94,8 +93,6 @@ export function cliApi(o: { base: string; fetch: typeof fetch; token?: () => str
       call("POST", "/v1/projects", z.object({ project: ProjectRef }), { name, host: null }).then((r) => r.project),
     mintKey: (projectId: string) => call("POST", `/v1/projects/${encodeURIComponent(projectId)}/keys`, KeyReply, {}),
     report: (r: CliReport) => call("POST", "/v1/cli/report", z.object({ ok: z.boolean() }), r),
-    checkin: (b: { projectId: string; name: string; schedule: string; source: string }) =>
-      call("POST", "/v1/checkins", z.looseObject({}), b),
     connectHost: (b: { projectId: string; hostId: string; resource: string; accessToken: string }) =>
       call("POST", "/v1/connections", z.looseObject({ id: z.string() }), b),
   };

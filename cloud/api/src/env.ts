@@ -37,9 +37,6 @@ export interface Env {
   GOOGLE_CLIENT_SECRET?: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
-  /** `connect` integrations, off until each lands: SNS endpoint for CloudWatch alarms, "1" for check-ins. */
-  CLI_ALARM_INTAKE_URL?: string;
-  CLI_CHECKINS?: string;
   /** S3 URL of the CloudFormation template for the AWS undo role, and the principal it trusts. */
   AWS_ROLE_TEMPLATE_URL?: string;
   AWS_ROLE_PRINCIPAL_ARN?: string;
@@ -68,10 +65,8 @@ export type Config = {
   webOrigin: string;
   google: { clientId: string; clientSecret: string } | null;
   github: { clientId: string; clientSecret: string } | null;
-  /** What `npx pagerless connect` may set up on this server (null / false: not yet). */
+  /** What `npx pagerless connect` may set up on this server (null: not yet). */
   cli: {
-    alarmIntakeUrl: string | null;
-    checkins: boolean;
     awsRole: { templateUrl: string; principalArn: string } | null;
   };
 };
@@ -103,8 +98,6 @@ export function configFromEnv(env: Env): Config {
     google: pair(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET),
     github: pair(env.GITHUB_CLIENT_ID, env.GITHUB_CLIENT_SECRET),
     cli: {
-      alarmIntakeUrl: env.CLI_ALARM_INTAKE_URL || null,
-      checkins: env.CLI_CHECKINS === "1",
       awsRole:
         env.AWS_ROLE_TEMPLATE_URL && env.AWS_ROLE_PRINCIPAL_ARN
           ? { templateUrl: env.AWS_ROLE_TEMPLATE_URL, principalArn: env.AWS_ROLE_PRINCIPAL_ARN }

@@ -15,6 +15,16 @@ function aws(env: KeyEnv, region: string | null, args: string[]): string[] {
   return [...args, ...(region ? ["--region", region] : []), ...(env.awsProfile ? ["--profile", env.awsProfile] : [])];
 }
 
+/** A topic's ARN by its name, from the account the AWS CLI is signed in to. */
+async function topicArn(t: Extract<KeyTarget, { kind: "sns" }>, run: Runner, env: KeyEnv): Promise<string | null> {
+  const r = await run.run(
+    "aws",
+    aws(env, t.region, ["sns", "list-topics", "--query", "Topics[].TopicArn", "--output", "text"]),
+  );
+  if (r.code !== 0) return null;
+  return r.stdout.split(/\s+/).find((a) => a.endsWith(`:${t.topic}`)) ?? null;
+}
+
 /** True when the target already has PAGERLESS_KEY. Unsure (tool missing, not logged in) is false. */
 export async function hasKey(t: KeyTarget, run: Runner, files: Files, env: KeyEnv): Promise<boolean> {
   switch (t.kind) {
@@ -49,6 +59,24 @@ export async function hasKey(t: KeyTarget, run: Runner, files: Files, env: KeyEn
     case "vercel": {
       const r = await run.run("vercel", ["env", "ls", "production"], { cwd: t.dir });
       return r.code === 0 && /\bPAGERLESS_KEY\b/.test(r.stdout);
+    }
+    case "sns": {
+      const arn = await topicArn(t, run, env);
+      if (!arn) return false;
+      const r = await run.run(
+        "aws",
+        aws(env, t.region, [
+          "sns",
+          "list-subscriptions-by-topic",
+          "--topic-arn",
+          arn,
+          "--query",
+          "Subscriptions[].Endpoint",
+          "--output",
+          "text",
+        ]),
+      );
+      return r.code === 0 && r.stdout.includes(new URL(t.endpoint).host) && r.stdout.includes("/v1/aws/sns");
     }
     case "env-file":
       return /^PAGERLESS_KEY=\S+/m.test(files.read(t.path) ?? "");
@@ -113,6 +141,32 @@ export async function placeKey(t: KeyTarget, key: string, run: Runner, files: Fi
       if (r.code !== 0) return fail("vercel env add", r.stderr);
       return { target: t, state: "placed", detail: "Vercel production env" };
     }
+    case "sns": {
+      const arn = await topicArn(t, run, env);
+      if (!arn)
+        return {
+          target: t,
+          state: "failed",
+          detail: `SNS topic ${t.topic}: not found in your AWS account (aws sns list-topics)`,
+        };
+      // The key rides in the subscription URL as basic auth (SNS can't send headers), so it goes in on stdin.
+      const u = new URL(t.endpoint);
+      u.username = "pagerless";
+      u.password = key;
+      const input = JSON.stringify({
+        TopicArn: arn,
+        Protocol: "https",
+        Endpoint: u.toString(),
+        ReturnSubscriptionArn: true,
+      });
+      const r = await run.run(
+        "aws",
+        aws(env, t.region, ["sns", "subscribe", "--cli-input-json", "file:///dev/stdin"]),
+        { input },
+      );
+      if (r.code !== 0) return fail(`aws sns subscribe (${t.topic})`, r.stderr);
+      return { target: t, state: "placed", detail: `alarms on ${t.topic} → Pagerless` };
+    }
     case "env-file": {
       const prev = files.read(t.path) ?? "";
       const lines = [`PAGERLESS_KEY=${key}`, ...(env.endpoint ? [`PAGERLESS_ENDPOINT=${env.endpoint}`] : [])];
@@ -136,6 +190,8 @@ export function targetId(t: KeyTarget): string {
       return `ssm:${t.name}`;
     case "vercel":
       return `vercel:${t.dir}`;
+    case "sns":
+      return `sns:${t.topic}`;
     case "env-file":
       return `file:${t.path}`;
     case "none":

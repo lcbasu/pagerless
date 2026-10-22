@@ -21,7 +21,7 @@ Found 7 services in proofsource
 
 Alarms
   4 CloudWatch alarms on 2 SNS topics (proofsource-alerts, proofsource-critical)
-  → subscribe each topic to Pagerless (in pagerless.tf), if alarm intake is on for your server
+  → subscribes each topic to Pagerless (aws sns subscribe; the key goes in on stdin, never into a file)
 
 Scheduled jobs
   proofsource-nightly-report      cron(0 2 * * ? *)     EventBridge Scheduler
@@ -31,7 +31,14 @@ Scheduled jobs
   proofsource-edge-cron-2         0 3 * * *             Workers cron
   reconcile-payouts               0 */6 * * *           Temporal schedule
   expire-drafts                   every 30 minutes      Temporal schedule
-  → register each as a check-in: a missed run pages you, if check-ins is on for your server
+  → each is watched from its first ping; then a missed or failed run pages you. One line per job:
+    proofsource-nightly-report    at the end of its target: POST https://events.pagerless.dev/v1/checkins/proofsource-nightly-report with Authorization: Bearer $PAGERLESS_KEY
+    proofsource-sync-catalog      at the end of its target: POST https://events.pagerless.dev/v1/checkins/proofsource-sync-catalog with Authorization: Bearer $PAGERLESS_KEY
+    proofsource-weekly-cleanup    at the end of its target: POST https://events.pagerless.dev/v1/checkins/proofsource-weekly-cleanup with Authorization: Bearer $PAGERLESS_KEY
+    proofsource-edge-cron-1       in scheduled(): await checkIn("proofsource-edge-cron-1", { schedule: { cron: "*/15 * * * *" } }) (from "pagerless")
+    proofsource-edge-cron-2       in scheduled(): await checkIn("proofsource-edge-cron-2", { schedule: { cron: "0 3 * * *" } }) (from "pagerless")
+    reconcile-payouts             at the end of the workflow: pagerless.CheckIn(ctx, "reconcile-payouts", pagerless.WithSchedule(pagerless.Schedule{Cron: "0 */6 * * *"}))
+    expire-drafts                 at the end of the workflow: pagerless.CheckIn(ctx, "expire-drafts", pagerless.WithSchedule(pagerless.Schedule{Every: 1800 * time.Second}))
 
 Undo access
   Cloudflare: opens a token page with only Workers/Pages edit filled in; you paste the token

@@ -272,7 +272,7 @@ export function ecsSecret(text: string, task: EcsTask): string | null {
 }
 
 /** Everything connect adds to AWS, in one file the person reviews and applies with their usual Terraform. */
-export function pagerlessTf(d: Detection, o: { projectSlug: string; snsEndpoint: string | null }): string | null {
+export function pagerlessTf(d: Detection, o: { projectSlug: string }): string | null {
   const parts: string[] = [];
   const ecs = d.ecs.filter((t) =>
     d.units.some((u) => u.deploy.kind === "ecs" && u.deploy.taskDefinition === t.resource),
@@ -294,18 +294,6 @@ resource "aws_iam_role_policy" "pagerless_key_${role}" {
 }`);
     }
   }
-  if (o.snsEndpoint) {
-    for (const t of d.topics.filter((x) => !x.approx)) {
-      const n = t.resource.split(".")[1] ?? "";
-      parts.push(`# CloudWatch alarms on ${t.name ?? n} reach Pagerless.
-resource "aws_sns_topic_subscription" "pagerless_${n}" {
-  topic_arn              = ${t.resource}.arn
-  protocol               = "https"
-  endpoint               = "${o.snsEndpoint}"
-  endpoint_auto_confirms = true
-}`);
-    }
-  }
   if (parts.length === 0) return null;
   return `# Added by \`npx pagerless connect\`. Safe to re-run: it rewrites this file the same way.\n\n${parts.join("\n\n")}\n`;
 }
@@ -316,7 +304,7 @@ export function ssmName(projectSlug: string): string {
 
 // ------------------------------------------------------------------ the whole repo
 
-export type PlanOptions = { projectSlug: string; snsEndpoint: string | null };
+export type PlanOptions = { projectSlug: string };
 
 /** Every edit for every unit, plus what couldn't be done automatically. */
 export function changes(base: Repo, d: Detection, o: PlanOptions): Change {
@@ -435,8 +423,7 @@ export function changes(base: Repo, d: Detection, o: PlanOptions): Change {
     const path = joinPath(d.tfDir, "pagerless.tf");
     const after = pagerlessTf(d, o);
     const before = repo.read(path);
-    if (after !== null && after !== before)
-      record({ path, before, after, why: "key access for ECS, alarm topics → Pagerless" });
+    if (after !== null && after !== before) record({ path, before, after, why: "let ECS read the key" });
   }
   // One edit per file: later edits to the same file build on earlier ones.
   return { edits: mergeEdits(out.edits), manual: out.manual };

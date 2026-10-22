@@ -1,6 +1,6 @@
 import { CliAuthorizeStart, CliCapabilities, CliTiming, CliTokenPoll, hashIngestKey } from "@pagerless/schema";
 import { describe, expect, it } from "vitest";
-import { cliMayCall, drawUserCode, eventsUrlFor } from "../src/routes/cli.js";
+import { cliMayCall, drawUserCode, eventsUrlFor, snsEndpointFor } from "../src/routes/cli.js";
 import { SoftAuthenticator } from "./authenticator.js";
 import { API, email, harness, WEB } from "./harness.js";
 
@@ -166,7 +166,11 @@ describe("cli device sign-in", () => {
     const got = await poll(h, s.pollToken);
     if (got.status !== "approved") throw new Error("not approved");
     const caps = CliCapabilities.parse(await (await terminal(h, "/v1/cli/capabilities", undefined, got.token)).json());
-    expect(caps).toEqual({ eventsUrl: `${API}/ingest/v1/events`, alarmIntake: null, checkins: false, awsRole: null });
+    expect(caps).toEqual({
+      eventsUrl: `${API}/ingest/v1/events`,
+      snsEndpoint: `${API}/ingest/v1/aws/sns`,
+      awsRole: null,
+    });
 
     const prj = (await (await terminal(h, "/v1/projects", { name: "proofsource" }, got.token)).json()) as {
       project: { id: string };

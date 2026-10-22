@@ -36,6 +36,5 @@
   }
   // Secrets (wrangler secret put, or .dev.vars locally): GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
   // GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET.
-  // `npx pagerless connect` integrations, each off until its work lands (vars): CLI_ALARM_INTAKE_URL
-  // (SNS endpoint for CloudWatch alarms), CLI_CHECKINS="1", AWS_ROLE_TEMPLATE_URL + AWS_ROLE_PRINCIPAL_ARN.
+  // `npx pagerless connect` AWS undo role, off until set (vars): AWS_ROLE_TEMPLATE_URL + AWS_ROLE_PRINCIPAL_ARN.
 }

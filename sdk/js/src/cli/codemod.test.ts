@@ -27,7 +27,7 @@ function applied(repo: Repo, edits: Array<{ path: string; after: string }>): Rep
   return memoryRepo(files);
 }
 
-const OPTS = { projectSlug: "proofsource", snsEndpoint: "https://app.pagerless.dev/v1/hooks/sns/acc_1" };
+const OPTS = { projectSlug: "proofsource" };
 
 describe("connect's edits on the fixture", () => {
   const repo = diskRepo(FIXTURE);
@@ -62,12 +62,10 @@ describe("connect's edits on the fixture", () => {
     expect(ecs).toContain('{ name = "TEMPORAL_API_KEY"');
   });
 
-  it("subscribes each alarm topic when alarm intake is on, and not otherwise", () => {
+  it("never puts SNS subscriptions in Terraform (their URL carries the key)", () => {
     const tf = first.edits.find((e) => e.path === "infra/pagerless.tf")?.after ?? "";
-    expect(tf.match(/aws_sns_topic_subscription/g)).toHaveLength(2);
-    expect(tf).toContain('endpoint               = "https://app.pagerless.dev/v1/hooks/sns/acc_1"');
-    const off = changes(repo, detect(repo, "proofsource"), { ...OPTS, snsEndpoint: null });
-    expect(off.edits.find((e) => e.path === "infra/pagerless.tf")?.after).not.toContain("aws_sns_topic_subscription");
+    expect(tf).not.toContain("aws_sns_topic_subscription");
+    expect(tf).toContain('data "aws_ssm_parameter" "pagerless_key"');
   });
 
   it("writes Go that gofmt leaves alone (when Go is installed)", (ctx) => {
