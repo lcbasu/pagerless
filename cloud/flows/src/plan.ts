@@ -1,4 +1,4 @@
-import type { ActionKind, Channel, Level, Person, WeekStats } from "@pagerless/schema";
+import type { ActionKind, Channel, Level, Person, QuietHours, WeekStats } from "@pagerless/schema";
 
 /** Pure helpers for the flows: who to reach, on which channel, and what to say. */
 
@@ -87,6 +87,16 @@ export function quietUntil(config: Record<string, string>, nowMs: number): numbe
   const minutesLeft = (end - now + 1440) % 1440;
   const startOfMinute = nowMs - (nowMs % 60_000);
   return startOfMinute + minutesLeft * 60_000;
+}
+
+/**
+ * The quiet-hours config for one channel: the channel's own `quietStart`/`quietEnd` (and `tz`) win;
+ * otherwise the account's quiet hours apply; otherwise none.
+ */
+export function quietConfig(config: Record<string, string>, account: QuietHours | null): Record<string, string> {
+  if (config.quietStart !== undefined || config.quietEnd !== undefined) return config;
+  if (!account) return config;
+  return { ...config, quietStart: account.start, quietEnd: account.end, tz: account.tz };
 }
 
 export function plainDuration(totalS: number): string {

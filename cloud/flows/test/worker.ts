@@ -1,9 +1,11 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import {
   type Action,
+  type AlertSettings,
   type Channel,
   type Connector,
   type ConnectorContext,
+  type DeliveryRecord,
   type DeliveryRequest,
   type DeliveryResult,
   NotSupported,
@@ -34,6 +36,10 @@ export type Script = {
   /** getProblemRate returns these counts in order (last one repeats). */
   rates?: number[];
   stats?: WeekStats;
+  /** getAlertSettings throws. */
+  alertsUnavailable?: boolean;
+  /** recordDelivery throws (paging must go on). */
+  recordFails?: boolean;
 };
 
 export type Seed = {
@@ -42,6 +48,8 @@ export type Seed = {
   channels: Channel[];
   action?: Action;
   script?: Script;
+  /** Account alert settings returned by getAlertSettings (default: none). */
+  alerts?: AlertSettings;
 };
 
 export type State = Seed & {
@@ -59,6 +67,8 @@ export type State = Seed & {
   tests: string[];
   reopened: string[];
   resolved: string[];
+  /** What Escalate reported through recordDelivery. */
+  records: Array<DeliveryRecord & { problemId: string }>;
 };
 
 export class FakeAccount extends DurableObject {
@@ -72,7 +82,16 @@ export class FakeAccount extends DurableObject {
   }
 
   async seed(seed: Seed): Promise<void> {
-    await this.save({ ...seed, deliveries: [], actionStates: [], rateCalls: 0, tests: [], reopened: [], resolved: [] });
+    await this.save({
+      ...seed,
+      deliveries: [],
+      actionStates: [],
+      rateCalls: 0,
+      tests: [],
+      reopened: [],
+      resolved: [],
+      records: [],
+    });
   }
   async state(): Promise<State> {
     return this.load();
@@ -150,8 +169,22 @@ export class FakeAccount extends DurableObject {
     return s.script?.stats ?? { fromMs, toMs, problems: 0, fixedByHelper: 0, told: 0, neededYou: 0, humanSeconds: 0 };
   }
 
+  async getAlertSettings(): Promise<AlertSettings> {
+    const s = await this.load();
+    if (s.script?.alertsUnavailable) throw new Error("settings store down");
+    return s.alerts ?? { quietHours: null, wakeFor: [], morningSummary: null };
+  }
+  /** AccountProblemsApi.recordDelivery: idempotent by key, like AccountDO. */
+  async recordDelivery(problemId: string, d: DeliveryRecord): Promise<void> {
+    const s = await this.load();
+    if (s.script?.recordFails) throw new Error("account unavailable");
+    if (d.key !== undefined && s.records.some((r) => r.key === d.key)) return;
+    s.records.push({ ...d, problemId });
+    await this.save(s);
+  }
+
   /** Called by FakeDeliver. */
-  async recordDelivery(req: DeliveryRequest): Promise<DeliveryResult> {
+  async recordSend(req: DeliveryRequest): Promise<DeliveryResult> {
     const s = await this.load();
     const id = req.channel.id;
     const failOnce = (s.script?.failOnceChannels ?? []).includes(id) && !s.deliveries.some((d) => d.channelId === id);
@@ -188,7 +221,7 @@ export class FakeDeliver extends WorkerEntrypoint<TestEnv> {
     return this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(accountId)) as unknown as FakeAccount;
   }
   async send(req: DeliveryRequest): Promise<DeliveryResult> {
-    return this.account(req.accountId).recordDelivery(req);
+    return this.account(req.accountId).recordSend(req);
   }
   /** Fails without accountId, like real deliver does for channels that use customer secrets. */
   async testChannel(input: { channel: Channel; person: Person; accountId?: string }): Promise<DeliveryResult> {

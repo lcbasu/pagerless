@@ -12,7 +12,7 @@ export { type DigestResult, digestTargets } from "./digest.js";
 export { accountStub, defaultDeps, type FlowDeps, type FlowsEnv } from "./env.js";
 export type { EscalateOutcome, EscalateResult, SendRecord } from "./escalate.js";
 export type { FixOutcome, FixResult } from "./fix.js";
-export { guidedFix, quietUntil } from "./plan.js";
+export { guidedFix, quietConfig, quietUntil } from "./plan.js";
 
 type DepsInput = Partial<FlowDeps> | ((env: FlowsEnv) => Partial<FlowDeps>);
 

@@ -1,6 +1,6 @@
 import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
-import type { Channel, DeliveryRequest, EscalateParams, Level, Person, Problem } from "@pagerless/schema";
-import { appUrl, escalateStepS, type FlowDeps, type FlowsEnv } from "./env.js";
+import type { Channel, DeliveryRequest, EscalateParams, Level, Person, Problem, QuietHours } from "@pagerless/schema";
+import { appUrl, errorText, escalateStepS, type FlowDeps, type FlowsEnv } from "./env.js";
 import {
   channelsFor,
   escalationOrder,
@@ -8,6 +8,7 @@ import {
   type Message,
   messages,
   type ProblemView,
+  quietConfig,
   quietUntil,
 } from "./plan.js";
 
@@ -35,6 +36,11 @@ type Loaded = { problem: ProblemView | null; people: Person[]; channels: Channel
 const READ: WorkflowStepConfig = {
   retries: { limit: 4, delay: "2 seconds", backoff: "exponential" },
   timeout: "30 seconds",
+};
+/** Bookkeeping next to paging (delivery reports, settings): a short retry, then move on without it. */
+const SIDE: WorkflowStepConfig = {
+  retries: { limit: 2, delay: "1 second", backoff: "constant" },
+  timeout: "20 seconds",
 };
 /**
  * Deliver never retries, so Escalate does: a failed send (refused or unreachable) is tried once more
@@ -113,18 +119,41 @@ export async function runEscalate(
       deepLink: `${appUrl(env)}/problems/${encodeURIComponent(problemId)}`,
     };
     let rec: SendRecord;
+    let at: number | null = null;
     try {
-      await step.do(`send:${name}:${channel.id}`, SEND, async () => {
+      at = await step.do(`send:${name}:${channel.id}`, SEND, async () => {
         const res = await deps.deliver(env).send(req);
         if (!res.ok) throw new DeliveryFailed(res.error ?? "delivery failed");
-        return true;
+        return res.at;
       });
       rec = { personId: person.id, channelId: channel.id, kind: channel.kind, ok: true };
     } catch (e) {
       rec = { personId: person.id, channelId: channel.id, kind: channel.kind, ok: false, error: failureReason(e) };
     }
     sends.push(rec);
+    await record(`${name}:${channel.id}`, rec, at);
     return rec.ok;
+  };
+
+  /**
+   * Tells AccountDO about the send (timeline, pagedAt). Its own step, idempotent by key; a failure
+   * here is logged and never stops paging.
+   */
+  const record = async (key: string, rec: SendRecord, sentAt: number | null) => {
+    try {
+      await step.do(`record:${key}`, SIDE, async () => {
+        await account().recordDelivery(problemId, {
+          personId: rec.personId,
+          channelKind: rec.kind,
+          ok: rec.ok,
+          at: sentAt ?? deps.now(),
+          key: `${event.instanceId}:${key}`,
+        });
+        return true;
+      });
+    } catch (e) {
+      console.error(JSON.stringify({ msg: "could not record a delivery", problemId, key, error: errorText(e) }));
+    }
   };
 
   /** Sends on every channel; true if at least one delivered. */
@@ -136,7 +165,16 @@ export async function runEscalate(
     return any;
   };
 
-  if (problem.level === "tell") return runTell(problem, people, loaded.channels, step, deps, check, sendAll, sends);
+  if (problem.level === "tell") {
+    // Account quiet hours. If they can't be read, send now: louder, never quieter.
+    let quiet: QuietHours | null = null;
+    try {
+      quiet = await step.do("quiet-hours", SIDE, async () => (await account().getAlertSettings()).quietHours);
+    } catch (e) {
+      console.error(JSON.stringify({ msg: "alert settings unavailable; no quiet hours", error: errorText(e) }));
+    }
+    return runTell(problem, people, loaded.channels, quiet, step, deps, check, sendAll, sends);
+  }
 
   // Wake: for each person in order, push, wait, call, wait, then the next person.
   const missed: Person[] = [];
@@ -170,6 +208,7 @@ async function runTell(
   problem: ProblemView,
   people: Person[],
   channels: Channel[],
+  quiet: QuietHours | null,
   step: WorkflowStep,
   deps: FlowDeps,
   check: (name: string) => Promise<ProblemView | null>,
@@ -184,7 +223,7 @@ async function runTell(
     const deferred = new Map<number, Channel[]>();
     const nowChans: Channel[] = [];
     for (const c of chans) {
-      const until = quietUntil(c.config, now);
+      const until = quietUntil(quietConfig(c.config, quiet), now);
       if (until === null) nowChans.push(c);
       else deferred.set(until, [...(deferred.get(until) ?? []), c]);
     }

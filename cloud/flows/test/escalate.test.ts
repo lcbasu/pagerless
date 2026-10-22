@@ -237,4 +237,111 @@ describe("EscalateWorkflow", () => {
     expect(((await wf.getOutput()) as EscalateResult).outcome).toBe("logged");
     expect(await sendsOf(acc)).toEqual([]);
   });
+
+  it("reports every send to AccountDO once (pagedAt, timeline), with a unique key per send", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    await seed(acc, { problem: problem(prb), ...team(), script: { failChannels: ["chn_maya_push"] } });
+    const run = await start(acc, prb);
+    await using wf = await introspectWorkflowInstance(env.ESCALATE, run.id);
+    await wf.modify(async (m) => {
+      await m.disableSleeps();
+    });
+    await run.create();
+    await wf.waitForStatus("complete");
+
+    const st = await account(acc).state();
+    expect(st.records.map((r) => `${r.personId}:${r.channelKind}:${r.ok ? "ok" : "fail"}`)).toEqual(
+      await sendsOf(acc).then((all) => {
+        // A failed send is retried once by the step, then reported once.
+        const seen: string[] = [];
+        for (const s of all) if (!(s.endsWith("fail") && seen.at(-1) === s)) seen.push(s);
+        return seen;
+      }),
+    );
+    expect(st.records.every((r) => r.problemId === prb)).toBe(true);
+    expect(new Set(st.records.map((r) => r.key)).size).toBe(st.records.length);
+    expect(st.records.every((r) => r.key?.startsWith(`${run.id}:`))).toBe(true);
+  });
+
+  it("a failing delivery report never stops paging", { timeout: 30_000 }, async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    await seed(acc, { problem: problem(prb), ...team(), script: { recordFails: true } });
+    const run = await start(acc, prb);
+    await using wf = await introspectWorkflowInstance(env.ESCALATE, run.id);
+    await wf.modify(async (m) => {
+      await m.disableSleeps();
+    });
+    await run.create();
+    await wf.waitForStatus("complete");
+    expect(((await wf.getOutput()) as EscalateResult).outcome).toBe("exhausted");
+    expect(await sendsOf(acc)).toHaveLength(4);
+  });
+
+  it("tell waits for the account's quiet hours when the channel has none of its own", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const now = new Date();
+    now.setUTCHours(12, 0, 0, 0);
+    await seed(acc, {
+      problem: problem(prb, "tell"),
+      people: [maya],
+      channels: [channel("chn_maya_push", maya.id, "push_ios", ["tell"])],
+      alerts: { quietHours: { start: "00:00", end: "23:59", tz: "UTC" }, wakeFor: [], morningSummary: null },
+    });
+    const run = await start(acc, prb);
+    await using wf = await introspectWorkflowInstance(env.ESCALATE, run.id);
+    await wf.modify(async (m) => {
+      await m.mockStepResult({ name: "clock:0" }, now.getTime());
+      await m.disableSleeps();
+    });
+    await run.create();
+    await wf.waitForStatus("complete");
+    expect(await wf.waitForStepResult({ name: "quiet-hours" })).toEqual({ start: "00:00", end: "23:59", tz: "UTC" });
+    // The send happened only after the quiet-hours sleep (until 23:59 UTC that day) and a re-check.
+    const until = new Date(now);
+    until.setUTCHours(23, 59, 0, 0);
+    expect(await wf.waitForStepResult({ name: `check:0:quiet:${until.getTime()}` })).toMatchObject({ state: "open" });
+    expect(await sendsOf(acc)).toEqual(["per_maya:push_ios:ok"]);
+  });
+
+  it("the channel's own quiet hours override the account's (here: none at night → sends now)", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const now = new Date();
+    now.setUTCHours(12, 0, 0, 0);
+    await seed(acc, {
+      problem: problem(prb, "tell"),
+      people: [maya],
+      channels: [
+        channel("chn_maya_push", maya.id, "push_ios", ["tell"], { quietStart: "01:00", quietEnd: "02:00", tz: "UTC" }),
+      ],
+      alerts: { quietHours: { start: "00:00", end: "23:59", tz: "UTC" }, wakeFor: [], morningSummary: null },
+    });
+    const run = await start(acc, prb);
+    await using wf = await introspectWorkflowInstance(env.ESCALATE, run.id);
+    await wf.modify(async (m) => {
+      await m.mockStepResult({ name: "clock:0" }, now.getTime());
+    });
+    await run.create();
+    await wf.waitForStatus("complete");
+    expect(await sendsOf(acc)).toEqual(["per_maya:push_ios:ok"]);
+  });
+
+  it("unreadable alert settings mean no quiet hours: the tell goes out now", { timeout: 30_000 }, async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    await seed(acc, {
+      problem: problem(prb, "tell"),
+      people: [maya],
+      channels: [channel("chn_maya_push", maya.id, "push_ios", ["tell"])],
+      script: { alertsUnavailable: true },
+    });
+    const run = await start(acc, prb);
+    await using wf = await introspectWorkflowInstance(env.ESCALATE, run.id);
+    await run.create();
+    await wf.waitForStatus("complete");
+    expect(await sendsOf(acc)).toEqual(["per_maya:push_ios:ok"]);
+  });
 });

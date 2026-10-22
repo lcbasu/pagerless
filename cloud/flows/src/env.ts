@@ -1,6 +1,8 @@
 import { getConnector } from "@pagerless/connectors";
 import {
+  type AccountAlertsApi,
   type AccountApi,
+  type AccountProblemsApi,
   type Connector,
   type DeliverApi,
   type DigestParams,
@@ -29,9 +31,14 @@ export interface FlowsEnv {
   PL_CONNECTIONS?: string;
 }
 
+/** What the flows call on AccountDO: AccountApi plus the delivery report and alert settings. */
+export type FlowAccount = AccountApi &
+  Pick<AccountProblemsApi, "recordDelivery"> &
+  Pick<AccountAlertsApi, "getAlertSettings">;
+
 /** Everything with a side effect, injectable so tests are deterministic. */
 export type FlowDeps = {
-  account: (env: FlowsEnv, accountId: string) => AccountApi;
+  account: (env: FlowsEnv, accountId: string) => FlowAccount;
   deliver: (env: FlowsEnv) => DeliverApi;
   getConnector: (hostId: string) => Connector | undefined;
   credentials: (env: FlowsEnv) => Credentials;
@@ -43,9 +50,9 @@ export type FlowDeps = {
  * Default AccountDO addressing: one DO per account, named by the account ID.
  * The RPC stub exposes the AccountApi methods; the cast is the RPC boundary.
  */
-export function accountStub(env: FlowsEnv, accountId: string): AccountApi {
+export function accountStub(env: FlowsEnv, accountId: string): FlowAccount {
   const ns = env.ACCOUNT;
-  return ns.get(ns.idFromName(accountId)) as unknown as AccountApi;
+  return ns.get(ns.idFromName(accountId)) as unknown as FlowAccount;
 }
 
 export const defaultDeps: FlowDeps = {

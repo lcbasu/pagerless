@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { envCredentials, MissingCredentials } from "./credentials.js";
 import { seconds } from "./env.js";
 import { type ActionView, capacityFactor, gate, pickUndoTarget } from "./fix.js";
-import { channelsFor, escalationOrder, plainDuration, quietUntil } from "./plan.js";
+import { channelsFor, escalationOrder, plainDuration, quietConfig, quietUntil } from "./plan.js";
 
 const person = (id: string, order: number): Person => ({
   id,
@@ -52,6 +52,23 @@ describe("channelsFor", () => {
   it("selects only call channels for calls, and respects levels", () => {
     expect(channelsFor(chans, p, "wake", { includeShared: true, calls: true }).map((c) => c.id)).toEqual(["call"]);
     expect(channelsFor(chans, p, "tell", { includeShared: true, calls: true })).toEqual([]);
+  });
+});
+
+describe("quietConfig", () => {
+  const account = { start: "22:00", end: "07:00", tz: "Europe/London" };
+  it("the channel's own quiet hours win over the account's", () => {
+    const own = { quietStart: "01:00", quietEnd: "02:00", tz: "UTC", url: "x" };
+    expect(quietConfig(own, account)).toBe(own);
+  });
+  it("falls back to the account's quiet hours, else none", () => {
+    expect(quietConfig({ url: "x" }, account)).toEqual({
+      url: "x",
+      quietStart: "22:00",
+      quietEnd: "07:00",
+      tz: "Europe/London",
+    });
+    expect(quietConfig({ url: "x" }, null)).toEqual({ url: "x" });
   });
 });
 
