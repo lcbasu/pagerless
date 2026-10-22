@@ -1,0 +1,13 @@
+// Pagerless marketing site (pagerless.dev): Workers Static Assets only, no script. dist/ is the prerendered
+// site from `pnpm build` (src/build.ts): one .html per route, served at its clean URL, plus _headers and
+// _redirects. Deploys use the config infra/scripts/deploy.mjs renders from this file (pl-<env>-site).
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "pl-site",
+  "compatibility_date": "2026-10-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "404-page",
+    "html_handling": "auto-trailing-slash"
+  }
+}

@@ -29,7 +29,7 @@ test("parseJsonc keeps // inside strings (URLs) and drops comments and trailing 
 test("every package config parses and renders with only Terraform names, never a local one", () => {
   for (const svc of SERVICES) {
     const out = JSON.stringify(renderConfig(svc, base(svc), ctx));
-    assert.doesNotMatch(out, /localhost|pl-keys-local|"pl-(api|core|deliver|ingest|web|audit|ingest-events)"/, svc);
+    assert.doesNotMatch(out, /localhost|pl-keys-local|"pl-(api|core|deliver|ingest|web|site|audit|ingest-events)"/, svc);
     assert.doesNotMatch(out, /pagerless\.dev/, `${svc}: stale codename host`);
     assert.match(out, new RegExp(`"name":"pl-prod-${svc}"`), svc);
   }
@@ -63,7 +63,7 @@ test("bindings point at this environment's resources", () => {
 
 test("first deploy: core goes out once without services, then again with them; web after api", () => {
   const plan = deployPlan({ withWatchdog: false }).map((p) => `${p.service}${p.withoutServices ? "-" : ""}`);
-  assert.deepEqual(plan, ["core-", "deliver", "ingest", "api", "core", "web"]);
+  assert.deepEqual(plan, ["core-", "deliver", "ingest", "api", "core", "web", "site"]);
   assert.equal(renderConfig("core", base("core"), ctx, { withoutServices: true }).services, undefined);
 });
 
@@ -78,20 +78,20 @@ test("secrets: every one is generated or typed by the operator, and none is also
   assert.ok(SECRETS.core.some((s) => s.name === "SECRETS_MASTER_KEY" && s.by === "generated" && s.bytes === 32));
 });
 
-test("only the web app and the watchdog are public on workers.dev", () => {
+test("only the web app, the marketing site and the watchdog are public on workers.dev", () => {
   for (const svc of SERVICES)
-    assert.equal(renderConfig(svc, base(svc), ctx).workers_dev, svc === "web" || svc === "watchdog", svc);
+    assert.equal(renderConfig(svc, base(svc), ctx).workers_dev, ["web", "site", "watchdog"].includes(svc), svc);
 });
 
-test("with pagerless.dev: app + marketing on web, events on ingest, passkeys on the domain, no workers.dev", () => {
+test("with pagerless.dev: app on web, the bare domain on site, events on ingest, passkeys on the domain, no workers.dev", () => {
   const cfg = { domain: "pagerless.dev", hosts: { app: "app.pagerless.dev", events: "events.pagerless.dev" } };
   const d = { ...ctx, domain: cfg.domain, domains: customDomains(cfg), webHost: cfg.hosts.app };
   const web = renderConfig("web", base("web"), d);
-  assert.deepEqual(web.routes, [
-    { pattern: "app.pagerless.dev", custom_domain: true },
-    { pattern: "pagerless.dev", custom_domain: true },
-  ]);
+  assert.deepEqual(web.routes, [{ pattern: "app.pagerless.dev", custom_domain: true }]);
   assert.equal(web.workers_dev, false);
+  const site = renderConfig("site", base("site"), d);
+  assert.deepEqual(site.routes, [{ pattern: "pagerless.dev", custom_domain: true }]);
+  assert.equal(site.workers_dev, false);
   assert.equal(web.vars.APP_ORIGIN, "https://app.pagerless.dev");
   const ingest = renderConfig("ingest", base("ingest"), d);
   assert.deepEqual(ingest.routes, [{ pattern: "events.pagerless.dev", custom_domain: true }]);
@@ -102,6 +102,16 @@ test("with pagerless.dev: app + marketing on web, events on ingest, passkeys on 
   assert.equal(renderConfig("api", base("api"), d).routes, undefined, "the api has no public address of its own");
 });
 
-test("the web Worker runs before static assets, or the marketing-site redirects never run", () => {
+test("the web Worker runs before static assets, or api paths and the app-host redirect never run", () => {
   assert.equal(renderConfig("web", base("web"), ctx).assets.run_worker_first, true);
+});
+
+test("the marketing site is static assets only: no script, no bindings, no vars, a real 404 page", () => {
+  const site = renderConfig("site", base("site"), ctx);
+  assert.equal(site.name, "pl-prod-site");
+  assert.equal(site.main, undefined);
+  for (const k of ["services", "vars", "durable_objects", "kv_namespaces", "queues", "r2_buckets"]) assert.equal(site[k], undefined, k);
+  assert.equal(site.assets.directory, "./dist");
+  assert.equal(site.assets.not_found_handling, "404-page");
+  assert.equal(SECRETS.site, undefined);
 });

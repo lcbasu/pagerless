@@ -3,4 +3,5 @@ packages:
   - cloud/*
   - sdk/js
   - apps/web
+  - apps/site
   - dev/*

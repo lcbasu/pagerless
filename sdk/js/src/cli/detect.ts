@@ -1,5 +1,6 @@
+import { type GoAdapter, goUnit, temporalSchedules } from "./golang.js";
 import { type DeviceRuntime, LANGS } from "./langs/index.js";
-import { baseName, dirOf, filesIn, filesUnder, joinPath, type Repo } from "./repo.js";
+import { baseName, dirOf, filesUnder, joinPath, type Repo } from "./repo.js";
 import { exprAttr, multiplicity, refs, strAttr, type TfResource, tfBlocks } from "./terraform.js";
 import { detectTools, type ToolFinding } from "./tools.js";
 
@@ -32,6 +33,8 @@ export type Unit = {
   /** The file a codemod edits or creates; null when there is no code change for this unit. */
   entry: string | null;
   deploy: Deploy;
+  /** Go: the Pagerless adapters its frameworks need (gin, grpc, temporal…). */
+  adapters?: GoAdapter[];
 };
 
 export type Topic = { resource: string; name: string | null; file: string; approx: boolean };
@@ -66,6 +69,8 @@ export type Detection = {
   packageManager: "pnpm" | "yarn" | "npm" | "bun" | null;
   /** Programs found but not deployed anywhere we can see (one-off tools, backfills, seeds): left alone. */
   skipped: string[];
+  /** Temporal schedule ID prefixes the app makes at run time (per customer): not jobs, left unwatched. */
+  temporalDynamic: string[];
   /** Other monitoring tools set up here (Alertmanager, Grafana, Datadog, Sentry). */
   tools: ToolFinding[];
 };
@@ -498,56 +503,32 @@ function goUnits(repo: Repo): Unit[] {
       if (/^package main\b/m.test(text) && /^func main\(\)/m.test(text)) mains.set(dirOf(f), f);
     }
     for (const [dir, file] of mains) {
-      const src = filesIn(repo, dir)
-        .filter((f) => f.endsWith(".go"))
-        .map((f) => repo.read(f) ?? "")
-        .join("\n");
-      const framework = src.includes('"github.com/gin-gonic/gin"')
-        ? "gin"
-        : src.includes('"go.temporal.io/sdk/worker"')
-          ? "temporal"
-          : src.includes('"github.com/labstack/echo')
-            ? "echo"
-            : src.includes('"net/http"')
-              ? "net/http"
-              : null;
+      // Its own package and the module packages it imports: the router is often built elsewhere.
+      const g = goUnit(repo, dir);
       out.push({
         name: unitName(dir, baseName(modName)),
         dir,
         runtime: "go",
-        framework,
+        framework: g.framework,
         entry: file,
         deploy: { kind: "local" },
+        adapters: g.adapters,
       });
     }
   }
   return out;
 }
 
-/** Temporal schedules created in Go code: `ScheduleOptions{ ID: "…", Spec: … }`. */
-function temporalJobs(repo: Repo): Job[] {
-  const out: Job[] = [];
-  for (const f of repo.files.filter((x) => x.endsWith(".go") && !x.endsWith("_test.go"))) {
-    const text = repo.read(f) ?? "";
-    for (const m of text.matchAll(/ScheduleOptions\{/g)) {
-      const block = text.slice(m.index ?? 0, (m.index ?? 0) + 800);
-      const id = /\bID:\s*"([^"]+)"/.exec(block)?.[1];
-      if (!id) continue;
-      const cron = /CronExpressions:\s*\[\]string\{\s*"([^"]+)"/.exec(block)?.[1];
-      const schedule = cron ?? goEvery(/Every:\s*([^,}\n]+)/.exec(block)?.[1] ?? "") ?? "on a schedule";
-      out.push({ name: id, schedule, source: "temporal", file: f });
-    }
-  }
-  return out;
+/** Temporal schedules created in Go code, as jobs; plus the prefixes of runtime-made ones. */
+function temporalJobs(repo: Repo): { jobs: Job[]; dynamic: string[] } {
+  const t = temporalSchedules(repo);
+  return {
+    jobs: t.schedules.map((s) => ({ name: s.id, schedule: s.schedule, source: "temporal" as const, file: s.file })),
+    dynamic: t.dynamic,
+  };
 }
 
-/** `30 * time.Minute` → "every 30 minutes"; `time.Hour` → "every 1 hour". */
-export function goEvery(expr: string): string | null {
-  const m = /^\s*(?:(\d+)\s*\*\s*)?time\.(Second|Minute|Hour)\s*$/.exec(expr);
-  if (!m) return null;
-  const n = Number(m[1] ?? 1);
-  return `every ${n} ${(m[2] ?? "").toLowerCase()}${n === 1 ? "" : "s"}`;
-}
+export { goEvery } from "./golang.js";
 
 // ------------------------------------------------------------------ Python
 
@@ -782,12 +763,14 @@ export function detect(repo: Repo, repoName: string): Detection {
     (x, y) => x.dir.localeCompare(y.dir) || x.name.localeCompare(y.name),
   );
   const lock = (f: string) => repo.files.includes(f);
+  const temporal = temporalJobs(repo);
   return {
     repoName,
     units,
     topics: a.topics,
     alarms: a.alarms,
-    jobs: [...a.jobs, ...jobs, ...temporalJobs(repo)],
+    jobs: [...a.jobs, ...jobs, ...temporal.jobs],
+    temporalDynamic: temporal.dynamic,
     ecs: a.ecs,
     tfDir: a.tfDir,
     awsRegion: a.region,

@@ -754,6 +754,56 @@ a:hover {
   max-width: 420px;
   padding: 28px 30px;
 }
+/* Sign-up: the form (the log-in card's twin) beside what happens next. Stacks on phones. */
+.signup {
+  width: 100%;
+  max-width: 860px;
+  display: grid;
+  grid-template-columns: minmax(0, 420px) minmax(0, 1fr);
+  gap: 40px;
+  align-items: center;
+}
+.signup .auth {
+  justify-self: end;
+}
+.signup-next ol {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 var(--s4);
+  border-top: 1px solid var(--line);
+}
+.signup-next li {
+  display: flex;
+  gap: var(--s3);
+  padding: var(--s4) 0;
+  border-bottom: 1px solid var(--line);
+}
+.signup-next li p {
+  margin: 2px 0 0;
+  color: var(--ink2);
+  font-size: var(--fs-small);
+}
+.signup-next code {
+  font-family: var(--mono);
+  font-size: 0.92em;
+  background: rgba(30, 32, 34, 0.06);
+  padding: 1px 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.signup-next .num {
+  flex: none;
+  margin: 0;
+}
+@media (max-width: 760px) {
+  .signup {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s5);
+  }
+  .signup .auth {
+    justify-self: stretch;
+  }
+}
 .or {
   text-align: center;
   color: var(--ink3);

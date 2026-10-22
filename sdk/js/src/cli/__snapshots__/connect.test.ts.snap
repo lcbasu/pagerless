@@ -9,9 +9,9 @@ exports[`npx pagerless connect --dry-run (proofsource-shaped repo) > prints the 
   try-proofsource   Cloudflare · Pages (static)              no code change  — static files
   proofsource-site  Cloudflare · Pages Functions             +16 −1 lines    Pages secret · proofsource-site
   shopify           Node · React Router (Shopify app) · ECS  +3 lines        SSM SecureString → task secret
-  api               Go · Gin · ECS                           +10 −1 lines    SSM SecureString → task secret
+  api               Go · Gin · ECS                           +11 lines       SSM SecureString → task secret
   migrate           Go · ECS                                 +12 lines       SSM SecureString → task secret
-  worker            Go · Temporal · ECS                      +9 lines        SSM SecureString → task secret
+  worker            Go · Temporal · ECS                      +12 −1 lines    SSM SecureString → task secret
   edge_probe        Python · Lambda                          no code change  — errors via its CloudWatch alarms
   fleet_compactor   Python · Lambda                          no code change  — errors via its CloudWatch alarms
   ops_slack         Python · Lambda                          no code change  — errors via its CloudWatch alarms
@@ -32,7 +32,7 @@ Scheduled jobs
   nightly-digest                   0 6 * * *             Temporal schedule
   → each is watched from its first ping (then a missed or failed run pages you). Add to each job:
     AWS schedule:  at the end of its target: POST https://events.pagerless.dev/v1/checkins/<job> with Authorization: Bearer $PAGERLESS_KEY
-    Temporal:      at the end of the workflow: pagerless.CheckIn(ctx, "<job>", pagerless.WithSchedule(pagerless.Schedule{Cron: "0 6 * * *"}))
+    Temporal:      nothing: the worker's Pagerless interceptor checks in every scheduled run
 
 Undo access
   Cloudflare: opens a token page with only Workers/Pages edit filled in; you paste the token
@@ -45,9 +45,9 @@ Then runs
   (apps/dashboard) npm install
   (apps/marketing) npm install
   (apps/shopify) npm install
-  (cloud/api) go get github.com/lcbasu/pagerless-go@latest
+  (cloud/api) go get github.com/lcbasu/pagerless-go@latest github.com/lcbasu/pagerless-go/gin@latest
   (cloud/migrate) go get github.com/lcbasu/pagerless-go@latest
-  (cloud/worker) go get github.com/lcbasu/pagerless-go@latest
+  (cloud/worker) go get github.com/lcbasu/pagerless-go@latest github.com/lcbasu/pagerless-go/temporal@latest
 
 Changes (12 files)
 --- a/apps/dashboard/package.json
@@ -135,7 +135,7 @@ Changes (12 files)
 +export { handleError } from "pagerless/react-router";
 --- a/cloud/api/main.go
 +++ b/cloud/api/main.go
-@@ -1,11 +1,14 @@
+@@ -1,11 +1,15 @@
  package main
  
  import (
@@ -147,10 +147,16 @@ Changes (12 files)
  
  	"github.com/gin-gonic/gin"
 +	pagerless "github.com/lcbasu/pagerless-go"
++	pagerlessgin "github.com/lcbasu/pagerless-go/gin"
  )
  
  // Environment variables the api reads. Handler: see router.go (not this one).
-@@ -447,11 +450,17 @@
+@@ -443,10 +447,17 @@
+ func newRouter() *gin.Engine {
+ 	r := gin.New()
+ 	r.Use(gin.Recovery())
++	r.Use(pagerlessgin.Middleware()) // panics and per-route health to Pagerless
+ 	return r
  }
  
  func main() {
@@ -163,12 +169,6 @@ Changes (12 files)
  	router := newRouter()
  	port := os.Getenv("PORT")
  	srv := &http.Server{
- 		Addr:    ":" + port,
--		Handler: router,
-+		Handler: pagerless.Middleware(router),
- 	}
- 	log.Fatal(srv.ListenAndServe())
- }
 --- a/cloud/migrate/main.go
 +++ b/cloud/migrate/main.go
 @@ -1,7 +1,19 @@
@@ -193,7 +193,7 @@ Changes (12 files)
  }
 --- a/cloud/worker/main.go
 +++ b/cloud/worker/main.go
-@@ -1,13 +1,22 @@
+@@ -1,13 +1,24 @@
  package main
  
  import (
@@ -202,7 +202,9 @@ Changes (12 files)
 +	"time"
  
 +	pagerless "github.com/lcbasu/pagerless-go"
++	pagerlesstemporal "github.com/lcbasu/pagerless-go/temporal"
  	"go.temporal.io/sdk/client"
++	"go.temporal.io/sdk/interceptor"
  	"go.temporal.io/sdk/worker"
  )
  
@@ -216,6 +218,15 @@ Changes (12 files)
  	c, err := client.Dial(client.Options{})
  	if err != nil {
  		log.Fatalln("unable to create Temporal client", err)
+@@ -17,7 +28,7 @@
+ 		ID:   "nightly-digest",
+ 		Spec: client.ScheduleSpec{CronExpressions: []string{"0 6 * * *"}},
+ 	})
+-	w := worker.New(c, "proofs", worker.Options{})
++	w := worker.New(c, "proofs", worker.Options{Interceptors: []interceptor.WorkerInterceptor{pagerlesstemporal.New(c)}})
+ 	if err := w.Run(worker.InterruptCh()); err != nil {
+ 		log.Fatalln("worker stopped", err)
+ 	}
 --- a/infra/prod/shopify-app.tf
 +++ b/infra/prod/shopify-app.tf
 @@ -5,6 +5,9 @@
@@ -275,8 +286,8 @@ exports[`npx pagerless connect --dry-run > prints the plan and the diff against 
 
 7 services in proofsource
   service          runs on                            change          key
-  api              Go · Gin · ECS                     +10 −1 lines    SSM SecureString → task secret
-  worker           Go · Temporal · ECS                +9 lines        SSM SecureString → task secret
+  api              Go · Gin · ECS                     +11 lines       SSM SecureString → task secret
+  worker           Go · Temporal · ECS                +12 −1 lines    SSM SecureString → task secret
   edge             Cloudflare · Workers               +4 −2 lines     wrangler secret · proofsource-edge
   ingest_orders    Python · Lambda                    no code change  — errors via its CloudWatch alarms
   nightly_report   Python · Lambda                    no code change  — errors via its CloudWatch alarms
@@ -298,7 +309,7 @@ Scheduled jobs
   → each is watched from its first ping (then a missed or failed run pages you). Add to each job:
     AWS schedule:  at the end of its target: POST https://events.pagerless.dev/v1/checkins/<job> with Authorization: Bearer $PAGERLESS_KEY
     Workers cron:  in scheduled(): await checkIn("<job>", { schedule: { cron: "*/15 * * * *" } }) (from "pagerless")
-    Temporal:      at the end of the workflow: pagerless.CheckIn(ctx, "<job>", pagerless.WithSchedule(pagerless.Schedule{Cron: "0 */6 * * *"}))
+    Temporal:      nothing: the worker's Pagerless interceptor checks in every scheduled run
 
 Undo access
   Cloudflare: opens a token page with only Workers/Pages edit filled in; you paste the token
@@ -308,12 +319,12 @@ Then runs
   (edge) npm install
   (shopify-app) npm install
   (web) npm install
-  go get github.com/lcbasu/pagerless-go@latest
+  go get github.com/lcbasu/pagerless-go@latest github.com/lcbasu/pagerless-go/gin@latest github.com/lcbasu/pagerless-go/temporal@latest
 
 Changes (11 files)
 --- a/cmd/api/main.go
 +++ b/cmd/api/main.go
-@@ -1,18 +1,27 @@
+@@ -1,14 +1,25 @@
  package main
  
  import (
@@ -324,6 +335,7 @@ Changes (11 files)
  
  	"github.com/gin-gonic/gin"
 +	pagerless "github.com/lcbasu/pagerless-go"
++	pagerlessgin "github.com/lcbasu/pagerless-go/gin"
  )
  
  func main() {
@@ -334,17 +346,13 @@ Changes (11 files)
 +		_ = pagerless.Close(ctx) // send what's left before exiting
 +	}()
  	r := gin.Default()
++	r.Use(pagerlessgin.Middleware()) // panics and per-route health to Pagerless
  	r.GET("/health", func(c *gin.Context) { c.String(http.StatusOK, "ok") })
  	r.POST("/v1/proofs", createProof)
  
--	srv := &http.Server{Addr: ":8080", Handler: r}
-+	srv := &http.Server{Addr: ":8080", Handler: pagerless.Middleware(r)}
- 	log.Fatal(srv.ListenAndServe())
- }
- 
 --- a/cmd/worker/main.go
 +++ b/cmd/worker/main.go
-@@ -1,14 +1,23 @@
+@@ -1,14 +1,25 @@
  package main
  
  import (
@@ -354,7 +362,9 @@ Changes (11 files)
  
  	"github.com/acme/proofsource/internal/schedules"
 +	pagerless "github.com/lcbasu/pagerless-go"
++	pagerlesstemporal "github.com/lcbasu/pagerless-go/temporal"
  	"go.temporal.io/sdk/client"
++	"go.temporal.io/sdk/interceptor"
  	"go.temporal.io/sdk/worker"
  )
  
@@ -368,6 +378,15 @@ Changes (11 files)
  	c, err := client.Dial(client.Options{})
  	if err != nil {
  		log.Fatalln("unable to create Temporal client", err)
+@@ -17,7 +28,7 @@
+ 
+ 	schedules.Ensure(c)
+ 
+-	w := worker.New(c, "proofs", worker.Options{})
++	w := worker.New(c, "proofs", worker.Options{Interceptors: []interceptor.WorkerInterceptor{pagerlesstemporal.New(c)}})
+ 	if err := w.Run(worker.InterruptCh()); err != nil {
+ 		log.Fatalln("worker stopped", err)
+ 	}
 --- a/edge/package.json
 +++ b/edge/package.json
 @@ -2,5 +2,6 @@

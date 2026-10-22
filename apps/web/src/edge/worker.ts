@@ -17,25 +17,15 @@ export function isApiPath(pathname: string): boolean {
   return API_PATHS.test(pathname);
 }
 
-/** What the marketing site (the bare domain) serves itself: the landing page and its files. */
-const MARKETING_PATHS = /^\/$|^\/assets\/|^\/favicon\.svg$|^\/\.well-known\//;
-
-export function isMarketingPath(pathname: string): boolean {
-  return MARKETING_PATHS.test(pathname);
-}
-
 /**
- * The bare domain (pagerless.dev) is the marketing site: it serves the landing page, its assets and
- * /.well-known (passkeys for pagerless.dev need it there). Every other path, and any other host, moves
- * to the app address with path and query kept: one origin for the app's cookies and passkeys.
+ * The app has one address (app.pagerless.dev): any other host that reaches this Worker moves there with
+ * path and query kept, so cookies and passkeys stay on one origin. The bare domain is not served here:
+ * it is the marketing site, apps/site (pl-<env>-site).
  */
 export function redirectTo(url: URL, appOrigin: string | undefined): string | null {
   if (!appOrigin) return null;
   const app = new URL(appOrigin);
-  if (url.host === app.host) return null;
-  const marketingHost = app.host.replace(/^app\./, "");
-  if (url.host === marketingHost && isMarketingPath(url.pathname)) return null;
-  return `${app.origin}${url.pathname}${url.search}`;
+  return url.host === app.host ? null : `${app.origin}${url.pathname}${url.search}`;
 }
 
 export default {

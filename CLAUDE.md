@@ -49,6 +49,7 @@ Decisions are in `docs/DECISIONS.md`. Read both before writing code.
 | cloud/watchdog | @pagerless/watchdog | own wrangler dev :8790 |
 | sdk/js | pagerless (npm) | — |
 | apps/web | @pagerless/web | :5180 |
+| apps/site | @pagerless/site (prerendered marketing site on pagerless.dev; `pnpm --filter @pagerless/site dev`) | :5190 |
 | dev/sample-shop | @pagerless/sample-shop | :3100 |
 | dev/fake-host | @pagerless/fake-host | :3200 |
 | dev/fake-twilio | @pagerless/fake-twilio | :3300 |

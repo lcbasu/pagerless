@@ -12,8 +12,8 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    // The Worker runs first on every request: it forwards api paths and decides which host serves
-    // what (pagerless.dev is the marketing site; app paths there move to app.pagerless.dev).
+    // The Worker runs first on every request: it forwards api paths and moves any other host to the
+    // app address. The bare domain (pagerless.dev) is the marketing site, apps/site.
     "run_worker_first": true
   },
   "services": [{ "binding": "API", "service": "pl-api" }]
