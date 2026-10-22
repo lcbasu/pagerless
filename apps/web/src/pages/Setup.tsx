@@ -387,7 +387,7 @@ export function PeopleList() {
                 onClick={savePasskey}
                 disabled={savingKey}
               >
-                {savingKey ? "Waiting…" : here ? "Add again" : "Add one for this device"}
+                {savingKey ? "Waiting…" : here ? "Add another device" : "Add one for this device"}
               </button>
             ) : (
               <span className={`st${p.id === myId || p.role === "owner" ? " ok" : ""}`}>

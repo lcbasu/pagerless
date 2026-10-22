@@ -60,7 +60,7 @@ describe("setup step 2: people and channels", () => {
     expect(screen.queryByText(/passkey saved/)).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Add one for this device" }));
     expect(await screen.findByText(/passkey on this device/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add again" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add another device" })).toBeInTheDocument();
     localStorage.clear();
   });
 
