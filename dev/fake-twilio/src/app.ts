@@ -1,7 +1,16 @@
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { escapeHtml, formBody, HttpError, html, jsonBody, type Logger, type Req, Router } from "@pagerless/dev-kit";
 import { z } from "zod";
-import { API_VERSION, type Call, type Calls, callResource, NoGather, UnknownCall } from "./calls.js";
+import {
+  API_VERSION,
+  type Call,
+  type Calls,
+  callResource,
+  type Message,
+  messageResource,
+  NoGather,
+  UnknownCall,
+} from "./calls.js";
 
 export type AppDeps = {
   calls: Calls;
@@ -98,8 +107,23 @@ export function buildApp(d: AppDeps): Router {
     return { status: 200, body: callResource(c) };
   });
 
+  r.post(`/${API_VERSION}/Accounts/:sid/Messages.json`, (req) => {
+    const accountSid = authenticate(req, accounts);
+    const p = formBody(req);
+    const to = p.get("To") ?? "";
+    const from = p.get("From") ?? p.get("MessagingServiceSid") ?? "";
+    const body = p.get("Body") ?? "";
+    if (!to) throw twilioError(400, 21604, "A 'To' phone number is required.");
+    if (!E164.test(to)) throw twilioError(400, 21211, `The 'To' number ${to} is not a valid phone number.`);
+    if (!from) throw twilioError(400, 21603, "A 'From' phone number is required.");
+    if (!body) throw twilioError(400, 21602, "Message body is required.");
+    const msg = calls.sendMessage({ accountSid, to, from, body }, `SM${randomBytes(16).toString("hex")}`);
+    return { status: 201, body: messageResource(msg) };
+  });
+
   // ---- JSON API for e2e ----
   r.get("/_e2e/calls", () => ({ status: 200, body: { calls: calls.list() } }));
+  r.get("/_e2e/messages", () => ({ status: 200, body: { messages: calls.messages() } }));
   r.post("/_e2e/calls/:sid/press", async (req) => {
     const parsed = PressBody.safeParse(jsonBody(req));
     if (!parsed.success)
@@ -113,7 +137,7 @@ export function buildApp(d: AppDeps): Router {
   });
 
   // ---- Browser page: the "phone" ----
-  r.get("/", () => html(200, page(calls.list())));
+  r.get("/", () => html(200, page(calls.list(), calls.messages())));
   r.post("/calls/:sid/press", async (req) => {
     const digit = formBody(req).get("digit") ?? "";
     if (!PressBody.safeParse({ digit }).success) return html(400, "digit must be 0-9, * or #");
@@ -124,7 +148,13 @@ export function buildApp(d: AppDeps): Router {
   return r;
 }
 
-function page(calls: Call[]): string {
+function page(calls: Call[], messages: Message[]): string {
+  const sms = messages
+    .map(
+      (m) =>
+        `<li><div class="meta"><b>${escapeHtml(m.to)}</b> from ${escapeHtml(m.from)} · SMS · ${new Date(m.createdAt).toLocaleTimeString()}</div><p class="say">${escapeHtml(m.body)}</p></li>`,
+    )
+    .join("");
   const rows = calls
     .map((c) => {
       const said = c.said.map((s) => `<p class="say">“${escapeHtml(s)}”</p>`).join("");
@@ -144,5 +174,5 @@ li{background:#fff;border:1px solid #ddd6c8;border-radius:10px;padding:14px 16px
 .meta{color:#555;font-size:13px}.say{margin:8px 0}.err{color:#b3261e}.st{font-weight:600}.st-in-progress{color:#1f7a3a}
 button{font:inherit;background:#222;color:#fff;border:0;border-radius:8px;padding:8px 16px;cursor:pointer}
 </style></head><body><h1>Fake Twilio · calls</h1><p class="sub">Local stand-in. No real call is placed.</p>
-<ul>${rows || "<li>No calls yet.</li>"}</ul></body></html>`;
+<ul>${rows || "<li>No calls yet.</li>"}</ul>${sms ? `<h1>Texts</h1><ul>${sms}</ul>` : ""}</body></html>`;
 }

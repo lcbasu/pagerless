@@ -22,7 +22,7 @@ function parseAccounts(raw: string | undefined): Map<string, string> {
 const accounts = parseAccounts(process.env.FAKE_TWILIO_ACCOUNTS);
 const store = new JsonStore(
   dataFile("fake-twilio.json"),
-  () => ({ calls: [] }),
+  () => ({ calls: [], messages: [] }),
   (raw) => CallsState.parse(raw),
 );
 const calls = new Calls({

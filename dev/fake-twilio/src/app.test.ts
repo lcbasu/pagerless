@@ -86,7 +86,7 @@ function setup() {
   const calls = new Calls({
     store: new JsonStore(
       null,
-      () => ({ calls: [] }),
+      () => ({ calls: [], messages: [] }),
       (r) => CallsState.parse(r),
     ),
     accounts,
@@ -217,5 +217,38 @@ describe("Calls.json", () => {
     expect((list.body as { calls: unknown[] }).calls).toHaveLength(1);
     expect((await t.call("GET", `/2010-04-01/Accounts/${SID}/Calls/${sid}.json`)).status).toBe(200);
     expect((await t.call("GET", `/2010-04-01/Accounts/${SID}/Calls/CAnope.json`)).status).toBe(404);
+  });
+});
+
+describe("watchdog-style use", () => {
+  it("plays inline Twiml with an absolute gather action and signs the Press 1 post", async () => {
+    const t = setup();
+    const twiml = `<Response><Gather numDigits="1" action="http://pagerless.test/press" method="POST"><Say>Pagerless is down.</Say></Gather></Response>`;
+    const { Url: _u, ...rest } = createForm;
+    const r = await t.call("POST", `/2010-04-01/Accounts/${SID}/Calls.json`, { form: { ...rest, Twiml: twiml } });
+    expect(r.status).toBe(201);
+    await Promise.all(t.jobs);
+    expect(t.hits).toHaveLength(0);
+    const sid = (r.body as { sid: string }).sid;
+    const pressed = await t.call("POST", `/_e2e/calls/${sid}/press`, { json: { digit: "1" } });
+    expect((pressed.body as { call: Call }).call.status).toBe("completed");
+    const press = t.hits[0] as Hit;
+    expect(press.url).toBe("http://pagerless.test/press");
+    expect(validateTwilioSignature(TOKEN, press.signature, press.url, press.params)).toBe(true);
+  });
+
+  it("records SMS sent through Messages.json", async () => {
+    const t = setup();
+    const r = await t.call("POST", `/2010-04-01/Accounts/${SID}/Messages.json`, {
+      form: { To: "+15555550100", From: "+15005550006", Body: "Pagerless is down" },
+    });
+    expect(r).toMatchObject({ status: 201, body: { status: "queued", body: "Pagerless is down" } });
+    expect((r.body as { sid: string }).sid).toMatch(/^SM[0-9a-f]{32}$/);
+    const bad = await t.call("POST", `/2010-04-01/Accounts/${SID}/Messages.json`, {
+      form: { To: "+15555550100", From: "+15005550006" },
+    });
+    expect(bad.body).toMatchObject({ code: 21602 });
+    const list = (await t.call("GET", "/_e2e/messages")).body as { messages: unknown[] };
+    expect(list.messages).toHaveLength(1);
   });
 });

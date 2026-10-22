@@ -29,7 +29,17 @@ export const Call = z.object({
 });
 export type Call = z.infer<typeof Call>;
 
-export const CallsState = z.object({ calls: z.array(Call) });
+export const Message = z.object({
+  sid: z.string(),
+  accountSid: z.string(),
+  to: z.string(),
+  from: z.string(),
+  body: z.string(),
+  createdAt: z.number().int(),
+});
+export type Message = z.infer<typeof Message>;
+
+export const CallsState = z.object({ calls: z.array(Call), messages: z.array(Message).default([]) });
 export type CallsState = z.infer<typeof CallsState>;
 
 export const API_VERSION = "2010-04-01";
@@ -73,6 +83,22 @@ export class Calls {
 
   reset(): void {
     this.d.store.reset();
+  }
+
+  /** SMS is recorded only (the watchdog texts on-call alongside its call). */
+  sendMessage(input: Omit<Message, "sid" | "createdAt">, sid: string): Message {
+    const msg: Message = { ...input, sid, createdAt: this.d.now() };
+    this.d.store.update((s) => {
+      s.messages.unshift(msg);
+      s.messages.splice(MAX_CALLS);
+    });
+    this.d.log("sms recorded", { sid, to: msg.to });
+    return { ...msg };
+  }
+
+  messages(accountSid?: string): Message[] {
+    const all = this.d.store.get().messages;
+    return accountSid ? all.filter((m) => m.accountSid === accountSid) : all;
   }
 
   /** Records the call (status queued) and returns at once; answering runs in `answer`. */
@@ -244,8 +270,31 @@ function resolveGather(g: Gather, docUrl: string): NonNullable<Call["gather"]> {
 }
 
 /** Twilio's REST representation of a call. */
+const rfc2822 = (ms: number) => new Date(ms).toUTCString().replace("GMT", "+0000");
+
+/** Twilio's REST representation of a message. */
+export function messageResource(m: Message) {
+  return {
+    sid: m.sid,
+    account_sid: m.accountSid,
+    to: m.to,
+    from: m.from,
+    body: m.body,
+    status: "queued",
+    direction: "outbound-api",
+    api_version: API_VERSION,
+    num_segments: "1",
+    date_created: rfc2822(m.createdAt),
+    date_updated: rfc2822(m.createdAt),
+    date_sent: null,
+    price: null,
+    error_code: null,
+    error_message: null,
+    uri: `/${API_VERSION}/Accounts/${m.accountSid}/Messages/${m.sid}.json`,
+  };
+}
+
 export function callResource(c: Call) {
-  const rfc2822 = (ms: number) => new Date(ms).toUTCString().replace("GMT", "+0000");
   return {
     sid: c.sid,
     account_sid: c.accountSid,
