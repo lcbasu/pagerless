@@ -224,6 +224,12 @@ export type EscalationClaim = {
   go: boolean;
   /** The run holding the problem after this call. */
   holder: string;
+  /**
+   * Additive. When a "wake" run takes over from a "tell" run (or one that just finished), who that
+   * run already reached and how. Wake skips those channels and goes on to the call, so nobody gets
+   * the same alert twice (the escalation is upgraded in place).
+   */
+  alreadyReached?: Array<{ personId: string; channelKind: ChannelKind }>;
 };
 
 export interface AccountEscalationApi {
