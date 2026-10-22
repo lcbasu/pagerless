@@ -112,6 +112,7 @@ import {
   patternKey,
   patternTitle,
   paymentsOverThreshold,
+  paymentsShareBelowFloor,
   rollCounter,
   silentKey,
   windowCount,
@@ -824,7 +825,10 @@ export class AccountDO
     let crossed: boolean;
     if (kind === "payments_failing") {
       const c = this.addToCounter(projectId, "payments", at, n);
-      crossed = paymentsOverThreshold(windowCount(c), windowCount(this.counter(projectId, "pay_req", at)));
+      const requests = windowCount(this.counter(projectId, "pay_req", at));
+      // C5: a payment failure wakes at once. The error-count threshold never delays the first wake;
+      // only request metrics proving a tiny failure share hold it back (then it is told, never logged).
+      crossed = paymentsOverThreshold(windowCount(c), requests) || !paymentsShareBelowFloor(windowCount(c), requests);
     } else {
       // Restarts proven by crashes (startup errors, process exits), never by deploy markers.
       const c = this.addToCounter(projectId, "crash_restarts", at, crashRestarts(e));
@@ -889,6 +893,8 @@ export class AccountDO
         floor: decision.floor,
       });
       this.event_(id, "opened", `Problem opened: ${title}`, { hot: decision.level === "wake", at });
+      if (opts.floor)
+        this.event_(id, "floor", `${FLOOR_TITLES[opts.floor]}: this always wakes someone`, { hot: true, at });
       if (decision.decidedBy === "floor" || opts.severity) {
         if (decision.level !== "log") {
           this.enqueueEscalate(id);
@@ -922,7 +928,10 @@ export class AccountDO
       at,
       row.id,
     );
-    if (!isNew) this.maybeRediagnose(row);
+    if (!isNew) {
+      this.maybeRediagnose(row);
+      this.retryPlaceholderDiagnosis(row);
+    }
     const grouped = groupedMilestone(row.event_count, row.event_count + n);
     if (grouped !== null) this.event_(row.id, "grouped", groupedText(grouped), { at });
     const minute = Math.floor(at / 60_000) * 60_000;
@@ -1065,6 +1074,15 @@ export class AccountDO
    * errors arrive for an open problem whose fixes are all over (failed or done) and an update came
    * after the last fix, diagnose once more for that update. Once per update. Call inside a transaction.
    */
+  /** The first diagnosis was the placeholder: look once more when more errors arrive (C5). */
+  private retryPlaceholderDiagnosis(row: ProblemRow): void {
+    if (row.state === "resolved" || row.diagnosis === null || !isPlaceholderDiagnosis(row.diagnosis)) return;
+    const key = `rediagnosed:${row.id}:placeholder`;
+    if (this.meta(key) !== null) return;
+    this.setMeta(key, String(this.now()));
+    this.enqueue("diagnose", row.id, null, { problemId: row.id });
+  }
+
   private maybeRediagnose(row: ProblemRow): void {
     if (row.state !== "open" || row.diagnosis === null || isPlaceholderDiagnosis(row.diagnosis)) return;
     const deploy = this.first<{ release: string; at: number }>(
@@ -1136,7 +1154,8 @@ export class AccountDO
       plan: d.plan.map((s) => s.kind),
     });
     // The cause is `why`; `what` is the symptom, already in the title. A placeholder has no cause to name.
-    this.event_(problemId, "diagnosis", d.model === "none" ? d.why : `Likely cause: ${d.why}`);
+    // The placeholder ("couldn't work out the cause") is not news: only a real cause goes on the timeline.
+    if (d.model !== "none") this.event_(problemId, "diagnosis", `Likely cause: ${d.why}`);
     // Each host fix the helper suggests becomes an action; policy decides alone / ask / never.
     for (const p of proposals) {
       const dup = this.first<{ id: string }>(
@@ -1571,18 +1590,47 @@ export class AccountDO
       const lease = Math.max(1_000, Math.min(Math.floor(leaseMs), 7 * 24 * 3600_000));
       const takes = !held || held.runId === runId || held.until <= now || (level === "wake" && held.level === "tell");
       if (!takes) return { go: false, holder: held.runId };
-      this.setMeta(key, JSON.stringify({ runId, level, until: now + lease }));
-      if (held && held.runId !== runId) {
+      const same = held?.runId === runId;
+      // Upgraded in place (C5): a wake taking over from a recent tell is told who already heard.
+      const upgrade = !same && level === "wake" && held?.level === "tell";
+      const inherited = upgrade ? (held?.reached ?? []).filter((r) => r.at >= now - REACHED_FRESH_MS) : [];
+      const next: ClaimRow = {
+        runId,
+        level,
+        until: now + lease,
+        reached: same ? (held?.reached ?? []) : [],
+      };
+      this.setMeta(key, JSON.stringify(next));
+      if (held && !same && held.until > now) {
         this.audit_("flow", "escalation.taken_over", { problemId, from: held.runId, to: runId, level });
       }
-      return { go: true, holder: runId };
+      return {
+        go: true,
+        holder: runId,
+        ...(upgrade
+          ? { alreadyReached: inherited.map((r) => ({ personId: r.personId, channelKind: r.channelKind })) }
+          : {}),
+      };
     });
+  }
+
+  /** The claim holder's ok sends (key = "<runId>:…"), for a later wake upgrade. Inside a transaction. */
+  private noteReached(problemId: string, d: DeliveryRecord, channelKind: ChannelKind): void {
+    const key = escalationKey(problemId);
+    const held = parseClaim(this.meta(key));
+    if (!held || !d.key?.startsWith(`${held.runId}:`)) return;
+    const reached = [...held.reached, { personId: d.personId.slice(0, 64), channelKind, at: d.at }].slice(-50);
+    this.setMeta(key, JSON.stringify({ ...held, reached }));
   }
 
   async releaseEscalation(problemId: string, runId: string): Promise<void> {
     const key = escalationKey(problemId);
     this.tx(() => {
-      if (parseClaim(this.meta(key))?.runId === runId) this.sql.exec("DELETE FROM meta WHERE k = ?", key);
+      const held = parseClaim(this.meta(key));
+      if (held?.runId !== runId) return;
+      // Kept (expired) for a moment: a wake that follows a tell must know who already heard.
+      if (held.level === "tell" && held.reached.length > 0) this.setMeta(key, JSON.stringify({ ...held, until: 0 }));
+      else this.sql.exec("DELETE FROM meta WHERE k = ?", key);
     });
   }
 
@@ -1605,6 +1653,7 @@ export class AccountDO
       this.problemRow(problemId);
       const dedupe = d.key === undefined ? null : `dlv:${d.key}`;
       if (dedupe && this.first("SELECT 1 AS x FROM problem_events WHERE dedupe = ?", dedupe)) return;
+      if (d.ok) this.noteReached(problemId, d, kind.data);
       if (d.ok) {
         this.sql.exec(
           "UPDATE problems SET paged_at = CASE WHEN paged_at IS NULL OR paged_at > ? THEN ? ELSE paged_at END WHERE id = ?",
@@ -2340,7 +2389,11 @@ export class AccountDO
   }
 }
 
-type ClaimRow = { runId: string; level: "wake" | "tell"; until: number };
+type Reached = { personId: string; channelKind: ChannelKind; at: number };
+type ClaimRow = { runId: string; level: "wake" | "tell"; until: number; reached: Reached[] };
+
+/** A tell older than this is old news: a wake after it pages everyone again. */
+const REACHED_FRESH_MS = 15 * 60_000;
 
 const escalationKey = (problemId: string) => `escalation:${problemId}`;
 
@@ -2349,7 +2402,7 @@ function parseClaim(raw: string | null): ClaimRow | null {
   try {
     const c = JSON.parse(raw) as Partial<ClaimRow>;
     return typeof c.runId === "string" && typeof c.until === "number" && (c.level === "wake" || c.level === "tell")
-      ? { runId: c.runId, level: c.level, until: c.until }
+      ? { runId: c.runId, level: c.level, until: c.until, reached: Array.isArray(c.reached) ? c.reached : [] }
       : null;
   } catch {
     // An unreadable claim holds nothing: the next run pages.

@@ -229,7 +229,23 @@ export async function runEscalate(
     return any;
   };
 
-  if (!(await hold("start", 2 * stepS * 1000))) return { outcome: "duplicate", sends };
+  const claim = await step.do<{ go: boolean; reached: Array<{ personId: string; channelKind: Channel["kind"] }> }>(
+    "claim",
+    READ,
+    async () => {
+      const c = await account().claimEscalation(
+        problemId,
+        event.instanceId,
+        claimLevel,
+        2 * stepS * 1000 + LEASE_SLACK_MS,
+      );
+      return { go: c.go, reached: c.alreadyReached ?? [] };
+    },
+  );
+  if (!claim.go) return { outcome: "duplicate", sends };
+  /** Already reached by the tell this wake upgrades (C5): not sent the same alert again. */
+  const heardIt = (person: Person, c: Channel) =>
+    claim.reached.some((r) => r.personId === person.id && r.channelKind === c.kind);
   try {
     return await ladder();
   } finally {
@@ -265,8 +281,11 @@ export async function runEscalate(
           : first
             ? messages.wakePush(problem, stepS)
             : messages.backupPush(problem, before);
-      const pushChans = channelsFor(loaded.channels, person, "wake", { includeShared: first, calls: false });
-      const pushed = await sendAll(`${i}:push`, person, pushChans, pushMsg, "wake");
+      const allPush = channelsFor(loaded.channels, person, "wake", { includeShared: first, calls: false });
+      const pushChans = allPush.filter((c) => !heardIt(person, c));
+      // Upgraded in place: the tell already reached them on these channels, so the next step is the call.
+      const alreadyHeard = pushChans.length < allPush.length;
+      const pushed = (await sendAll(`${i}:push`, person, pushChans, pushMsg, "wake")) || alreadyHeard;
 
       // Louder, never quieter: if the push reached nobody, call now instead of waiting.
       if (pushed) {

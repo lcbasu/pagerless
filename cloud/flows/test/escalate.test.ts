@@ -11,6 +11,30 @@ const sendsOf = async (accountId: string) =>
   (await account(accountId).state()).deliveries.map((d) => `${d.personId}:${d.kind}:${d.ok ? "ok" : "fail"}`);
 
 describe("EscalateWorkflow", () => {
+  it("C5: a wake that upgrades a tell doesn't send the same push again; it goes on to the call", async () => {
+    // Walkthrough cycle 3: Maya got a tell push + email, then the same push + email again at wake.
+    const acc = uid("acc");
+    const prb = uid("prb");
+    await seed(acc, {
+      problem: problem(prb),
+      ...team(),
+      script: { ackAfterSends: 1, alreadyReached: [{ personId: maya.id, channelKind: "push_ios" }] },
+    });
+    // The tell's claim (core tracks who it reached).
+    const fake = env.ACCOUNT.get(env.ACCOUNT.idFromName(acc)) as unknown as {
+      claimEscalation(p: string, r: string, l: "tell", ms: number): Promise<unknown>;
+    };
+    await fake.claimEscalation(prb, `esc_${prb}`, "tell", 60_000);
+    const run = await start(acc, prb, `esc_${prb}_wake`);
+    await using wf = await introspectWorkflowInstance(env.ESCALATE, run.id);
+    await wf.modify(async (m) => {
+      await m.disableSleeps();
+    });
+    await run.create();
+    await wf.waitForStatus("complete");
+    expect(await sendsOf(acc)).toEqual(["per_maya:call:ok"]);
+  });
+
   it("B1: two runs for one problem (a failed fix restarts escalation) page each person once, not twice", async () => {
     // Walkthrough, 22 Oct: the problem's own run and the failed fix's run both paged, same second.
     const acc = uid("acc");

@@ -49,6 +49,8 @@ export type Script = {
   alertsUnavailable?: boolean;
   /** recordDelivery throws (paging must go on). */
   recordFails?: boolean;
+  /** What claimEscalation reports the upgraded tell already reached (core tracks it for real). */
+  alreadyReached?: Array<{ personId: string; channelKind: Channel["kind"] }>;
 };
 
 export type Seed = {
@@ -235,7 +237,8 @@ export class FakeAccount extends DurableObject {
     claims[problemId] = { runId, level, until: now + leaseMs };
     s.claims = claims;
     await this.save(s);
-    return { go: true, holder: runId };
+    const upgrade = held && held.runId !== runId && level === "wake" && held.level === "tell";
+    return { go: true, holder: runId, ...(upgrade ? { alreadyReached: s.script?.alreadyReached ?? [] } : {}) };
   }
   async releaseEscalation(problemId: string, runId: string): Promise<void> {
     const s = await this.load();

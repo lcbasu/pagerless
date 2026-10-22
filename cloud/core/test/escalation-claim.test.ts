@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inDO, uid } from "./fixtures.js";
+import { event, inDO, maya, msg, uid } from "./fixtures.js";
 
 const MIN = 60_000;
 
@@ -45,5 +45,45 @@ describe("escalation claim", () => {
     });
     expect(out.wake.go).toBe(true);
     expect(out.tellBack).toEqual({ go: false, holder: "esc_wake" });
+  });
+
+  it("C5: a wake taking over from a tell (running or just finished) learns who the tell reached", async () => {
+    const acc = uid("acc");
+    const out = await inDO(acc, async (o, { clock }) => {
+      await o.upsertPerson(maya);
+      const pid = (await o.ingest([msg(acc, event({ route: "/api/products" }))])).opened[0] ?? "";
+      await o.claimEscalation(pid, "esc_t", "tell", 10 * MIN);
+      await o.recordDelivery(pid, {
+        personId: "per_maya",
+        channelKind: "push_ios",
+        ok: true,
+        at: clock.t,
+        key: "esc_t:0:tell:chn_p",
+      });
+      await o.recordDelivery(pid, {
+        personId: "per_maya",
+        channelKind: "email",
+        ok: false,
+        at: clock.t,
+        key: "esc_t:0:tell:chn_e",
+      });
+      await o.recordDelivery(pid, {
+        personId: "per_maya",
+        channelKind: "slack",
+        ok: true,
+        at: clock.t,
+        key: "other:0:x",
+      });
+      await o.releaseEscalation(pid, "esc_t"); // the tell finished before the floor crossed
+      const wake = await o.claimEscalation(pid, "esc_w", "wake", 10 * MIN);
+      const again = await o.claimEscalation(pid, "esc_w", "wake", 10 * MIN);
+      return { wake, again };
+    });
+    expect(out.wake).toEqual({
+      go: true,
+      holder: "esc_w",
+      alreadyReached: [{ personId: "per_maya", channelKind: "push_ios" }],
+    });
+    expect(out.again.alreadyReached).toBeUndefined();
   });
 });

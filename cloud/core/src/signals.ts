@@ -219,6 +219,11 @@ export function silentKey(projectId: string, service: string, env: string): stri
 }
 
 /** Payments: a few failures are enough; with request metrics, also a minimum failure share. */
+/** Request metrics show only a tiny share of payments failing (below the floor rate). */
+export function paymentsShareBelowFloor(failed: number, requests: number): boolean {
+  return requests > 0 && failed / Math.max(requests, failed) < Floor.paymentsMinRate;
+}
+
 export function paymentsOverThreshold(failed: number, requests: number): boolean {
   if (failed < Floor.paymentsMinErrors) return false;
   if (requests > 0 && failed / Math.max(requests, failed) < Floor.paymentsMinRate) return false;
