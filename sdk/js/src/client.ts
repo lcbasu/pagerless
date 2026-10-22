@@ -40,6 +40,13 @@ export interface ClientStats {
 
 const LIMITS = { message: 2000, stack: 16000, type: 200, title: 200, tagKey: 64, tagValue: 256, tags: 32 } as const;
 
+/**
+ * Errors captured within this long of the client starting carry tags.phase = "startup" (unless the
+ * app set its own phase). Pagerless counts repeated startup errors across restarts as a crash loop.
+ * Same window as the Go SDK (startupWindow).
+ */
+export const STARTUP_WINDOW_MS = 30_000;
+
 /** Well-known API hosts → a plain dependency name for alerts ("Stripe is failing"). */
 const DEPENDENCIES: readonly [RegExp, string][] = [
   [/(^|\.)stripe\.com$/, "stripe"],
@@ -148,6 +155,7 @@ export class Client {
   private readonly baseTags: Tags;
   private readonly nextId: () => string;
   private readonly ingestHost: string;
+  private readonly startedAt: number;
   private lastHeartbeat: number;
   private interval: ReturnType<typeof setInterval> | undefined;
   private soon: ReturnType<typeof setTimeout> | undefined;
@@ -158,6 +166,7 @@ export class Client {
     this.config = config;
     this.deps = deps;
     const start = deps.now();
+    this.startedAt = start;
     this.scrubOpts = { allow: config.allow, patterns: config.scrubPatterns };
     this.baseTags = { ...sdkTags(config.runtime), ...(scrubTags(config.tags, this.scrubOpts) ?? {}) };
     this.nextId = deps.id ?? defaultId(deps.random);
@@ -214,13 +223,16 @@ export class Client {
       const stack = parts.stack !== undefined ? scrubString(parts.stack, this.scrubOpts) : undefined;
       const type = cut(scrubString(parts.type, this.scrubOpts), LIMITS.type);
       const fp = context.fingerprint ?? fingerprint({ type, stack, message, route });
-      this.record(fp, {
+      const tags = scrubTags(context.tags, this.scrubOpts);
+      const startup = tags?.phase === undefined && this.deps.now() - this.startedAt < STARTUP_WINDOW_MS;
+      // Startup errors are grouped apart from the same error later on, so their phase tag stays true.
+      this.record(startup ? `${fp}\u0000startup` : fp, {
         type: "error",
         fingerprint: fp,
         route,
         status: context.status,
         error: { type, message, ...(stack !== undefined ? { stack } : {}) },
-        tags: scrubTags(context.tags, this.scrubOpts),
+        tags: startup ? { ...tags, phase: "startup" } : tags,
       });
       return fp;
     });
@@ -332,8 +344,9 @@ export class Client {
     };
   }
 
-  private record(fp: string, template: Template): void {
-    const { sendNow, evicted } = this.grouper.record(fp, template);
+  /** `key` groups repeats in-process: the fingerprint, plus the phase for startup errors. */
+  private record(key: string, template: Template): void {
+    const { sendNow, evicted } = this.grouper.record(key, template);
     for (const c of evicted) this.push(this.fromWindow(c));
     if (sendNow) {
       this.push(this.build({ ...template, tags: { ...template.tags, rate: "new" } }));

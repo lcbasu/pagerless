@@ -19,6 +19,7 @@
       },
       "tags": {
         "api_key": "[redacted]",
+        "phase": "startup",
         "plan": "pro"
       }
     },

@@ -159,3 +159,31 @@ func TestAggregatorBoundsMemory(t *testing.T) {
 		t.Fatalf("seen=%d exceeds bound", len(a.seen))
 	}
 }
+
+func TestStartupErrorsTaggedAndGroupedApart(t *testing.T) {
+	c, clk := testClient(t, "http://unused")
+	siteA(c, &payError{code: "boot"})
+	siteA(c, &payError{code: "boot"})
+	c.Capture(errors.New("ready"), Tags(map[string]string{"phase": "migrate"}))
+	clk.add(startupWindow)
+	siteA(c, &payError{code: "boot"})
+	c.flushWindow()
+
+	type row struct {
+		phase   string
+		count   int
+		windowS int
+	}
+	var got []row
+	for _, ev := range c.pending() {
+		got = append(got, row{ev.Tags["phase"], ev.Count, ev.WindowS})
+	}
+	want := []row{{"startup", 1, 0}, {"migrate", 1, 0}, {"", 1, 0}, {"startup", 1, 30}}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("phase/count/window = %v, want %v", got, want)
+	}
+	q := c.pending()
+	if q[0].Fingerprint != q[2].Fingerprint {
+		t.Fatalf("startup and later errors must share the fingerprint: %q vs %q", q[0].Fingerprint, q[2].Fingerprint)
+	}
+}

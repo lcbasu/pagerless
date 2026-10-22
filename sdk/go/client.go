@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -33,6 +34,15 @@ import (
 const DefaultEndpoint = "https://in.pagerless.dev/v1/events" // matches Ingest in packages/schema
 
 // Defaults; see packages/schema timing and the JS SDK.
+// Errors captured within startupWindow of the client starting carry the tag phase=startup (unless
+// the app set its own phase). Pagerless counts repeated startup errors across restarts as a crash
+// loop. Same window as the JS SDK (STARTUP_WINDOW_MS).
+const (
+	startupWindow = 30 * time.Second
+	tagPhase      = "phase"
+	phaseStartup  = "startup"
+)
+
 const (
 	defaultWindow    = 10 * time.Second
 	defaultHeartbeat = 60 * time.Second
@@ -95,8 +105,9 @@ func WithLogger(l *slog.Logger) Option { return func(c *config) { c.logger = l }
 // Client reports to one Pagerless project. Use the package-level functions unless you need more
 // than one client. All methods are safe for concurrent use and on a nil *Client.
 type Client struct {
-	cfg     config
-	enabled bool
+	cfg       config
+	enabled   bool
+	startedAt time.Time
 
 	mu          sync.Mutex
 	agg         *aggregator
@@ -134,12 +145,14 @@ func New(key string, opts ...Option) (*Client, error) {
 	}
 	applyEnv(&cfg)
 
+	start := cfg.now()
 	c := &Client{
-		cfg:    cfg,
-		agg:    newAggregator(cfg.now()),
-		wake:   make(chan struct{}, 1),
-		done:   make(chan struct{}),
-		exited: make(chan struct{}),
+		cfg:       cfg,
+		startedAt: start,
+		agg:       newAggregator(start),
+		wake:      make(chan struct{}, 1),
+		done:      make(chan struct{}),
+		exited:    make(chan struct{}),
 	}
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	if cfg.key == "" {
@@ -280,6 +293,12 @@ func (c *Client) captureError(typ, msg string, frames []frame, opts []CaptureOpt
 		if o != nil {
 			o(&ev)
 		}
+	}
+	if _, set := ev.Tags[tagPhase]; !set && c.cfg.now().Sub(c.startedAt) < startupWindow {
+		tags := make(map[string]string, len(ev.Tags)+1)
+		maps.Copy(tags, ev.Tags)
+		tags[tagPhase] = phaseStartup
+		ev.Tags = tags
 	}
 	ev.Fingerprint = fingerprint(typeError, typ, ev.Route, frames)
 	c.record(ev)

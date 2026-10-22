@@ -72,16 +72,18 @@ export function installProcessHooks(p: Proc): void {
   let crashing = false;
 
   const onUncaught = (err: unknown, origin?: string): void => {
+    // Someone else handles it when they listen too: their listener decides whether the process lives.
+    const exits = p.listenerCount("uncaughtException") <= 1 && !crashing;
     try {
       if (!markReported(err)) {
-        getClient()?.capture(err, { tags: { handled: "no", origin: origin ?? "uncaughtException" } });
+        // exit: "1" marks a process exit; Pagerless counts repeated exits across restarts as a crash loop.
+        const tags: Record<string, string> = { handled: "no", origin: origin ?? "uncaughtException" };
+        getClient()?.capture(err, { tags: exits ? { ...tags, exit: "1" } : tags });
       }
     } catch {
       // never throw from here
     }
-    // Someone else handles it: their listener decides whether the process lives.
-    if (p.listenerCount("uncaughtException") > 1) return;
-    if (crashing) return;
+    if (!exits) return;
     crashing = true;
     crashExit(p, err);
   };

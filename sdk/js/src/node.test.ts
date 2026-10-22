@@ -64,7 +64,19 @@ describe("process hooks", () => {
     await tick();
     expect(p.exit).toHaveBeenCalledWith(1);
     const err = ingest.events().find((e) => e.type === "error");
-    expect(err?.tags).toMatchObject({ handled: "no", origin: "uncaughtException" });
+    expect(err?.tags).toMatchObject({ handled: "no", origin: "uncaughtException", exit: "1" });
+  });
+
+  it("an uncaught exception the app handles itself is not marked as a process exit", async () => {
+    const ingest = startClient();
+    const p = fakeProcess();
+    installProcessHooks(p as unknown as NodeJS.Process);
+    p.on("uncaughtException", () => undefined);
+    p.emit("uncaughtException", new Error("kept alive"));
+    await getClient()?.flush();
+    const err = ingest.events().find((e) => e.error?.message === "kept alive");
+    expect(err?.tags?.handled).toBe("no");
+    expect(err?.tags?.exit).toBeUndefined();
   });
 
   it("uncaught exception with the app's own listener: reports only, the app decides", async () => {

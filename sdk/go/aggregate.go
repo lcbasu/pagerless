@@ -44,10 +44,19 @@ func newAggregator(now time.Time) *aggregator {
 	}
 }
 
+// groupKey groups repeats in-process: the fingerprint, plus the phase for startup errors, so a
+// startup error and the same error later on are counted apart and each keeps its own tags.
+func groupKey(ev wireEvent) string {
+	if ev.Tags[tagPhase] == phaseStartup {
+		return ev.Fingerprint + "\x00" + phaseStartup
+	}
+	return ev.Fingerprint
+}
+
 // addOccurrence records an error or custom event. It returns true when the event is new and must
 // be sent now (count 1); otherwise it was folded into the window.
 func (a *aggregator) addOccurrence(ev wireEvent) bool {
-	fp := ev.Fingerprint
+	fp := groupKey(ev)
 	if _, ok := a.seen[fp]; !ok {
 		if len(a.seen) >= maxSeen {
 			clear(a.seen)

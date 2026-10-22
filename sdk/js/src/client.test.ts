@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { Ingest, type IngestEvent } from "@pagerless/schema";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
-import { dependencyOf, describeError } from "./client.js";
+import { dependencyOf, describeError, STARTUP_WINDOW_MS } from "./client.js";
 import { DEFAULT_EVENTS_URL, ingestUrl, LOCAL_EVENTS_URL, resolveConfig } from "./config.js";
 import { capture, close, event, flush, getClient, init, resetForTests } from "./global.js";
 import { stableId } from "./hash.js";
@@ -73,6 +73,26 @@ describe("Client", () => {
     expect(evs[1]).toMatchObject({ type: "error", count: 24, window_s: 10, fingerprint: evs[0]?.fingerprint });
     expect(evs[1]?.error?.stack).toBeUndefined();
     expect(evs[1]?.tags?.rate).toBe("rising");
+  });
+
+  it("tags errors in the first 30 s after start with phase=startup, grouped apart from later ones", async () => {
+    const { client, ingest, clock: c } = testClient();
+    client.capture(boom());
+    client.capture(boom());
+    client.capture(new Error("ready"), { tags: { phase: "migrate" } });
+    c.advance(STARTUP_WINDOW_MS);
+    client.capture(boom());
+    client.tick(true);
+    await client.flush();
+    const errs = ingest.events().filter((e) => e.type === "error");
+    expect(errs.map((e) => [e.tags?.phase, e.count, e.window_s ?? null])).toEqual([
+      ["startup", 1, null],
+      ["migrate", 1, null],
+      [undefined, 1, null],
+      ["startup", 1, 30],
+    ]);
+    // Same pattern either way: only the phase differs.
+    expect(new Set(errs.filter((e) => e.error?.type === "TypeError").map((e) => e.fingerprint)).size).toBe(1);
   });
 
   it("scrubs messages, stacks, routes and tags before anything is queued", async () => {
