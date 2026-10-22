@@ -1,3 +1,4 @@
+import type { CheckInView } from "./checkin.js";
 import type { TimelineItem } from "./views.js";
 import type {
   AccountSettings,
@@ -8,6 +9,7 @@ import type {
   AuditEntry,
   Channel,
   ChannelKind,
+  CheckInEdit,
   Decision,
   Diagnosis,
   HeartbeatStatus,
@@ -256,6 +258,22 @@ export interface AccountProjectNamesApi {
   projectName(projectId: string): Promise<string | null>;
 }
 
+/**
+ * Scheduled-job check-ins, beside AccountApi so existing fakes still compile. Runs arrive through
+ * `ingest` (IngestEvent type "checkin"); the first one creates the check-in. api reads and edits them.
+ */
+export interface AccountCheckInsApi {
+  /** Every check-in, or one project's, by project then name. */
+  listCheckIns(projectId?: string): Promise<CheckInView[]>;
+  /**
+   * Creates or edits a check-in from the web app. From then on the SDK's schedule no longer changes it.
+   * Throws AccountError invalid_input when the edit doesn't match CheckInEdit.
+   */
+  setCheckIn(projectId: string, slug: string, edit: CheckInEdit, personId: string): Promise<CheckInView>;
+  /** Stops watching a job (and closes its open problem). Throws AccountError not_found. */
+  removeCheckIn(projectId: string, slug: string, personId: string): Promise<void>;
+}
+
 /** App liveness from heartbeats. */
 export interface AccountStatusApi {
   heartbeatStatus(): Promise<HeartbeatStatus[]>;
@@ -468,8 +486,12 @@ export const Ingest = {
   baseUrl: "https://events.pagerless.dev",
   eventsPath: "/v1/events",
   heartbeatPath: "/v1/heartbeat",
+  /** POST `${checkinsPath}/:slug` with an optional CheckInBody: a scheduled job reporting a run. */
+  checkinsPath: "/v1/checkins",
   otlpLogsPath: "/v1/otlp/v1/logs",
   otlpTracesPath: "/v1/otlp/v1/traces",
+  /** AWS SNS HTTPS subscription (CloudWatch alarms, EventBridge). Key via basic auth or ?key=. */
+  awsSnsPath: "/v1/aws/sns",
   /** Local dev: ingest runs inside the api dev session on :8787 under /ingest. */
   localEventsUrl: "http://localhost:8787/ingest/v1/events",
 } as const;

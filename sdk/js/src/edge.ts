@@ -80,10 +80,23 @@ function pathOf(req: unknown): { method: string; path: string } | undefined {
   return undefined;
 }
 
+/** Cloudflare Pages Functions pass one `context`: `{ request, env, waitUntil, next, ... }`. */
+interface PagesContext {
+  request: Request;
+  env?: unknown;
+}
+
+function pagesContext(x: unknown): PagesContext | undefined {
+  return hasWaitUntil(x) && isRequest((x as { request?: unknown }).request)
+    ? (x as unknown as PagesContext)
+    : undefined;
+}
+
 function wrapFetch<F extends AnyFn>(fn: F, options: PagerlessOptions, envFromArgs: boolean): F {
   const wrapped = async function (this: unknown, ...args: Parameters<F>): Promise<unknown> {
     const started = Date.now();
-    const env = envFromArgs && isEnvObject(args[1]) ? args[1] : undefined;
+    const pages = envFromArgs ? undefined : pagesContext(args[0]);
+    const env = envFromArgs && isEnvObject(args[1]) ? args[1] : isEnvObject(pages?.env) ? pages.env : undefined;
     let client: Client | undefined;
     try {
       client = clientFor(options, env);
@@ -91,7 +104,7 @@ function wrapFetch<F extends AnyFn>(fn: F, options: PagerlessOptions, envFromArg
       client = undefined;
     }
     const ctx = findWaitUntil(args);
-    const req = pathOf(args[0]);
+    const req = pathOf(pages ? pages.request : args[0]);
     try {
       const res = await fn.apply(this, args);
       if (client && req) {

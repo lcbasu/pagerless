@@ -6,6 +6,8 @@ import {
   type ApprovalProof,
   Channel,
   ChannelTestView,
+  CheckInEdit,
+  CheckInView,
   CliGrantView,
   CliReportView,
   FeedItem as FeedItemSchema,
@@ -43,6 +45,8 @@ import { z } from "zod";
  *   GET  /v1/projects                        → { projects }
  *   POST /v1/setup/connect                   → { project, key }
  *   GET  /v1/projects/:id/status             → ProjectStatus
+ *   GET  /v1/projects/:id/checkins           → { checkins } (scheduled jobs)
+ *   PUT  /v1/projects/:id/checkins/:slug     CheckInEdit → { checkin } (owner only)
  *   GET  /v1/problems?state=                 → { problems }
  *   GET  /v1/problems/:id                    → ProblemView
  *   POST /v1/problems/:id/ack                → { problem }
@@ -193,6 +197,17 @@ export function createApi({ fetch: doFetch, base = "" }: ApiOptions) {
     projects: () => call("GET", "/v1/projects", z.object({ projects: z.array(Project) })).then((r) => r.projects),
     connect: () => call("POST", "/v1/setup/connect", z.object({ project: Project, key: z.string().min(8) }), {}),
     projectStatus: (id: string) => call("GET", `/v1/projects/${enc(id)}/status`, ProjectStatus),
+    checkIns: (projectId: string) =>
+      call("GET", `/v1/projects/${enc(projectId)}/checkins`, z.object({ checkins: z.array(CheckInView) })).then(
+        (r) => r.checkins,
+      ),
+    saveCheckIn: async (projectId: string, slug: string, edit: CheckInEdit) =>
+      call(
+        "PUT",
+        `/v1/projects/${enc(projectId)}/checkins/${enc(slug)}`,
+        z.object({ checkin: CheckInView }),
+        CheckInEdit.parse(edit),
+      ).then((r) => r.checkin),
     hostConnectUrl: (host: string, projectId: string) =>
       `${base}/v1/connections/${enc(host)}/start?project=${enc(projectId)}`,
 

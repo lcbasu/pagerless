@@ -19,6 +19,7 @@ export interface Config {
   tags: Tags;
   windowMs: number;
   heartbeatMs: number;
+  heartbeat: boolean;
   maxPatterns: number;
   maxRoutes: number;
   maxQueue: number;
@@ -149,6 +150,7 @@ export function resolveConfig(options: PagerlessOptions = {}): Config | null {
     tags: { ...options.tags },
     windowMs: positive(options.windowMs, 10_000, 3_600_000),
     heartbeatMs: positive(options.heartbeatMs, 60_000),
+    heartbeat: options.heartbeat ?? true,
     maxPatterns: positive(options.maxPatterns, 1000),
     maxRoutes: positive(options.maxRoutes, 200),
     maxQueue: positive(options.maxQueue, 1000),

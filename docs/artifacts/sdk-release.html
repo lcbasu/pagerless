@@ -1,0 +1,317 @@
+<title>SDK Release</title>
+<meta name="description" content="How the owner publishes pagerless on npm and tags the Go SDK, and what proofsource needs to install them.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hedvig+Letters+Serif:opsz@12..24&family=Inter:wght@400;500;600&display=swap">
+<style>
+:root{
+  --paper:#FBFAF7; --panel:#FFFFFF; --ink:#17140C; --ink-2:#4A4538; --ink-3:#7A7466;
+  --rule:#E6E1D6; --rule-2:#D6CFBF; --hl:#FBF681; --hl-ink:#17140C;
+  --good:#1D7446; --warn:#9A5F07; --bad:#B0372B; --info:#3D5A80;
+  --good-bg:#E7F3EA; --warn-bg:#FBF0DA; --bad-bg:#F8E4E1; --new-bg:#FDFBD9;
+  --code:#F2EFE7;
+  --serif:"Hedvig Letters Serif",Georgia,"Times New Roman",serif;
+  --sans:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    color-scheme:dark;
+    --paper:#14120D; --panel:#1C1A14; --ink:#F1EDE2; --ink-2:#C9C3B4; --ink-3:#958E7E;
+    --rule:#2F2B22; --rule-2:#3D382C; --hl:#6E6A1C; --hl-ink:#FFFBD0;
+    --good:#6CC592; --warn:#E3AE55; --bad:#EE8A7E; --info:#9DB7DA;
+    --good-bg:#17301F; --warn-bg:#35280F; --bad-bg:#3A1C18; --new-bg:#2C2A12; --code:#25221B;
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --paper:#14120D; --panel:#1C1A14; --ink:#F1EDE2; --ink-2:#C9C3B4; --ink-3:#958E7E;
+  --rule:#2F2B22; --rule-2:#3D382C; --hl:#6E6A1C; --hl-ink:#FFFBD0;
+  --good:#6CC592; --warn:#E3AE55; --bad:#EE8A7E; --info:#9DB7DA;
+  --good-bg:#17301F; --warn-bg:#35280F; --bad-bg:#3A1C18; --new-bg:#2C2A12; --code:#25221B;
+}
+*{box-sizing:border-box}
+body{background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:15.5px;line-height:1.6;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1080px;margin:0 auto;padding-inline:clamp(16px,4vw,40px);padding-block:48px 96px}
+.prose{max-width:720px}
+h1,h2,h3{font-family:var(--serif);font-weight:400;text-wrap:balance;letter-spacing:-0.005em;color:var(--ink)}
+h1{font-size:clamp(34px,5.4vw,52px);line-height:1.08;margin:0 0 18px}
+h2{font-size:clamp(25px,3.2vw,32px);line-height:1.18;margin:0 0 14px}
+h3{font-size:20px;line-height:1.3;margin:28px 0 8px}
+p{margin:0 0 14px}
+a{color:inherit;text-decoration-color:var(--rule-2);text-underline-offset:3px}
+a:hover{text-decoration-color:var(--ink)}
+a:focus-visible,summary:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:2px}
+mark{background:linear-gradient(transparent 12%,var(--hl) 12%,var(--hl) 88%,transparent 88%);color:var(--hl-ink);padding:0 .12em}
+code,.path{font-family:var(--mono);font-size:.84em;background:var(--code);padding:.08em .35em;border-radius:3px;word-break:break-word}
+.meta{color:var(--ink-3);font-size:13.5px;display:flex;flex-wrap:wrap;gap:6px 18px;margin-bottom:28px}
+.lede{font-size:18px;line-height:1.55;color:var(--ink-2);max-width:720px}
+section{padding-block:44px 8px;border-top:1px solid var(--rule);margin-top:40px}
+.kicker{font-size:13px;color:var(--ink-3);margin-bottom:6px;letter-spacing:.01em}
+.toc{columns:2;column-gap:40px;padding:0;margin:26px 0 0;list-style:none;font-size:14.5px;max-width:760px}
+.toc li{break-inside:avoid;padding:5px 0;border-bottom:1px solid var(--rule)}
+.toc a{text-decoration:none}
+.toc span{color:var(--ink-3);font-variant-numeric:tabular-nums;display:inline-block;width:1.8em}
+@media (max-width:640px){.toc{columns:1}}
+.verdict{display:grid;gap:0;margin:22px 0 8px;max-width:820px;padding:0;list-style:none}
+.verdict li{display:grid;grid-template-columns:28px 1fr;gap:10px;padding:13px 0;border-bottom:1px solid var(--rule)}
+.verdict li:first-child{border-top:1px solid var(--rule)}
+.verdict b{font-weight:600}
+.n{font-family:var(--serif);font-size:19px;color:var(--ink-3);line-height:1.35}
+.tbl{overflow-x:auto;margin:16px 0 22px;-webkit-overflow-scrolling:touch}
+table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.5}
+th{font-weight:600;text-align:left;color:var(--ink-2);font-size:13px;padding:9px 12px 9px 0;border-bottom:1px solid var(--rule-2);vertical-align:bottom}
+td{padding:10px 12px 10px 0;border-bottom:1px solid var(--rule);vertical-align:top}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tr:last-child td{border-bottom:none}
+tr.new td{background:var(--new-bg)}
+tr.new td:first-child{padding-left:6px}
+.w-id{white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--ink-3);font-size:13px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px}
+.d-bad{background:var(--bad)} .d-warn{background:var(--warn)} .d-good{background:var(--good)} .d-info{background:var(--info)} .d-mute{background:var(--rule-2)}
+.sev{white-space:nowrap;font-size:13px}
+.pill{display:inline-block;font-size:12.5px;padding:1px 9px;border-radius:999px;white-space:nowrap}
+.p-good{background:var(--good-bg);color:var(--good)} .p-warn{background:var(--warn-bg);color:var(--warn)} .p-bad{background:var(--bad-bg);color:var(--bad)}
+.tag{font-size:12px;color:var(--ink-3);white-space:nowrap}
+.small{font-size:13px;color:var(--ink-3)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:28px 40px}
+@media (max-width:820px){.two{grid-template-columns:1fr}}
+.ruled{list-style:none;padding:0;margin:10px 0 18px}
+.ruled li{padding:9px 0;border-bottom:1px solid var(--rule)}
+.ruled li:first-child{border-top:1px solid var(--rule)}
+.phase{margin:30px 0 10px}
+.phase-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;border-bottom:1px solid var(--rule-2);padding-bottom:8px;margin-bottom:6px}
+.phase-head h3{margin:0}
+.phase-head .small{margin-left:auto}
+details{border-top:1px solid var(--rule);padding:12px 0}
+details:last-of-type{border-bottom:1px solid var(--rule)}
+summary{cursor:pointer;font-weight:500}
+.shots{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:14px}
+@media (max-width:760px){.shots{grid-template-columns:1fr}}
+.shots figure{margin:0}
+.shots img{display:block;width:100%;height:auto;border:1px solid var(--rule);border-radius:6px}
+.shots figcaption{font-size:13px;color:var(--ink-3);margin-top:6px}
+.matrix td,.matrix th{text-align:center;padding-right:8px}
+.matrix td:first-child,.matrix th:first-child{text-align:left}
+.cell-y{color:var(--good);font-weight:600}
+.cell-n{color:var(--bad)}
+.cell-c{font-size:11px;vertical-align:super;color:var(--info);margin-left:1px}
+.chart{max-width:760px;margin:10px 0 6px}
+.chart svg{width:100%;height:auto;display:block}
+.chart text{fill:var(--ink-2);font-family:var(--sans);font-size:12px}
+.foot{margin-top:60px;padding-top:18px;border-top:1px solid var(--rule);color:var(--ink-3);font-size:13px}
+.src{font-size:12.5px;color:var(--ink-3);display:block;margin-top:2px}
+.strike{text-decoration:line-through;color:var(--ink-3)}
+.dia{overflow-x:auto;background:#FFFFFF;border:1px solid var(--rule);border-radius:8px;padding:18px;margin-top:14px;-webkit-overflow-scrolling:touch}
+.dia pre.mermaid{margin:0;background:transparent;color:#17140C;font-family:var(--sans);font-size:13px;min-width:640px}
+figure{margin:14px 0 0}
+.dia-wide pre.mermaid{min-width:0;width:max-content}
+.dia-wide{width:calc(100vw - 48px);max-width:none;margin-left:calc(50% - 50vw + 24px);margin-right:0}
+.dia-wide.is-fit pre.mermaid{width:100%}
+.dia-bar{display:flex;justify-content:flex-end;margin:14px 0 -6px}
+.dia-bar button{font:inherit;font-size:12.5px;padding:3px 11px;border-radius:999px;border:1px solid var(--rule-2);background:var(--paper);color:var(--ink-2);cursor:pointer}
+.dia-bar button:hover{border-color:var(--ink);color:var(--ink)}
+.dia-bar button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+@media (max-width:640px){.dia-wide{width:calc(100vw - 32px);margin-left:calc(50% - 50vw + 16px)}}
+.key{display:flex;flex-wrap:wrap;gap:8px 20px;list-style:none;padding:0;margin:14px 0 0;font-size:13.5px;color:var(--ink-2);align-items:center}
+.key li{display:flex;align-items:center;gap:8px}
+.sw{display:inline-block;width:22px;height:14px;border-radius:3px;border:1.5px solid}
+.sw-bad{background:#F8E4E1;border-color:#B0372B}.sw-same{background:#F3F0E8;border-color:#8A8373}.sw-fwd{background:#D8F0DF;border-color:#1D7446}
+.ask{list-style:none;padding:0;margin:14px 0 0;max-width:860px}
+.ask li{display:grid;grid-template-columns:64px 1fr;gap:12px;padding:10px 0;border-bottom:1px solid var(--rule)}
+.ask li:first-child{border-top:1px solid var(--rule)}
+.ask .step{color:var(--ink-3);font-size:13px;font-variant-numeric:tabular-nums;padding-top:2px}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+
+<style>
+:root{--dec-bg:#ECE8F7;--dec:#4B3F8F}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--dec-bg:#26213D;--dec:#B8AEF0}}
+:root[data-theme="dark"]{--dec-bg:#26213D;--dec:#B8AEF0}
+.toc2{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:14.5px;margin-top:20px}
+.toc2 a{text-decoration:none;border-bottom:1px solid var(--rule-2);padding-bottom:1px}
+.toc2 a:hover{border-color:var(--ink)}
+.reasons{max-width:720px;padding-left:1.3em;margin:4px 0 18px}
+.reasons li{margin:8px 0;padding-left:4px}
+.three{display:grid;grid-template-columns:repeat(3,1fr);gap:28px;max-width:1020px;margin-top:10px}
+.three h3{margin:0 0 6px}
+.three p{color:var(--ink-2);margin:0}
+@media (max-width:820px){.three{grid-template-columns:1fr}}
+table.road td:first-child{white-space:nowrap}
+.progress{display:grid;grid-template-columns:repeat(3,1fr);gap:14px 28px;margin:16px 0 20px;max-width:1020px}
+@media (max-width:760px){.progress{grid-template-columns:1fr}}
+.pg-top{display:flex;justify-content:space-between;gap:10px;font-size:13.5px}
+.pg-n{color:var(--ink-3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.pg-bar{height:6px;background:var(--rule);border-radius:3px;overflow:hidden;margin-top:6px}
+.pg-bar span{display:block;height:100%;background:var(--good)}
+.filters{display:grid;grid-template-columns:auto 1fr;gap:10px 14px;align-items:center;margin:8px 0 4px}
+.flabel{font-size:13px;color:var(--ink-3)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button{font:inherit;font-size:13px;padding:4px 11px;border-radius:999px;border:1px solid var(--rule-2);background:transparent;color:var(--ink);cursor:pointer}
+.chips button:hover{border-color:var(--ink)}
+.chips button[aria-pressed="true"]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.chips button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.cnt{opacity:.65;font-variant-numeric:tabular-nums}
+table.tracker tr.row{cursor:pointer}
+table.tracker th button.sort{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+table.tracker th button.sort::after{content:"\2195";font-size:11px;color:var(--ink-3);opacity:.6}
+table.tracker th[aria-sort="ascending"] button.sort::after{content:"\2191";opacity:1;color:var(--ink)}
+table.tracker th[aria-sort="descending"] button.sort::after{content:"\2193";opacity:1;color:var(--ink)}
+table.tracker th button.sort:hover{color:var(--ink)}
+table.tracker th button.sort:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:2px}
+table.tracker tr.row:hover td{background:var(--code)}
+table.tracker tr.row:focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
+.caret{display:inline-block;width:1.2em;color:var(--ink-3)}
+.c-id{width:2.6em;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.c-size{width:3.2em;color:var(--ink-2)}
+.c-stage{white-space:nowrap;color:var(--ink-2);font-size:13px}
+.c-st{white-space:nowrap}
+tr.detail td{background:var(--code)}
+tr.detail dl{display:grid;grid-template-columns:110px 1fr;gap:6px 16px;margin:6px 0 10px;max-width:840px}
+tr.detail dt{font-weight:600;font-size:13px;color:var(--ink-2)}
+tr.detail dd{margin:0}
+@media (max-width:640px){tr.detail dl{grid-template-columns:1fr}.c-stage,.c-size{display:none}}
+.pill.st-to-do{background:var(--rule);color:var(--ink-2)}
+.pill.st-in-progress{background:var(--warn-bg);color:var(--warn)}
+.pill.st-needs-your-decision{background:var(--dec-bg);color:var(--dec)}
+.pill.st-blocked{background:var(--bad-bg);color:var(--bad)}
+.pill.st-done{background:var(--good-bg);color:var(--good)}
+.pill.st-moved{background:transparent;color:var(--ink-3);border:1px dashed var(--rule-2)}
+.sw-built{background:#F3F0E8;border-color:#8A8373}.sw-change{background:#FBE7C2;border-color:#B7791F}.sw-dead{background:#EEEEEE;border-color:#999999;border-style:dashed}.sw-ext{background:#E3EAF5;border-color:#3D5A80}
+.pill.st-built{background:var(--rule);color:var(--ink-2)}.pill.st-change{background:var(--warn-bg);color:var(--warn)}.pill.st-new{background:var(--good-bg);color:var(--good)}.pill.st-dead{background:transparent;color:var(--ink-3);border:1px dashed var(--rule-2)}
+table.inv td:first-child{font-weight:500}
+table.trust td:first-child{font-family:var(--serif);font-size:15.5px;min-width:220px}
+table.trust td:nth-child(2){white-space:nowrap;color:var(--ink-2);font-size:13px}
+#build h3{margin-top:36px}
+details.appendix{margin-top:56px;border-top:1px solid var(--rule-2);border-bottom:none;padding:0}
+details.appendix>summary{font-family:var(--serif);font-size:clamp(22px,2.8vw,28px);padding:26px 0 8px;cursor:pointer;list-style-position:outside}
+details.appendix>summary .small{display:block;font-family:var(--sans);font-size:13.5px;margin-top:6px}
+</style>
+<div class="wrap">
+
+
+<header>
+  <div class="kicker">Pagerless · version 1 · 22 October 2026</div>
+  <h1>Release the <mark>SDKs</mark></h1>
+  <p class="lede">Two commands the owner runs to make <code>npm i pagerless</code> and <code>go get …/sdk/go</code> work for real apps such as proofsource. Nothing here has been published or pushed.</p>
+  <nav class="toc2">
+    <a href="#today">Today</a>
+    <a href="#plan">Run this</a>
+    <a href="#decisions">Decisions</a>
+    <a href="#proofsource">proofsource</a>
+    <a href="#risks">Risks</a>
+    <a href="#evidence">Evidence</a>
+  </nav>
+</header>
+
+<section id="today" class="first">
+  <h2>Today</h2>
+  <div class="tbl"><table>
+    <tr><th>Fact</th><th>Effect</th></tr>
+    <tr><td><code>npm view pagerless</code> returns 404</td><td>The name is free; first publish claims it</td></tr>
+    <tr><td><code>sdk/js</code> packs clean: 43 files, 113 kB, no zod, no workspace code</td><td>Installs and type-checks in a fresh app (ESM, CJS, node16, bundler)</td></tr>
+    <tr><td>No <code>sdk/go/v*</code> tag</td><td><code>go get</code> can only pin a pseudo-version</td></tr>
+    <tr><td>GitHub repo <code>lcbasu/pagerless</code> is private</td><td>Go consumers need <code>GOPRIVATE</code> and git access; the Go proxy cannot fetch it</td></tr>
+  </table></div>
+</section>
+
+<section id="plan">
+  <h2>Run this</h2>
+  <ol class="verdict">
+    <li><span class="n">1</span><div><b>Merge</b> this branch into <code>main</code>, then check out <code>main</code> clean.</div></li>
+    <li><span class="n">2</span><div><b>npm.</b> <code>npm login</code> (once), then <code>make publish-sdk-js</code>. It stops if you are not logged in or the version is already on npm; then typecheck, test, build, pack check and <code>pnpm publish --access public</code>.</div></li>
+    <li><span class="n">3</span><div><b>Go.</b> <code>make tag-sdk-go VERSION=v0.1.0</code>, then <code>git push origin sdk/go/v0.1.0</code>. The tag must carry the <code>sdk/go/</code> prefix (Go sub-module rule).</div></li>
+    <li><span class="n">4</span><div><b>Check.</b> <code>npm view pagerless version</code> shows 0.1.0; <code>GOPRIVATE=github.com/lcbasu/* go list -m github.com/lcbasu/pagerless/sdk/go@v0.1.0</code> resolves.</div></li>
+  </ol>
+  <p class="small">Next release: bump <code>sdk/js/package.json</code> and <code>sdk/js/src/version.ts</code> together (a test keeps them equal), and tag Go with the next <code>VERSION</code>.</p>
+</section>
+
+<section id="decisions">
+  <h2>Decisions needed from you</h2>
+  <div class="tbl"><table>
+    <tr><th>#</th><th>Question</th><th>Options</th><th>Recommended</th></tr>
+    <tr><td class="w-id">D-1</td><td>SDK license. Both SDKs now say MIT (LICENSE files added); the repo itself has none. An npm version cannot be changed once published.</td><td>MIT · UNLICENSED (proprietary)</td><td><span class="pill p-good">MIT</span> for client SDKs other people install; change before step 2 if not</td></tr>
+    <tr><td class="w-id">D-2</td><td>Go module reachability</td><td>Keep repo private (GOPRIVATE + token in every consumer's CI) · publish the SDK from a public repo</td><td><span class="pill p-good">Private for now</span>; proofsource adds a read token to its Docker build</td></tr>
+  </table></div>
+</section>
+
+<section id="proofsource">
+  <h2>proofsource setup</h2>
+  <div class="tbl"><table>
+    <tr><th>Part</th><th>Install</th><th>Code</th></tr>
+    <tr><td>Go API (Gin) on ECS</td><td><code>go get github.com/lcbasu/pagerless/sdk/go@v0.1.0</code></td><td><code>pagerless.Init("")</code>; <code>gin.CustomRecovery</code> hook calls <code>pagerless.Recovered(v, c.Request, c.FullPath())</code>; wrap the engine in <code>pagerless.Middleware</code></td></tr>
+    <tr><td>Go worker</td><td>same</td><td><code>pagerless.Capture(err, pagerless.Route("job …"))</code>; <code>Close</code> on SIGTERM</td></tr>
+    <tr><td>Node Shopify app</td><td><code>npm i pagerless</code></td><td><code>import "pagerless/auto"</code> first line</td></tr>
+    <tr><td>Cloudflare Pages functions</td><td><code>npm i pagerless</code></td><td><code>export const onRequest = withPagerless(ctx =&gt; ctx.next())</code>; key from <code>context.env</code></td></tr>
+    <tr><td>React dashboards</td><td><code>npm i pagerless</code></td><td><code>init({ key, service: "dashboard" })</code> from <code>pagerless/browser</code></td></tr>
+  </table></div>
+  <p class="small">Every part reads <code>PAGERLESS_KEY</code>; default ingest is <code>https://events.pagerless.dev/v1/events</code>. Use a separate ingest key for the browser.</p>
+</section>
+
+<section id="risks">
+  <h2>Risks</h2>
+  <ul class="ruled">
+    <li><b>Browser heartbeats would page.</b> Handled: the browser entry sends none and no deploy markers.</li>
+    <li><b>Browser CORS.</b> Prod ingest allows <code>authorization, content-type, content-encoding</code> only; the browser build drops the <code>x-pagerless-sdk</code> header so the preflight passes.</li>
+    <li><b>Tag on the wrong commit.</b> <code>make tag-sdk-go</code> tags HEAD; run it on <code>main</code> after merge. It refuses a dirty <code>sdk/go</code> or an existing tag.</li>
+    <li><b>Publishing from the wrong account.</b> The target uses your own npm login; it prints nothing secret and never stores a token.</li>
+  </ul>
+</section>
+
+<section id="evidence">
+  <h2>Evidence and confidence</h2>
+  <ul class="ruled">
+    <li><b>Name free</b>: high · <span class="src">npm view pagerless → E404, 22 Oct 2026</span></li>
+    <li><b>Package installs and types resolve</b>: high · <span class="src">pnpm pack → npm i tarball in a scratch app; node ESM/CJS imports of pagerless, pagerless/auto, pagerless/browser; tsc node16 + bundler</span></li>
+    <li><b>Publish dry run passes</b>: high · <span class="src">pnpm publish --dry-run → + pagerless@0.1.0; workspace:* rewritten</span></li>
+    <li><b>Tests</b>: high · <span class="src">sdk/js vitest 134 passed, tsc clean; sdk/go go vet + go test ok</span></li>
+    <li><b>CORS allow-list</b>: high · <span class="src">cloud/ingest/src/app.ts:19</span></li>
+    <li><b>Repo private, no license</b>: high · <span class="src">gh repo view lcbasu/pagerless → PRIVATE, licenseInfo null</span></li>
+  </ul>
+  <div class="foot">
+    Pagerless · release steps for the JS and Go SDKs
+    <span class="src">Source: docs/artifacts/sdk-release.html</span>
+  </div>
+</section>
+
+</div>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.16.1/dist/mermaid.min.js"></script>
+<script>
+(function () {
+  var nodes = Array.prototype.filter.call(document.querySelectorAll('pre.mermaid'), function (el) {
+    return !el.getAttribute('data-processed') && !el.querySelector('svg');
+  });
+  if (!nodes.length || !window.mermaid) return;
+  try {
+    window.mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'strict', fontFamily: 'Inter, -apple-system, Segoe UI, Roboto, sans-serif', er: { minEntityWidth: 190 } });
+    var widen = function () {
+      Array.prototype.forEach.call(document.querySelectorAll('.dia-wide svg'), function (svg) {
+        var vb = svg.viewBox && svg.viewBox.baseVal;
+        var w = (vb && vb.width) ? vb.width + 'px' : svg.style.maxWidth;
+        if (w) { svg.style.width = w; svg.style.maxWidth = 'none'; svg.style.height = 'auto'; svg.removeAttribute('height'); svg.setAttribute('data-w', w); }
+        var box = svg.closest('.dia-wide');
+        if (box && !box.previousElementSibling || (box && !box.previousElementSibling.classList.contains('dia-bar'))) {
+          var bar = document.createElement('div'); bar.className = 'dia-bar';
+          var btn = document.createElement('button'); btn.type = 'button'; btn.textContent = 'Fit to screen';
+          btn.setAttribute('aria-pressed', 'false');
+          btn.addEventListener('click', function () {
+            var fit = !box.classList.contains('is-fit');
+            box.classList.toggle('is-fit', fit);
+            svg.style.width = fit ? '100%' : svg.getAttribute('data-w');
+            btn.textContent = fit ? 'Actual size' : 'Fit to screen';
+            btn.setAttribute('aria-pressed', String(fit));
+          });
+          bar.appendChild(btn); box.parentNode.insertBefore(bar, box);
+        }
+      });
+    };
+    var go = function () {
+      window.mermaid.run({ nodes: nodes, suppressErrors: true })
+        .catch(function (e) { console.error('mermaid', e); })
+        .then(widen);
+    };
+    var fonts = document.fonts && document.fonts.ready;
+    if (fonts) { Promise.race([fonts, new Promise(function (r) { setTimeout(r, 1500); })]).then(go, go); } else { go(); }
+  } catch (e) { console.error('mermaid', e); }
+})();
+</script>

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isValidCron } from "./cron.js";
 
 /**
  * Wire schemas: everything that crosses a process boundary is validated with these.
@@ -12,8 +13,124 @@ export type Level = z.infer<typeof Level>;
 export const FloorKind = z.enum(["app_silent", "crash_loop", "http_5xx", "payments_failing"]);
 export type FloorKind = z.infer<typeof FloorKind>;
 
-export const EventType = z.enum(["error", "metric", "heartbeat", "deploy", "custom"]);
+/**
+ * "resolve" (additive): the source says the thing behind `fingerprint` is healthy again (a CloudWatch
+ * alarm back to OK). Core closes the open problem for that fingerprint; without one it is ignored.
+ * "checkin" (additive): a scheduled job reporting a run; the event carries `checkin`.
+ */
+export const EventType = z.enum(["error", "metric", "heartbeat", "deploy", "custom", "resolve", "checkin"]);
 export type EventType = z.infer<typeof EventType>;
+
+/** IANA time zone the runtime knows, e.g. "Asia/Kolkata". Validated with Intl, so typos are rejected. */
+export const TimeZone = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .refine(
+    (tz) => {
+      try {
+        new Intl.DateTimeFormat("en-US", { timeZone: tz });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    { message: "unknown time zone" },
+  );
+export type TimeZone = z.infer<typeof TimeZone>;
+
+// ───────────── scheduled-job check-ins ─────────────
+
+/** A job's name in URLs and SDK calls: "nightly-backup". Lowercased; letters, digits, `.`, `_`, `-`. */
+export const CheckInSlug = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, "use 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit");
+export type CheckInSlug = z.infer<typeof CheckInSlug>;
+
+export const CheckInStatus = z.enum(["ok", "failed"]);
+export type CheckInStatus = z.infer<typeof CheckInStatus>;
+
+/** How loud a missed or failed run is. Never "log": a job nobody would hear about isn't watched. */
+export const CheckInLevel = z.enum(["tell", "wake"]);
+export type CheckInLevel = z.infer<typeof CheckInLevel>;
+
+/** Five-field cron ("30 3 * * *") or a macro (@daily). Must fire at least once. */
+export const CronExpr = z.string().trim().min(1).max(100).refine(isValidCron, {
+  message: "not a cron expression that ever runs (use 5 fields: minute hour day month weekday)",
+});
+
+/** Longest gap a check-in may promise: a bit over a year. */
+export const CHECKIN_MAX_EVERY_S = 400 * 86_400;
+
+/**
+ * When a job should report, as the SDK declares it or a person sets it in the web app. Exactly one of
+ * `expectEverySeconds` (elapsed time since the last run) or `cron` (wall-clock times in `tz`; default the
+ * account's zone, else UTC). `graceSeconds` is how late a run may be before it counts as missed (default:
+ * a tenth of the gap, 5 minutes to 1 hour). `level` default "tell".
+ */
+const CheckInScheduleFields = z.object({
+  /** Plain-words name for alerts ("Nightly backup"); default from the slug. */
+  name: z.string().trim().min(1).max(100).optional(),
+  expectEverySeconds: z.number().int().min(60).max(CHECKIN_MAX_EVERY_S).optional(),
+  cron: CronExpr.optional(),
+  tz: TimeZone.optional(),
+  graceSeconds: z
+    .number()
+    .int()
+    .min(0)
+    .max(7 * 86_400)
+    .optional(),
+  level: CheckInLevel.optional(),
+});
+const oneSchedule = {
+  check: (s: { expectEverySeconds?: number; cron?: string }) =>
+    (s.expectEverySeconds === undefined) !== (s.cron === undefined),
+  message: "give exactly one of expectEverySeconds or cron",
+};
+export const CheckInSchedule = CheckInScheduleFields.refine(oneSchedule.check, { message: oneSchedule.message });
+export type CheckInSchedule = z.infer<typeof CheckInSchedule>;
+
+/**
+ * PUT /v1/projects/:id/checkins/:slug (web app). Once a person edits a check-in, the schedule the SDK
+ * sends no longer changes it. `paused` stops miss alerts; a failed run is still reported.
+ */
+export const CheckInEdit = CheckInScheduleFields.extend({ paused: z.boolean().optional() }).refine(oneSchedule.check, {
+  message: oneSchedule.message,
+});
+export type CheckInEdit = z.infer<typeof CheckInEdit>;
+
+/** What a check-in event carries (IngestEvent type "checkin"). */
+export const CheckInPayload = z.object({
+  slug: CheckInSlug,
+  status: CheckInStatus.default("ok"),
+  /** How long the run took. */
+  durationMs: z
+    .number()
+    .int()
+    .nonnegative()
+    .max(CHECKIN_MAX_EVERY_S * 1000)
+    .optional(),
+  /** Why it failed, in the job's words. Untrusted: only ever displayed. */
+  message: z.string().max(500).optional(),
+  /** Creates the check-in on first use and keeps it in step, unless a person edited it in the web app. */
+  schedule: CheckInSchedule.optional(),
+});
+export type CheckInPayload = z.infer<typeof CheckInPayload>;
+
+/** POST /v1/checkins/:slug on ingest. An empty body is `{status: "ok"}`. */
+export const CheckInBody = z.object({
+  status: CheckInStatus.default("ok"),
+  durationMs: CheckInPayload.shape.durationMs,
+  message: CheckInPayload.shape.message,
+  schedule: CheckInSchedule.optional(),
+  /** Idempotency key; a retry with the same id counts once. */
+  id: z.string().min(8).max(64).optional(),
+  env: z.string().min(1).max(40).optional(),
+});
+export type CheckInBody = z.infer<typeof CheckInBody>;
 
 /** One event as sent by pagerless/auto or the JSON event API. `id` is the idempotency key. */
 export const IngestEvent = z.object({
@@ -43,6 +160,8 @@ export const IngestEvent = z.object({
   /** Only for type "custom": the caller says how loud it is. */
   severity: Level.optional(),
   title: z.string().max(200).optional(),
+  /** Only for type "checkin". */
+  checkin: CheckInPayload.optional(),
 });
 export type IngestEvent = z.infer<typeof IngestEvent>;
 
@@ -309,25 +428,6 @@ export const QuietHours = z.object({
   tz: z.string().min(1).max(64),
 });
 export type QuietHours = z.infer<typeof QuietHours>;
-
-/** IANA time zone the runtime knows, e.g. "Asia/Kolkata". Validated with Intl, so typos are rejected. */
-export const TimeZone = z
-  .string()
-  .trim()
-  .min(1)
-  .max(64)
-  .refine(
-    (tz) => {
-      try {
-        new Intl.DateTimeFormat("en-US", { timeZone: tz });
-        return true;
-      } catch {
-        return false;
-      }
-    },
-    { message: "unknown time zone" },
-  );
-export type TimeZone = z.infer<typeof TimeZone>;
 
 /**
  * Account settings (AccountDO.getSettings, GET /v1/settings). `timeZone` is the zone times are shown in
