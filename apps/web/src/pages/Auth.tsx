@@ -42,7 +42,7 @@ function EmailLinkForm({ next }: { next?: string }) {
         type="email"
         autoComplete="email"
         required
-        placeholder="maya@mayasshop.com"
+        placeholder="you@yourapp.com"
         value={email}
         onChange={(e) => setEmail(e.target.value)}
       />
@@ -84,10 +84,14 @@ export function Signup() {
       <TopBar minimal />
       <main id="main" className="center">
         <div className="win auth">
-          <h1 className="h2">Create your account</h1>
+          <h1 className="sr-only">Create your account</h1>
+          <Lcd size="sm" lines={["START FREE"]} />
+          <p className="note" style={{ marginTop: 12 }}>
+            You + one backup. No card, no password.
+          </p>
           <ProviderButtons divider />
           <EmailLinkForm />
-          <p className="note">We'll ask you to save a passkey after this.</p>
+          <p className="note">Then save a passkey: Face ID or fingerprint.</p>
           <p className="note">
             Already have an account? <Link to="/login">Log in</Link>
           </p>

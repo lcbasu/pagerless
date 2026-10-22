@@ -80,3 +80,13 @@ describe("Sign-in providers (regression: prod showed Google and GitHub buttons t
     expect(screen.queryByText("or")).not.toBeInTheDocument();
   });
 });
+
+describe("sign-up page (regression: plain heading, no pager, demo placeholder)", () => {
+  it("leads with the pager like log-in, says what's free, and uses a neutral placeholder", async () => {
+    renderApp("/signup");
+    expect(await screen.findByRole("heading", { level: 1, name: "Create your account" })).toBeInTheDocument();
+    expect(screen.getByText("START FREE", { selector: ".sr-only" })).toBeInTheDocument();
+    expect(screen.getByText("You + one backup. No card, no password.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Your email")).toHaveAttribute("placeholder", "you@yourapp.com");
+  });
+});
