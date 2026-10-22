@@ -34,7 +34,7 @@ export const DIAGNOSE_SYSTEM = `You are the on-call helper for a small team that
 
 Write for a non-engineer:
 - what: one sentence on who is affected and how ("4 in 10 people who try to pay see an error.").
-- why: plain words. Name an update by its local time, e.g. "the 3:08 update", never by a version id or hash.
+- why: plain words. Name an update by its localTime, e.g. "the 3:08 update", never by a version id or hash. If localTime is null the time zone is unknown: say "the latest update" (or how long ago it was), never a clock time.
 - plan: at most 3 steps, most useful first. Each title is a plain command such as "Undo the 3:08 update". Use only the action kinds the schema allows. For undo_update set fromRelease to the broken release and toRelease to the release to go back to. For add_capacity set factor. Leave other params null.
 - confidence: calibrated probability (0 to 1) that the cause is right. If the evidence is thin, say so in why and keep confidence low; an empty plan is fine.
 
@@ -50,7 +50,20 @@ export function formatLocalTime(at: number, timeZone: string): string {
     .replace(/\s?(AM|PM)$/, (_m, ap: string) => ` ${ap.toLowerCase()}`);
 }
 
-function facts(input: DecideInput, now: number, timeZone: string) {
+/**
+ * "3:08 am" in `timeZone`; null when the zone is unknown or invalid, so no one is shown a clock
+ * time in a zone they don't live in (a bare UTC "4:32" reads as local time).
+ */
+export function localTimeOf(at: number, timeZone: string | null): string | null {
+  if (!timeZone) return null;
+  try {
+    return formatLocalTime(at, timeZone);
+  } catch {
+    return null;
+  }
+}
+
+function facts(input: DecideInput, now: number, timeZone: string | null) {
   return {
     problem: input.title,
     floorSignal: input.floor,
@@ -58,7 +71,7 @@ function facts(input: DecideInput, now: number, timeZone: string) {
     lastUpdate: input.recentDeploy
       ? {
           release: input.recentDeploy.release,
-          localTime: formatLocalTime(input.recentDeploy.at, timeZone),
+          localTime: localTimeOf(input.recentDeploy.at, timeZone),
           minutesAgo: Math.max(0, Math.round((now - input.recentDeploy.at) / 60_000)),
         }
       : null,
@@ -66,7 +79,7 @@ function facts(input: DecideInput, now: number, timeZone: string) {
 }
 
 /** Trusted facts first (computed by us), then the untrusted samples block. */
-export function renderDecideUser(input: DecideInput, now: number, timeZone: string): string {
+export function renderDecideUser(input: DecideInput, now: number, timeZone: string | null): string {
   return [
     "Facts (computed by Pagerless, trusted):",
     JSON.stringify(facts(input, now, timeZone), null, 2),
@@ -77,14 +90,21 @@ export function renderDecideUser(input: DecideInput, now: number, timeZone: stri
 }
 
 /** Jev takes one state string; same facts/data split. */
-export function renderJevState(input: DecideInput, now: number, timeZone: string): string {
+export function renderJevState(input: DecideInput, now: number, timeZone: string | null): string {
   return renderDecideUser(input, now, timeZone);
 }
 
-export function renderDiagnoseUser(input: DiagnoseInput, now: number, timeZone: string): string {
+export function renderDiagnoseUser(input: DiagnoseInput, now: number, timeZone: string | null): string {
   const deploys = [...input.deploys]
     .sort((a, b) => a.at - b.at)
-    .map((d) => ({ release: d.release, localTime: formatLocalTime(d.at, timeZone), at: new Date(d.at).toISOString() }));
+    .map((d) => {
+      const localTime = localTimeOf(d.at, timeZone);
+      const minutesAgo = Math.max(0, Math.round((now - d.at) / 60_000));
+      // No UTC timestamp when the zone is unknown: the model would quote it as a local clock time.
+      return localTime === null
+        ? { release: d.release, localTime, minutesAgo }
+        : { release: d.release, localTime, minutesAgo, at: new Date(d.at).toISOString() };
+    });
   const diffs = input.deploys
     .filter((d) => d.diffSummary)
     .map((d) => ({ release: d.release, diffSummary: d.diffSummary }));

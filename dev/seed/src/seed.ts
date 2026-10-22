@@ -12,6 +12,8 @@ export type SeedConfig = {
   twilio: { accountSid: string; authToken: string; from: string };
   pushBridgeDeviceToken: string;
   canary: { ackUrl: string; ackSecret: string };
+  /** IANA zone for Maya's account, so update times read as her local time ("the 10:02 update"). */
+  timeZone: string;
 };
 
 export const MAYA = { name: "Maya", email: "maya@mayasshop.com", phoneE164: "+15555550101" } as const;
@@ -127,8 +129,9 @@ export async function seed(cfg: SeedConfig, d: SeedDeps): Promise<SeedResult> {
     phoneE164: SAM.phoneE164,
   });
 
-  // 3. Rules: Balanced.
+  // 3. Rules: Balanced. Times in Maya's zone.
   await maya.applyPreset("balanced");
+  await maya.setTimeZone(cfg.timeZone);
 
   // 4. Channels (Twilio token stored as a secret; config holds only the reference).
   const twilioRef = await maya.putSecret("twilio_auth_token", "dev", cfg.twilio.authToken);
@@ -136,7 +139,7 @@ export async function seed(cfg: SeedConfig, d: SeedDeps): Promise<SeedResult> {
   for (const c of shopChannels(cfg, twilioRef)) {
     await ensureChannel(maya, { ...c, personId: c.person ? ids[c.person] : null });
   }
-  d.log("people, Balanced rules and channels (push, email, call) set");
+  d.log(`people, Balanced rules, time zone ${cfg.timeZone} and channels (push, email, call) set`);
 
   // 5. Host: connect the fake host and route its deploy webhooks to Pagerless; v1 is live.
   const conn = await maya.createConnection({

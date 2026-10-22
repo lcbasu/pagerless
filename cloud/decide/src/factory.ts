@@ -66,7 +66,7 @@ const consoleSink: RecordSink = (entry) => {
 export type CreateDecideOptions = {
   meter: Meter;
   now?: () => number;
-  timeZone?: string;
+  timeZone?: string | null;
   fetch?: typeof fetch;
   store?: ReplayStore;
   sink?: RecordSink;
@@ -77,7 +77,7 @@ export type CreateDecideOptions = {
 export function createDecide(env: AiEnv, opts: CreateDecideOptions) {
   const ai = createAiClients(env, opts);
   const now = opts.now ?? Date.now;
-  const tz = opts.timeZone ?? "UTC";
+  const tz = opts.timeZone ?? null;
   const decider = new CascadeDecider({
     caller: ai.caller,
     jev: ai.jev,

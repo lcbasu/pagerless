@@ -1,5 +1,6 @@
 import type { TimelineItem } from "./views.js";
 import type {
+  AccountSettings,
   Action,
   ActionKind,
   ActionTarget,
@@ -210,6 +211,13 @@ export interface AccountProblemsApi {
 export interface AccountAlertsApi {
   getAlertSettings(): Promise<AlertSettings>;
   setAlertSettings(s: AlertSettings, personId: string): Promise<AlertSettings>;
+}
+
+/** Account-wide settings: the time zone people see times in. */
+export interface AccountSettingsApi {
+  getSettings(): Promise<AccountSettings>;
+  /** Owner only (the route checks). Throws AccountError invalid_input for an unknown zone. */
+  setTimeZone(timeZone: string, personId: string): Promise<AccountSettings>;
 }
 
 /** App liveness from heartbeats. */

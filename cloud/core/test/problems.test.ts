@@ -149,7 +149,7 @@ describe("per-problem reads", () => {
       "Problem opened: Payments are failing",
       "Payments are failing: this always wakes someone",
       "Grouped 10 errors into this problem",
-      "Likely cause: 4 in 10 people who try to pay see an error.",
+      "Likely cause: The 3:08 update broke the price lookup.",
       "Fix proposed: Undo the 3:08 update (waiting for a yes)",
       "Paged Maya by iPhone push",
       "Couldn't reach Maya by Slack",

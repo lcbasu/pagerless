@@ -116,6 +116,11 @@ export class PagerlessApi {
     return this.request("POST", "/v1/rules/preset", { preset });
   }
 
+  // ---- Account settings ----
+  setTimeZone(timeZone: string): Promise<unknown> {
+    return this.request("PUT", "/v1/settings", { timeZone });
+  }
+
   // ---- Secrets: channel config holds references (`secret:<name>:<scope>`), never raw values ----
   async putSecret(name: string, scope: string, value: string): Promise<string> {
     const path = `/v1/secrets/${encodeURIComponent(name)}/${encodeURIComponent(scope)}`;

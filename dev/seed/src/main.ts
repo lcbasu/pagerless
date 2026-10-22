@@ -47,6 +47,8 @@ const cfg: SeedConfig = {
   },
   pushBridgeDeviceToken: env.SEED_IOS_DEVICE_TOKEN ?? DEV_IOS_DEVICE_TOKEN,
   canary: { ackUrl: `${watchdog.PUBLIC_URL ?? "http://localhost:8790"}/canary/ack`, ackSecret },
+  // This machine's zone (honours TZ=…), so the local demo says "the 10:02 update" in your time.
+  timeZone: env.SEED_TIME_ZONE ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
 };
 const mailpitUrl = env.MAILPIT_URL ?? "http://localhost:8025";
 

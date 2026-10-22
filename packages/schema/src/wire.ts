@@ -310,6 +310,36 @@ export const QuietHours = z.object({
 });
 export type QuietHours = z.infer<typeof QuietHours>;
 
+/** IANA time zone the runtime knows, e.g. "Asia/Kolkata". Validated with Intl, so typos are rejected. */
+export const TimeZone = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .refine(
+    (tz) => {
+      try {
+        new Intl.DateTimeFormat("en-US", { timeZone: tz });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    { message: "unknown time zone" },
+  );
+export type TimeZone = z.infer<typeof TimeZone>;
+
+/**
+ * Account settings (AccountDO.getSettings, GET /v1/settings). `timeZone` is the zone times are shown in
+ * ("the 10:02 update"); null when none is known yet (then text says "the latest update").
+ */
+export const AccountSettings = z.object({ timeZone: TimeZone.nullable() });
+export type AccountSettings = z.infer<typeof AccountSettings>;
+
+/** PUT /v1/settings body: set the account's time zone. */
+export const AccountSettingsBody = z.object({ timeZone: TimeZone });
+export type AccountSettingsBody = z.infer<typeof AccountSettingsBody>;
+
 /**
  * Account alert settings (AccountDO, GET/PUT /v1/alerts). Channel config `quietStart`/`quietEnd`/`tz`
  * still overrides `quietHours` for that one channel. Floor signals always wake, whatever `wakeFor` says.

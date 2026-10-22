@@ -5,6 +5,7 @@ import type {
   AccountPasskeysApi,
   AccountProblemsApi,
   AccountSecretsApi,
+  AccountSettingsApi,
   AccountStatusApi,
   AgentLoopApi,
   DeliverApi,
@@ -47,6 +48,7 @@ export type AccountStub = AccountApi &
   AccountConnectionsApi &
   AccountProblemsApi &
   AccountAlertsApi &
+  AccountSettingsApi &
   AccountStatusApi;
 
 export type Config = {
