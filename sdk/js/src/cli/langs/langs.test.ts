@@ -364,3 +364,48 @@ describe("npx pagerless connect --yes on a Flutter app", () => {
     expect(tm.text()).toContain("Already connected");
   });
 });
+
+describe("an extension bundled from the repo root, with only a popup (proofsource apps/extension)", () => {
+  const repo = memoryRepo({
+    "package.json": JSON.stringify({ name: "proofsource", workspaces: ["apps/dashboard"], dependencies: {} }, null, 2),
+    "apps/extension/manifest.json": JSON.stringify({
+      manifest_version: 3,
+      name: "Proofsource: AI visibility",
+      action: { default_popup: "popup.html" },
+    }),
+    "apps/extension/popup.html": '<script src="popup.js"></script>',
+    "apps/extension/build.mjs": 'import { build } from "esbuild";\n',
+    "apps/extension/src/popup.ts": 'import { render } from "./view";\n\nrender();\n',
+  });
+  const d = detect(repo, "proofsource");
+  const ch = changes(repo, d, OPTS);
+
+  it("starts Pagerless in the popup script (no background worker to start it in)", () => {
+    const popup = ch.edits.find((e) => e.path === "apps/extension/src/popup.ts")?.after ?? "";
+    expect(popup).toContain('import { init } from "pagerless/extension";');
+    expect(popup).toContain(`init({ key: "${CLIENT_KEY_SLOT}" });`);
+    expect(ch.manual).toEqual([]);
+  });
+
+  it("adds the dependency where esbuild resolves it: the root package.json", () => {
+    const root = ch.edits.find((e) => e.path === "package.json")?.after ?? "";
+    expect(JSON.parse(root).dependencies.pagerless).toMatch(/^\^\d+\.\d+\.\d+$/);
+  });
+
+  it("gets a client key in that script", () => {
+    const plan = buildPlan(repo, d, { caps: null, projectName: "proofsource", hasVercel: false, install: true });
+    const ext = plan.keys.find((k) => k.unit.runtime === "extension");
+    expect(ext?.target).toEqual({ kind: "in-code", path: "apps/extension/src/popup.ts" });
+  });
+
+  it("stays a by-hand step when nothing bundles the folder (an import couldn't resolve)", () => {
+    const plain = memoryRepo({
+      "package.json": "{}",
+      "ext/manifest.json": JSON.stringify({ manifest_version: 3, action: { default_popup: "popup.html" } }),
+      "ext/popup.js": "console.log(1);\n",
+    });
+    const c = changes(plain, detect(plain, "x"), OPTS);
+    expect(c.edits).toEqual([]);
+    expect(c.manual.length).toBe(1);
+  });
+});
