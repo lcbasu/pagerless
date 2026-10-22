@@ -207,6 +207,21 @@ export type Person = z.infer<typeof Person>;
 export const ChannelKind = z.enum(["push_ios", "push_android", "web", "slack", "telegram", "email", "webhook", "call"]);
 export type ChannelKind = z.infer<typeof ChannelKind>;
 
+/**
+ * Channel kinds cloud/deliver can actually send. Escalate skips the rest (neither sent nor recorded
+ * as a failure). `web` is listed in ChannelKind for the dashboard, but there is no web-push adapter yet.
+ */
+export const DELIVERABLE_CHANNEL_KINDS: readonly ChannelKind[] = [
+  "push_ios",
+  "push_android",
+  "slack",
+  "telegram",
+  "email",
+  "webhook",
+  "call",
+] as const;
+export const isDeliverableKind = (k: ChannelKind): boolean => DELIVERABLE_CHANNEL_KINDS.includes(k);
+
 export const Channel = z.object({
   id: z.string(),
   kind: ChannelKind,
