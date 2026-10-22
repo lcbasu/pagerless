@@ -1,7 +1,7 @@
 import { env, introspectWorkflowInstance } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { EscalateResult } from "../src/index.js";
-import { account, channel, maya, problem, sam, seed, team, uid } from "./fixtures.js";
+import { account, action, channel, maya, problem, sam, seed, team, uid } from "./fixtures.js";
 
 async function start(accountId: string, problemId: string, id = uid("esc")) {
   return { id, create: () => env.ESCALATE.create({ id, params: { accountId, problemId } }) };
@@ -26,6 +26,51 @@ describe("EscalateWorkflow", () => {
     const out = (await wf.getOutput()) as EscalateResult;
     expect(out.outcome).toBe("handled");
     expect(await sendsOf(acc)).toEqual(["per_maya:push_ios:ok"]);
+  });
+
+  it("a fix waiting for a yes rides on the push as Approve / Take over; calls stay plain", async () => {
+    // Regression (walkthrough, 22 Oct): every push went out as a plain alert, so nobody could approve from the lock screen.
+    const acc = uid("acc");
+    const prb = uid("prb");
+    const act = uid("act");
+    await seed(acc, {
+      problem: problem(prb),
+      ...team(),
+      action: action(act, prb, { state: "awaiting_approval", policy: "ask" }),
+      script: { ackAfterSends: 2 },
+    });
+    const run = await start(acc, prb);
+    await using wf = await introspectWorkflowInstance(env.ESCALATE, run.id);
+    await wf.modify(async (m) => {
+      await m.disableSleeps();
+    });
+    await run.create();
+    await wf.waitForStatus("complete");
+
+    const sent = (await account(acc).state()).deliveries;
+    const push = sent.find((d) => d.kind === "push_ios");
+    expect(push?.buttons).toEqual(["approve", "take_over"]);
+    expect(push?.actionId).toBe(act);
+    for (const call of sent.filter((d) => d.kind === "call")) {
+      expect(call.buttons).toEqual([]);
+      expect(call.actionId).toBeNull();
+    }
+  });
+
+  it("no pending fix: plain I'm on it / Open buttons", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    await seed(acc, { problem: problem(prb), ...team(), script: { ackAfterSends: 1 } });
+    const run = await start(acc, prb);
+    await using wf = await introspectWorkflowInstance(env.ESCALATE, run.id);
+    await wf.modify(async (m) => {
+      await m.disableSleeps();
+    });
+    await run.create();
+    await wf.waitForStatus("complete");
+    const push = (await account(acc).state()).deliveries[0];
+    expect(push?.buttons).toEqual(["ack", "open"]);
+    expect(push?.actionId).toBeNull();
   });
 
   it("stops before the call when the check step sees an ack (mockStepResult)", async () => {

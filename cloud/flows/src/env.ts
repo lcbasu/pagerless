@@ -33,7 +33,7 @@ export interface FlowsEnv {
 
 /** What the flows call on AccountDO: AccountApi plus the delivery report and alert settings. */
 export type FlowAccount = AccountApi &
-  Pick<AccountProblemsApi, "recordDelivery"> &
+  Pick<AccountProblemsApi, "recordDelivery" | "listActions"> &
   Pick<AccountAlertsApi, "getAlertSettings">;
 
 /** Everything with a side effect, injectable so tests are deterministic. */

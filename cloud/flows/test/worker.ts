@@ -60,6 +60,8 @@ export type State = Seed & {
     level: string;
     title: string;
     body: string;
+    buttons: DeliveryRequest["buttons"];
+    actionId: string | null;
     ok: boolean;
   }>;
   actionStates: Action["state"][];
@@ -142,6 +144,11 @@ export class FakeAccount extends DurableObject {
     await this.save(s);
     return s.problem;
   }
+  /** AccountProblemsApi.listActions: the seeded action, if it belongs to this problem. */
+  async listActions(problemId: string): Promise<Action[]> {
+    const s = await this.load();
+    return s.action && s.action.problemId === problemId ? [s.action] : [];
+  }
   async getAction(id: string): Promise<Action | null> {
     const s = await this.load();
     return s.action?.id === id ? s.action : null;
@@ -196,6 +203,8 @@ export class FakeAccount extends DurableObject {
       level: req.level,
       title: req.title,
       body: req.body,
+      buttons: req.buttons,
+      actionId: req.actionId ?? null,
       ok,
     });
     const okCount = s.deliveries.filter((d) => d.ok).length;

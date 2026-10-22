@@ -106,7 +106,20 @@ export async function runEscalate(
       return p ? viewOf(p) : null;
     });
 
+  /**
+   * The fix waiting for a yes, if any. Looked up per send (its own step), because the helper usually
+   * proposes the fix seconds after the problem opens, between escalation steps.
+   */
+  const pendingAction = (name: string) =>
+    step.do<string | null>(`pending:${name}`, READ, async () => {
+      const actions = await account().listActions(problemId);
+      return actions.find((a) => a.state === "awaiting_approval")?.id ?? null;
+    });
+
   const sendOne = async (name: string, person: Person, channel: Channel, msg: Message, level: Level) => {
+    // Regression (walkthrough, 22 Oct): pushes never offered Approve, so a fix could only be approved by
+    // opening the dashboard. A pending fix now rides on every non-call alert as Approve / Take over.
+    const actionId = channel.kind === "call" ? null : await pendingAction(`${name}:${channel.id}`);
     const req: DeliveryRequest = {
       accountId,
       problemId,
@@ -115,7 +128,8 @@ export async function runEscalate(
       channel,
       title: msg.title,
       body: msg.body,
-      buttons: channel.kind === "call" ? [] : ["ack", "open"],
+      buttons: channel.kind === "call" ? [] : actionId ? ["approve", "take_over"] : ["ack", "open"],
+      ...(actionId ? { actionId } : {}),
       deepLink: `${appUrl(env)}/problems/${encodeURIComponent(problemId)}`,
     };
     let rec: SendRecord;
