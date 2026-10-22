@@ -18,6 +18,7 @@ import {
   topOfModule,
   trpcFile,
 } from "./frameworks.js";
+import { langOf } from "./langs/index.js";
 import { filesUnder, joinPath, type Repo, skipped } from "./repo.js";
 import { indentAt, matchBracket } from "./scan.js";
 import { tfBlocks } from "./terraform.js";
@@ -583,6 +584,15 @@ export function changes(base: Repo, d: Detection, o: PlanOptions): Change {
       }
       case "python":
         break;
+      case "swift":
+      case "android":
+      case "flutter":
+      case "extension": {
+        const c = langOf(u.runtime)?.change(repo, u);
+        for (const e of c?.edits ?? []) record(e);
+        for (const what of c?.manual ?? []) out.manual.push({ unit: u.name, what });
+        break;
+      }
     }
   }
   // AWS: the key into ECS tasks, the SSM read permission, SNS subscriptions.

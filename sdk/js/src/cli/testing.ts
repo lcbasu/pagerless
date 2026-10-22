@@ -8,3 +8,6 @@ export const MONO: string = fileURLToPath(new URL("../../fixtures/proofsource-mo
 
 /** One small app per framework connect wires (Next.js, Nuxt, SvelteKit, Astro, Nest, Hono, Bun, Deno, Expo…). */
 export const FRAMEWORKS: string = fileURLToPath(new URL("../../fixtures/frameworks", import.meta.url));
+
+/** Apps on people's devices: SwiftUI, UIKit, Android (Kotlin, Java), Flutter, MV3 and WXT extensions. */
+export const DEVICES: string = fileURLToPath(new URL("../../fixtures/devices", import.meta.url));

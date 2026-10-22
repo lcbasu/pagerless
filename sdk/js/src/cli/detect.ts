@@ -1,3 +1,4 @@
+import { type DeviceRuntime, LANGS } from "./langs/index.js";
 import { baseName, dirOf, filesIn, filesUnder, joinPath, type Repo } from "./repo.js";
 import { exprAttr, multiplicity, refs, strAttr, type TfResource, tfBlocks } from "./terraform.js";
 import { detectTools, type ToolFinding } from "./tools.js";
@@ -7,7 +8,7 @@ import { detectTools, type ToolFinding } from "./tools.js";
  * or in memory gives the same answer every time.
  */
 
-export type Runtime = "node" | "bun" | "deno" | "go" | "cloudflare" | "python";
+export type Runtime = "node" | "bun" | "deno" | "go" | "cloudflare" | "python" | DeviceRuntime;
 
 /** Where a unit runs, which decides where its key goes. */
 export type Deploy =
@@ -773,7 +774,11 @@ export function detect(repo: Repo, repoName: string): Detection {
   };
   const kept = [...goUnits(repo), ...node].map(deployed).filter((u): u is Unit => u !== null);
   const py = pythonUnits(a.lambdas, a.archives, a.vars);
-  const units = dedupe([...kept, ...cf, ...deno, ...py]).sort(
+  const devices = LANGS.flatMap((l) => l.detect(repo));
+  // An extension's package.json is its bundler's, not a Node service.
+  const deviceDirs = new Set(devices.filter((u) => u.runtime === "extension").map((u) => u.dir));
+  const servers = kept.filter((u) => !(deviceDirs.has(u.dir) && (u.runtime === "node" || u.runtime === "bun")));
+  const units = dedupe([...servers, ...cf, ...deno, ...py, ...devices]).sort(
     (x, y) => x.dir.localeCompare(y.dir) || x.name.localeCompare(y.name),
   );
   const lock = (f: string) => repo.files.includes(f);

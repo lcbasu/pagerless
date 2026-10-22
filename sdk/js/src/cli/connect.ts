@@ -5,6 +5,7 @@ import { type CliApi, CliApiError, cliApi, DEFAULT_API } from "./api.js";
 import { alarmCount, detect } from "./detect.js";
 import { type Files, type Runner, redacting, type Term } from "./io.js";
 import { hasKey, type KeyEnv, type Placement, placeKey, targetId } from "./keys.js";
+import { isDevice } from "./langs/index.js";
 import { buildPlan, keyWhere, type Plan, renderDiff, renderPlan, style } from "./plan.js";
 import type { Repo } from "./repo.js";
 
@@ -123,7 +124,9 @@ export async function connect(args: ConnectArgs, deps: ConnectDeps): Promise<num
 
     const d = detect(deps.repo, deps.repoName);
     if (d.units.length === 0 && d.alarms.length === 0 && d.jobs.length === 0 && d.tools.length === 0) {
-      say("Didn't find a service here (Node, Go, Cloudflare, Python or Terraform for AWS).");
+      say(
+        "Didn't find a service here (Node, Go, Cloudflare, Python, Terraform for AWS, or an iOS, Android, Flutter or browser-extension app).",
+      );
       say(
         "Run this from the root of your repo, or add Pagerless by hand: npm i pagerless, then import 'pagerless/auto'.",
       );
@@ -284,10 +287,15 @@ async function placeKeys(
   term: ReturnType<typeof redacting>,
 ): Promise<Placement[]> {
   if (targets.length === 0 || !project) return [];
-  const { key } = await api.mintKey(project.id);
-  term.hide(key);
   const out: Placement[] = [];
-  for (const t of targets) out.push(await placeKey(t, key, run, files, env));
+  // Servers get one secret key; apps on people's devices get one publishable client key.
+  for (const kind of ["server", "client"] as const) {
+    const mine = targets.filter((t) => (t.kind === "in-code") === (kind === "client"));
+    if (mine.length === 0) continue;
+    const { key } = await api.mintKey(project.id, kind);
+    term.hide(key);
+    for (const t of mine) out.push(await placeKey(t, key, run, files, env));
+  }
   return out;
 }
 
@@ -366,6 +374,9 @@ async function report(api: CliApi, plan: Plan, project: { id: string } | null): 
       // The report's runtimes predate Bun and Deno (and servers still check them): they go as node,
       // with the runtime in the framework label.
       const rt = u.runtime;
+      // Apps on people's devices too, until the report's runtimes name them: "swift (swiftui)".
+      if (isDevice(rt))
+        return { name: u.name.slice(0, 100), runtime: "node", framework: `${rt} (${u.framework ?? rt})`.slice(0, 100) };
       const js = rt === "bun" || rt === "deno";
       const framework = js ? `${rt}${u.framework && u.framework !== rt ? ` (${u.framework})` : ""}` : u.framework;
       return {

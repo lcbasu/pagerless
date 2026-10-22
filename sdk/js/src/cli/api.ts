@@ -33,7 +33,7 @@ export interface CliApi {
   capabilities(): Promise<CliCapabilities>;
   projects(): Promise<Array<{ id: string; name: string }>>;
   createProject(name: string): Promise<{ id: string; name: string }>;
-  mintKey(projectId: string): Promise<{ key: string; id: string }>;
+  mintKey(projectId: string, kind?: "server" | "client"): Promise<{ key: string; id: string }>;
   report(r: CliReport): Promise<{ ok: boolean }>;
   connectHost(b: { projectId: string; hostId: string; resource: string; accessToken: string }): Promise<{ id: string }>;
 }
@@ -91,7 +91,9 @@ export function cliApi(o: { base: string; fetch: typeof fetch; token?: () => str
     projects: () => call("GET", "/v1/projects", z.object({ projects: z.array(ProjectRef) })).then((r) => r.projects),
     createProject: (name: string) =>
       call("POST", "/v1/projects", z.object({ project: ProjectRef }), { name, host: null }).then((r) => r.project),
-    mintKey: (projectId: string) => call("POST", `/v1/projects/${encodeURIComponent(projectId)}/keys`, KeyReply, {}),
+    /** "client": a publishable pl_pub_ key for apps on people's devices (events only). */
+    mintKey: (projectId: string, kind: "server" | "client" = "server") =>
+      call("POST", `/v1/projects/${encodeURIComponent(projectId)}/keys`, KeyReply, kind === "client" ? { kind } : {}),
     report: (r: CliReport) => call("POST", "/v1/cli/report", z.object({ ok: z.boolean() }), r),
     connectHost: (b: { projectId: string; hostId: string; resource: string; accessToken: string }) =>
       call("POST", "/v1/connections", z.looseObject({ id: z.string() }), b),

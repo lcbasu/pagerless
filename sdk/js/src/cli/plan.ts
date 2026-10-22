@@ -3,6 +3,7 @@ import { type Change, changes, GO_MODULE, gitIgnores, ssmName } from "./codemod.
 import { alarmCount, type Detection, type Job, type Unit } from "./detect.js";
 import { unifiedDiff } from "./diff.js";
 import { pingLine } from "./jobs.js";
+import { isDevice, langOf } from "./langs/index.js";
 import { joinPath, type Repo } from "./repo.js";
 import { type Hookup, hookups } from "./tools.js";
 
@@ -20,6 +21,8 @@ export type KeyTarget =
   /** CloudWatch alarms: subscribe the topic to ingest's SNS intake (key as basic auth, on stdin). */
   | { kind: "sns"; topic: string; region: string | null; endpoint: string }
   | { kind: "env-file"; path: string; ignored: boolean }
+  /** Apps on people's devices: a client key (publishable) written into the app's own start call. */
+  | { kind: "in-code"; path: string }
   | { kind: "none"; why: string };
 
 const DEFAULT_EVENTS = "https://events.pagerless.dev";
@@ -51,6 +54,8 @@ export function slug(s: string): string {
 }
 
 function keyTarget(repo: Repo, d: Detection, u: Unit, projectSlug: string, hasVercel: boolean): KeyTarget {
+  if (isDevice(u.runtime))
+    return u.entry ? { kind: "in-code", path: u.entry } : { kind: "none", why: "client key by hand" };
   if (u.framework?.startsWith("browser app")) {
     return { kind: "none", why: "VITE_PAGERLESS_KEY at build" };
   }
@@ -128,6 +133,12 @@ export function buildPlan(
     );
     for (const dir of goDirs)
       installs.push({ cmd: "go", args: ["get", `${GO_MODULE}@latest`], cwd: dir, why: "add the Go package" });
+    for (const u of d.units) {
+      const c = change.edits.some((e) => e.path.startsWith(u.dir === "." ? "" : `${u.dir}/`))
+        ? langOf(u.runtime)?.install?.(u)
+        : null;
+      if (c) installs.push(c);
+    }
   }
   const ingestBase = (o.caps?.eventsUrl ?? `${DEFAULT_EVENTS}/v1/events`).replace(/\/v1\/events$/, "");
   const tools = hookups(d.tools, { ingestBase, toolsPage: o.toolsPage ?? "https://app.pagerless.dev/apps" });
@@ -172,6 +183,8 @@ export function keyWhere(t: KeyTarget): string {
       return `SNS subscription on ${t.topic}`;
     case "env-file":
       return `${t.path}${t.ignored ? "" : " (+ .gitignore)"}`;
+    case "in-code":
+      return `client key in ${t.path} (publishable: it ships in the app)`;
     case "none":
       return `no key: ${t.why}`;
   }
@@ -224,6 +237,8 @@ function keyShort(t: KeyTarget | undefined): string {
       return `SNS · ${t.topic}`;
     case "env-file":
       return t.path;
+    case "in-code":
+      return `client key · ${t.path}`;
     case "none":
       return `— ${t.why}`;
   }
@@ -363,8 +378,17 @@ export function frameworkName(id: string): string {
 /** Desktop and phone apps: the runtime word would only mislead ("Node · Expo"). */
 const CLIENT_APPS = new Set(["electron", "expo", "react-native"]);
 
+const RUNTIME_WORD: Partial<Record<Unit["runtime"], string>> = {
+  cloudflare: "Cloudflare",
+  node: "Node",
+  bun: "Bun",
+  deno: "Deno",
+  go: "Go",
+  python: "Python",
+};
+
 function fw(u: Unit): string {
-  const r = { cloudflare: "Cloudflare", node: "Node", bun: "Bun", deno: "Deno", go: "Go", python: "Python" }[u.runtime];
+  const r = langOf(u.runtime)?.label ?? RUNTIME_WORD[u.runtime] ?? u.runtime;
   const own = u.framework && u.framework !== u.runtime ? frameworkName(u.framework) : null;
   const name = own ? [own, ...(u.extras ?? []).map(frameworkName)].join(" + ") : null;
   if (name && CLIENT_APPS.has(u.framework ?? "")) return name;

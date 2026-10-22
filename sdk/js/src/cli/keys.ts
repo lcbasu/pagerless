@@ -1,4 +1,5 @@
 import type { Files, Runner } from "./io.js";
+import { CLIENT_KEY_RE, CLIENT_KEY_SLOT } from "./langs/index.js";
 import type { KeyTarget } from "./plan.js";
 
 /**
@@ -80,6 +81,8 @@ export async function hasKey(t: KeyTarget, run: Runner, files: Files, env: KeyEn
     }
     case "env-file":
       return /^PAGERLESS_KEY=\S+/m.test(files.read(t.path) ?? "");
+    case "in-code":
+      return CLIENT_KEY_RE.test(files.read(t.path) ?? "");
     case "none":
       return true;
   }
@@ -174,6 +177,14 @@ export async function placeKey(t: KeyTarget, key: string, run: Runner, files: Fi
       files.write(t.path, `${[...kept, ...lines].join("\n")}\n`, { mode: 0o600 });
       return { target: t, state: "placed", detail: t.path };
     }
+    case "in-code": {
+      // A client key is publishable (it ships inside the app), so it goes in the code that starts Pagerless.
+      const text = files.read(t.path) ?? "";
+      if (!text.includes(CLIENT_KEY_SLOT))
+        return { target: t, state: "skipped", detail: `${t.path}: put your client key in the Pagerless start call` };
+      files.write(t.path, text.split(CLIENT_KEY_SLOT).join(key));
+      return { target: t, state: "placed", detail: `client key in ${t.path}` };
+    }
     case "none":
       return { target: t, state: "skipped", detail: t.why };
   }
@@ -194,6 +205,8 @@ export function targetId(t: KeyTarget): string {
       return `sns:${t.topic}`;
     case "env-file":
       return `file:${t.path}`;
+    case "in-code":
+      return `code:${t.path}`;
     case "none":
       return "none";
   }
