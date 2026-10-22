@@ -581,6 +581,17 @@ export class AccountDO
       return touched;
     }
 
+    if (e.type === "resolve") {
+      // The source says it is healthy again (e.g. a CloudWatch alarm back to OK). Floors are never
+      // closed this way: only the pattern this fingerprint opened.
+      if (!e.fingerprint) return null;
+      const open = this.openProblemByKey(patternKey(projectId, e.fingerprint));
+      if (!open) return null;
+      this.resolveRow(open, "system", e.title ?? "The source says it is healthy again.");
+      touched.set(open.id, false);
+      return touched;
+    }
+
     if (isRequestMetric(e)) {
       this.addToCounter(projectId, "req", at, e.count);
       if (isPaymentRoute(e)) this.addToCounter(projectId, "pay_req", at, e.count);
