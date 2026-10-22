@@ -1,3 +1,4 @@
+import type { DiagnoseInput } from "@pagerless/schema";
 import { describe, expect, it } from "vitest";
 import { MAYA_DIAGNOSE_INPUT, MAYA_NOW } from "../fixtures/maya.js";
 import type { ModelCaller } from "./ai.js";
@@ -40,6 +41,34 @@ describe("ClaudeHelper.diagnose", () => {
     expect(logs[0]).toMatchObject({ ok: true, planKinds: ["undo_update"] });
     // Deterministic.
     expect(await helper.diagnose(MAYA_DIAGNOSE_INPUT)).toEqual(d);
+  });
+
+  it("#9: replayed text names the real deploy time (account time zone), not a fixed 3:08", async () => {
+    const at = (h: number, m: number) => Date.UTC(2026, 9, 22, h, m);
+    const withDeploy = (deployAt: number): DiagnoseInput => ({
+      ...MAYA_DIAGNOSE_INPUT,
+      recentDeploy: { release: "v2", at: deployAt },
+      deploys: [MAYA_DIAGNOSE_INPUT.deploys[0] as DiagnoseInput["deploys"][number], { release: "v2", at: deployAt }],
+    });
+    const run = async (deployAt: number, timeZone: string) => {
+      const helper = new ClaudeHelper({
+        caller: new ReplayCaller(bundledReplayStore()),
+        meter: new MemoryMeter(100),
+        now: () => deployAt + 60_000,
+        log: () => {},
+        timeZone,
+      });
+      return helper.diagnose(withDeploy(deployAt));
+    };
+    const a = await run(at(14, 47), "UTC");
+    expect(a.why).toContain("the 2:47 update");
+    expect(a.plan[0]?.title).toBe("Undo the 2:47 update");
+    expect(JSON.stringify(a)).not.toContain("3:08");
+    expect(JSON.stringify(a)).not.toContain("{deployTime}");
+
+    const b = await run(at(9, 5), "America/New_York");
+    expect(b.why).toContain("the 5:05 update");
+    expect(b.plan[0]?.title).toBe("Undo the 5:05 update");
   });
 
   it("asks Opus 5.5 at high effort with a schema narrowed to allowedKinds", async () => {

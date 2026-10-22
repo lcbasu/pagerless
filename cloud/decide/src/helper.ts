@@ -5,7 +5,14 @@ import { Models, Timeouts } from "./config.js";
 import { DecideInputSchema } from "./decider.js";
 import { errorSummary } from "./errors.js";
 import type { Meter } from "./meter.js";
-import { DIAGNOSE_SYSTEM, diagnoseSchema, renderDiagnoseUser, SUMMARIZE_SYSTEM, untrustedBlock } from "./prompts.js";
+import {
+  DIAGNOSE_SYSTEM,
+  diagnoseSchema,
+  formatLocalTime,
+  renderDiagnoseUser,
+  SUMMARIZE_SYSTEM,
+  untrustedBlock,
+} from "./prompts.js";
 import { replayKey } from "./replay.js";
 
 export const DiagnoseInputSchema = DecideInputSchema.extend({
@@ -126,7 +133,7 @@ export class ClaudeHelper implements Helper {
         replayInput: input,
       });
       await this.safeCharge({ model: reply.model, inputTokens: reply.inputTokens, outputTokens: reply.outputTokens });
-      const out = readJson(reply, ModelDiagnosis);
+      const out = fillPlaceholders(readJson(reply, ModelDiagnosis), input, this.deps.timeZone ?? "UTC");
       const { plan, dropped } = sanitizePlan(out.plan, input.allowedKinds);
       const diagnosis = Diagnosis.parse({
         what: out.what.slice(0, 500),
@@ -236,6 +243,46 @@ export function sanitizePlan(
     kept.push({ kind: kind.data, title: step.title.slice(0, 200), params });
   }
   return { plan: kept, dropped };
+}
+
+/** Placeholder in replay fixtures for the latest deploy's local time ("3:08"). Live answers never carry it. */
+export const DEPLOY_TIME = "{deployTime}";
+
+/** "3:08" for the newest deploy in the input, in the account's time zone; null when there is none. */
+export function deployTimeOf(input: DiagnoseInput, timeZone: string): string | null {
+  const times = [...input.deploys.map((d) => d.at), ...(input.recentDeploy ? [input.recentDeploy.at] : [])];
+  if (times.length === 0) return null;
+  const at = Math.max(...times);
+  let text: string;
+  try {
+    text = formatLocalTime(at, timeZone);
+  } catch {
+    // Unknown zone: UTC rather than no time at all.
+    text = formatLocalTime(at, "UTC");
+  }
+  return text.replace(/\s?(am|pm)$/, "");
+}
+
+/**
+ * Fills {deployTime} in a (replayed) answer with the real deploy time, so a fixture recorded for a
+ * 3:08 deploy never tells the user "the 3:08 update" about a different one (#9).
+ */
+export function fillPlaceholders<T extends { what: string; why: string; plan: Array<{ title: string }> }>(
+  out: T,
+  input: DiagnoseInput,
+  timeZone: string,
+): T {
+  const time = deployTimeOf(input, timeZone);
+  const fill = (s: string) =>
+    time === null
+      ? s.replaceAll(`the ${DEPLOY_TIME} update`, "the latest update").replaceAll(DEPLOY_TIME, "latest")
+      : s.replaceAll(DEPLOY_TIME, time);
+  return {
+    ...out,
+    what: fill(out.what),
+    why: fill(out.why),
+    plan: out.plan.map((p) => ({ ...p, title: fill(p.title) })),
+  };
 }
 
 function unavailable(why: string): Diagnosis {

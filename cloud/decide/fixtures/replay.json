@@ -37,7 +37,7 @@
       "kind": "model",
       "purpose": "diagnose",
       "model": "claude-opus-5-5",
-      "note": "Maya's night: v2 at 3:08 changed card payment params; diagnosis names the 3:08 update and plans undo_update.",
+      "note": "Maya's night: v2 at 3:08 changed card payment params; diagnosis names the deploy time ({deployTime}, filled at read time) and plans undo_update.",
       "input": {
         "problemKey": "prj_maya:error:CardError:/api/checkout",
         "title": "Card payments are failing at checkout",
@@ -74,7 +74,7 @@
         "model": "claude-opus-5-5",
         "stopReason": "end_turn",
         "refusalCategory": null,
-        "text": "{\"what\":\"Most people who try to pay by card see an error, so no orders are coming in.\",\"why\":\"It started right after the 3:08 update to your shop. That update changed how card payments are sent, and the payment provider now rejects them.\",\"plan\":[{\"kind\":\"undo_update\",\"title\":\"Undo the 3:08 update\",\"params\":{\"fromRelease\":\"v2\",\"toRelease\":\"v1\",\"factor\":null}}],\"confidence\":0.93}",
+        "text": "{\"what\":\"Most people who try to pay by card see an error, so no orders are coming in.\",\"why\":\"It started right after the {deployTime} update to your shop. That update changed how card payments are sent, and the payment provider now rejects them.\",\"plan\":[{\"kind\":\"undo_update\",\"title\":\"Undo the {deployTime} update\",\"params\":{\"fromRelease\":\"v2\",\"toRelease\":\"v1\",\"factor\":null}}],\"confidence\":0.93}",
         "inputTokens": 1840,
         "outputTokens": 410
       }
@@ -127,7 +127,7 @@
         "model": "claude-opus-5-5",
         "stopReason": "end_turn",
         "refusalCategory": null,
-        "text": "{\"what\":\"Most people who try to pay by card see an error, so no orders are coming in.\",\"why\":\"It started right after the 3:08 update to your shop. That update changed how card payments are sent, and the payment provider now rejects them.\",\"plan\":[{\"kind\":\"undo_update\",\"title\":\"Undo the 3:08 update\",\"params\":{\"fromRelease\":\"v2\",\"toRelease\":\"v1\",\"factor\":null}}],\"confidence\":0.93}",
+        "text": "{\"what\":\"Most people who try to pay by card see an error, so no orders are coming in.\",\"why\":\"It started right after the {deployTime} update to your shop. That update changed how card payments are sent, and the payment provider now rejects them.\",\"plan\":[{\"kind\":\"undo_update\",\"title\":\"Undo the {deployTime} update\",\"params\":{\"fromRelease\":\"v2\",\"toRelease\":\"v1\",\"factor\":null}}],\"confidence\":0.93}",
         "inputTokens": 1840,
         "outputTokens": 410
       }
