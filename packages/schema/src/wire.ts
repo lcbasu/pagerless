@@ -222,3 +222,19 @@ export const AuditEntry = z.object({
   hash: z.string().length(64),
 });
 export type AuditEntry = z.infer<typeof AuditEntry>;
+
+/** Weekly report counts (the LCD screen: fixed by helper, needed you, seconds of your time). */
+export const WeekStats = z.object({
+  fromMs: z.number().int(),
+  toMs: z.number().int(),
+  problems: z.number().int().nonnegative(),
+  /** Resolved by the helper (alone, or approved then verified) with no human ack. */
+  fixedByHelper: z.number().int().nonnegative(),
+  /** Level "tell": a message, no call. */
+  told: z.number().int().nonnegative(),
+  /** A human acked, approved or took over. */
+  neededYou: z.number().int().nonnegative(),
+  /** Seconds a human spent: first delivery to ack or approval, summed. */
+  humanSeconds: z.number().int().nonnegative(),
+});
+export type WeekStats = z.infer<typeof WeekStats>;

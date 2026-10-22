@@ -14,6 +14,7 @@ import type {
   Problem,
   ProblemState,
   QueueMessage,
+  WeekStats,
 } from "./wire.js";
 
 /**
@@ -28,6 +29,7 @@ export const Bindings = {
   deliver: "DELIVER",
   escalate: "ESCALATE",
   fix: "FIX",
+  digest: "DIGEST",
   auditBucket: "AUDIT",
   /** KV: sha256(ingest key) → { accountId, projectId, revoked }. Written by api, read by ingest. */
   keys: "KEYS",
@@ -68,6 +70,16 @@ export type ApprovalProof =
     }
   | { method: "tap"; sessionId: string };
 
+export type ProblemRate = {
+  problemId: string;
+  windowS: number;
+  /** Events (sum of `count`) seen in the window. */
+  count: number;
+  perMinute: number;
+  /** Epoch ms when the rate was measured. */
+  at: number;
+};
+
 export type IngestResult = { opened: string[]; updated: string[]; ignored: number };
 
 /** AccountDO: one per customer, the single writer for everything about that account. */
@@ -78,6 +90,12 @@ export interface AccountApi {
   setDiagnosis(problemId: string, diagnosis: Diagnosis): Promise<Problem>;
   ack(problemId: string, personId: string): Promise<Problem>;
   resolve(problemId: string, actor: string, summary: string): Promise<Problem>;
+  /** Back to "open" (clears the ack) after a fix failed or was reverted, so escalation runs again. */
+  reopen(problemId: string, actor: string, reason: string): Promise<Problem>;
+  /** Events counted into this problem over the trailing `windowS` seconds. Used by Fix to verify. */
+  getProblemRate(problemId: string, windowS: number): Promise<ProblemRate>;
+  /** Counts for the weekly report, over [fromMs, toMs). */
+  weekStats(fromMs: number, toMs: number): Promise<WeekStats>;
 
   proposeAction(input: ProposeActionInput): Promise<Action>;
   getAction(id: string): Promise<Action | null>;
@@ -173,6 +191,19 @@ export class NotSupported extends Error {
 /** Workflow params. */
 export type EscalateParams = { accountId: string; problemId: string };
 export type FixParams = { accountId: string; problemId: string; actionId: string };
+/** `weekEndMs` defaults to the time the workflow starts; the week is the 7 days before it. */
+export type DigestParams = { accountId: string; weekEndMs?: number };
+
+/**
+ * Deterministic Workflow instance IDs, so a retried start is idempotent ("already exists" = started).
+ * Escalate after a failed or reverted fix uses a distinct ID per action.
+ */
+export const WorkflowIds = {
+  escalate: (problemId: string) => `esc_${problemId}`,
+  escalateAfterFix: (problemId: string, actionId: string) => `esc_${problemId}_${actionId}`,
+  fix: (actionId: string) => `fix_${actionId}`,
+  digest: (accountId: string, weekEndMs: number) => `dig_${accountId}_${weekEndMs}`,
+} as const;
 
 /** Defaults; overridable by env. */
 export const Timing = {
@@ -180,6 +211,8 @@ export const Timing = {
   escalateStepS: 300,
   approvalTtlS: 600,
   verifyWindowS: 300,
+  /** Polls of the problem's event rate during the verify window. */
+  verifyPolls: 3,
   sampleTtlDays: 30,
   maxSamplesPerPattern: 5,
 } as const;
