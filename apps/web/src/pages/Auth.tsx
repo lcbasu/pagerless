@@ -6,8 +6,9 @@ import { useDeps } from "../context";
 import { PasskeyCancelled } from "../lib/passkey";
 import { TopBar } from "./Landing";
 
-export function Signup() {
-  const { api, redirect } = useDeps();
+/** "Send me a sign-in link": the same email flow on sign-up and log-in. */
+function EmailLinkForm({ next }: { next?: string }) {
+  const { api } = useDeps();
   const [email, setEmail] = useState("");
   const [state, setState] = useState<{ s: "idle" | "sending" | "sent" } | { s: "error"; error: Error }>({
     s: "idle",
@@ -17,13 +18,44 @@ export function Signup() {
     e.preventDefault();
     setState({ s: "sending" });
     try {
-      await api.sendEmailLink(email.trim());
+      await api.sendEmailLink(email.trim(), next);
       setState({ s: "sent" });
     } catch (error) {
       setState({ s: "error", error: error instanceof Error ? error : new Error(String(error)) });
     }
   }
 
+  if (state.s === "sent")
+    return (
+      <p className="ok-msg" role="status">
+        Check your email. We sent a sign-in link to <b>{email.trim()}</b>.
+      </p>
+    );
+  return (
+    <form onSubmit={onSubmit} noValidate={false}>
+      <label className="label" htmlFor="email">
+        Your email
+      </label>
+      <input
+        id="email"
+        className="field"
+        type="email"
+        autoComplete="email"
+        required
+        placeholder="maya@mayasshop.com"
+        value={email}
+        onChange={(e) => setEmail(e.target.value)}
+      />
+      <button type="submit" className="btn wide" disabled={state.s === "sending"}>
+        {state.s === "sending" ? "Sending…" : "Send me a sign-in link"}
+      </button>
+      {state.s === "error" && <ErrorNote error={state.error} />}
+    </form>
+  );
+}
+
+export function Signup() {
+  const { api, redirect } = useDeps();
   return (
     <>
       <title>Create your account · Pagerless</title>
@@ -38,31 +70,7 @@ export function Signup() {
             Continue with GitHub
           </button>
           <div className="or">or</div>
-          {state.s === "sent" ? (
-            <p className="ok-msg" role="status">
-              Check your email. We sent a sign-in link to <b>{email.trim()}</b>.
-            </p>
-          ) : (
-            <form onSubmit={onSubmit} noValidate={false}>
-              <label className="label" htmlFor="email">
-                Your email
-              </label>
-              <input
-                id="email"
-                className="field"
-                type="email"
-                autoComplete="email"
-                required
-                placeholder="maya@mayasshop.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-              <button type="submit" className="btn wide" disabled={state.s === "sending"}>
-                {state.s === "sending" ? "Sending…" : "Send me a sign-in link"}
-              </button>
-              {state.s === "error" && <ErrorNote error={state.error} />}
-            </form>
-          )}
+          <EmailLinkForm />
           <p className="note">We'll ask you to save a passkey after this.</p>
           <p className="note">
             Already have an account? <Link to="/login">Log in</Link>
@@ -80,6 +88,7 @@ export function Login() {
   const from = (location.state as { from?: string } | null)?.from ?? "/home";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const [byEmail, setByEmail] = useState(false);
 
   async function logIn() {
     setBusy(true);
@@ -111,7 +120,7 @@ export function Login() {
           {error &&
             (error instanceof PasskeyCancelled ? (
               <p className="err" role="alert">
-                Face ID was cancelled. Try again, or use your Google account.
+                Face ID was cancelled. Try again, or use Google or an email link.
               </p>
             ) : (
               <ErrorNote error={error} />
@@ -119,7 +128,14 @@ export function Login() {
           <button type="button" className="btn alt wide" onClick={() => redirect(api.oauthStartUrl("google"))}>
             Continue with Google
           </button>
-          <p className="note">Or use your Google account. No passwords to forget.</p>
+          {byEmail ? (
+            <EmailLinkForm next={from} />
+          ) : (
+            <button type="button" className="btn alt wide" onClick={() => setByEmail(true)}>
+              Email me a sign-in link
+            </button>
+          )}
+          <p className="note">No passkey on this device? Use Google or an email link. No passwords to forget.</p>
           <p className="note">
             New here? <Link to="/signup">Create an account</Link>
           </p>

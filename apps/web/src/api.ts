@@ -156,7 +156,8 @@ export function createApi({ fetch: doFetch, base = "" }: ApiOptions) {
 
   return {
     me: () => call("GET", "/v1/me", Me),
-    sendEmailLink: (email: string) => call("POST", "/v1/auth/email", z.object({ sent: z.boolean() }), { email }),
+    sendEmailLink: (email: string, next?: string) =>
+      call("POST", "/v1/auth/email", z.object({ sent: z.boolean() }), next ? { email, next } : { email }),
     oauthStartUrl: (provider: "google" | "github") => `${base}/v1/auth/oauth/${provider}/start`,
     passkeyLoginOptions: () => call("POST", "/v1/auth/passkey/login/options", WebAuthnOptions, {}),
     passkeyLoginVerify: (response: unknown) =>
