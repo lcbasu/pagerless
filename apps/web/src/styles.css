@@ -136,6 +136,10 @@ a:hover {
   margin: 2px 0 0;
   font-size: var(--fs-small);
 }
+/* A broken alert path needs her: the one red line in a list. */
+.muted.bad {
+  color: var(--hot-ink);
+}
 .when {
   font-family: var(--mono);
   font-size: var(--fs-meta);

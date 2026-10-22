@@ -246,6 +246,11 @@ const CHANNEL_CHOICES: Array<{ kinds: ChannelKind[]; title: string; detail: stri
   { kinds: ["slack", "telegram"], title: "Slack or Telegram", detail: "For things that can wait" },
 ];
 
+/** What a channel gets when turned on: calls only wake, the phone app wakes and tells, the rest tell. */
+export function defaultLevels(kind: ChannelKind): Channel["levels"] {
+  return kind === "call" ? ["wake"] : kind.startsWith("push") ? ["wake", "tell"] : ["tell"];
+}
+
 function channelOn(c: Channel): boolean {
   return c.levels.length > 0;
 }
@@ -435,13 +440,7 @@ export function ChannelList() {
     try {
       for (const c of matching) {
         // Turning a channel off keeps its setup; it just stops receiving alerts.
-        const levels: Channel["levels"] = on
-          ? c.kind === "call"
-            ? ["wake"]
-            : c.kind.startsWith("push")
-              ? ["wake", "tell"]
-              : ["tell"]
-          : [];
+        const levels: Channel["levels"] = on ? defaultLevels(c.kind) : [];
         await api.saveChannel({ ...c, levels });
       }
       channels.reload();

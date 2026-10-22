@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { ROUTES } from "./App";
@@ -103,10 +103,67 @@ describe("screens with data", () => {
     expect(member.fetchSpy.mock.calls.some(([u]) => String(u) === "/v1/settings")).toBe(false);
   });
 
+  it("1+2: problems say Closed for a hand close, show the ask on open rows, and count closes, not fixes", async () => {
+    const state = seed();
+    const [, slow] = state.problems;
+    if (!slow) throw new Error("seed");
+    state.problems.push({ ...slow, id: "prb_hand", title: "Payments stopped working", summary: "Closed by make e2e" });
+    renderApp("/problems", { mock: { state } });
+    expect(await screen.findByText("Undo the 3:08 update?")).toBeInTheDocument();
+    const hand = (await screen.findByText("Closed by make e2e")).closest("li");
+    expect(hand?.querySelector(".st")).toHaveTextContent("Closed");
+    expect(await screen.findAllByText("Your helper fixed it alone")).toHaveLength(2);
+    expect(screen.getByText(/^1 NEEDS YOU \d+ CLOSED/, { selector: ".sr-only" })).toBeInTheDocument();
+  });
+
+  it("3: home rows show when the problem started, like Problems", async () => {
+    const state = seed();
+    // The feed's time is last seen (21:40); the problem opened at 19:40.
+    state.feed = state.feed.map((f) => (f.problemId === "prb_slow" ? { ...f, at: f.at + 2 * 3_600_000 } : f));
+    renderApp("/home", { mock: { state } });
+    const row = (await screen.findByRole("link", { name: "Shop got slow during a sale" })).closest("li");
+    expect(row?.querySelector("time")).toHaveTextContent("7:40");
+  });
+
+  it("9: home never says 'Apps up 0 days'", async () => {
+    renderApp("/home");
+    expect(await screen.findByText("No outage in 7 days")).toBeInTheDocument();
+    expect(screen.queryByText(/Apps up 0 days/)).not.toBeInTheDocument();
+  });
+
+  it("5+6: alerts lists every channel per person (email too); people links there instead", async () => {
+    const state = seed();
+    state.channels.push({
+      id: "chn_email",
+      kind: "email",
+      personId: "per_sam",
+      config: {},
+      levels: ["tell"],
+      lastTestAt: null,
+      lastTestOk: null,
+    });
+    renderApp("/alerts", { mock: { state } });
+    expect(await screen.findByRole("checkbox", { name: /Email · Sam/ })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /Phone · Maya/ })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /Slack · Everyone/ })).not.toBeChecked();
+    // Pager and list agree: 3 channels on, one not tested.
+    expect(screen.getByText("3 CHANNELS ON NOT TESTED YET", { selector: ".sr-only" })).toBeInTheDocument();
+  });
+
+  it("6: people has no channel list, just a link to Alerts", async () => {
+    renderApp("/people");
+    const main = await screen.findByRole("main");
+    expect(await within(main).findByRole("link", { name: "Alerts" })).toHaveAttribute("href", "/alerts");
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  });
+
   it("apps lists each app with its host", async () => {
     renderApp("/apps");
     expect(await screen.findByText("Maya's Shop")).toBeInTheDocument();
-    expect(screen.getByText("Up 7 days · Vercel")).toBeInTheDocument();
+    // 4: Maya's Shop has an open problem, so it is failing, not "up".
+    expect(screen.getByText("Failing: 1 problem open · Vercel")).toBeInTheDocument();
+    expect(screen.getByText("MAYA'S SHOP FAILING 1 PROBLEM OPEN", { selector: ".sr-only" })).toBeInTheDocument();
+    expect(screen.getByText("Up 30 days · Railway")).toBeInTheDocument();
     expect(screen.getByText("Paused by you")).toBeInTheDocument();
   });
 
@@ -122,21 +179,22 @@ describe("screens with data", () => {
     expect(
       await screen.findByText("HELPER FIXED 213 YOU ANSWERED 1 PAGE", { selector: ".sr-only" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Time from page to your answer: 9 sec in total.")).toBeInTheDocument();
+    // 8: the week's dates and the time in plain words; two pager lines.
+    expect(screen.getByText("15–22 Oct · 9 sec from page to your answer")).toBeInTheDocument();
   });
 
   it("weekly report shows time spent as minutes and seconds (bug #15)", async () => {
     const state = seed();
     state.weekly = { ...state.weekly, secondsSpent: 411 };
     renderApp("/weekly", { mock: { state } });
-    expect(await screen.findByText("Time from page to your answer: 6 min 51 sec in total.")).toBeInTheDocument();
+    expect(await screen.findByText("15–22 Oct · 6 min 51 sec from page to your answer")).toBeInTheDocument();
   });
 
   it("plan says Free is you + 1 backup and shows people used of the cap (D-12)", async () => {
     renderApp("/plan");
     expect(await screen.findByText("You + 1 backup · 3 apps · unlimited fixes")).toBeInTheDocument();
     expect(screen.getByText("2 of 2 people · 3 apps")).toBeInTheDocument();
-    expect(screen.getByText("FREE PLAN: FULL 2/2 PEOPLE, 3/3 APPS", { selector: ".sr-only" })).toBeInTheDocument();
+    expect(screen.getByText("FREE PLAN PEOPLE 2/2, APPS 3/3", { selector: ".sr-only" })).toBeInTheDocument();
   });
 
   it("plan upgrade goes to checkout", async () => {

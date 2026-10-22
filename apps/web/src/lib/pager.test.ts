@@ -43,7 +43,7 @@ const LONG = "Bartholomew Featherstonehaugh-Smythe's Wonderful Shop";
 
 describe("pick: never cut, pick a shorter phrase", () => {
   it("takes the first candidate that fits, in LCD text", () => {
-    expect(pick("Maya's Shop: up", "YOUR APP IS UP")).toBe("MAYAS SHOP: UP");
+    expect(pick("Maya's Shop: up", "YOUR APP IS UP")).toBe("MAYA'S SHOP: UP");
     expect(pick(`${LONG}: up`, "YOUR APP IS UP")).toBe("YOUR APP IS UP");
     expect(pick("", "YOUR APP")).toBe("YOUR APP");
   });
@@ -81,12 +81,12 @@ describe("pager lines per screen", () => {
 
   it("problems: how many need you, then fixed today or this week", () => {
     expect(fits(problemsPager(s.problems, SEED_NOW))).toEqual({
-      lines: ["1 NEEDS YOU", "2 FIXED THIS WEEK"],
+      lines: ["1 NEEDS YOU", "2 CLOSED THIS WEEK"],
       tone: "red",
     });
     const fixedToday = s.problems.map((p) => ({ ...p, state: "resolved" as const, resolvedAt: SEED_NOW - 60_000 }));
     expect(fits(problemsPager(fixedToday, SEED_NOW))).toEqual({
-      lines: ["NOTHING OPEN", "3 FIXED TODAY"],
+      lines: ["NOTHING OPEN", "3 CLOSED TODAY"],
       tone: "green",
     });
   });
@@ -108,6 +108,11 @@ describe("pager lines per screen", () => {
       "PAYMENTS FAILING",
     ]);
     for (const phase of ["on_it", "watching"] as const) fits(problemPager({ ...base, phase }));
+    // 11: a failed fix pages people; the pager says it needs you, in red.
+    expect(fits(problemPager({ ...base, waiting: null, phase: "needs_you", fixFailed: true }))).toEqual({
+      lines: ["FIX FAILED, NEEDS YOU", "PAYMENTS FAILING"],
+      tone: "red",
+    });
   });
 
   it("h: fixed says your effort (one tap, and when), or who closed it", () => {
@@ -129,18 +134,24 @@ describe("pager lines per screen", () => {
     fits(problemPager({ ...base, problem: slow, fixedBy: { by: "you", answeredMs: 100 * 3_600_000 } }));
   });
 
-  it("apps: a down app leads; otherwise all up with the tally", () => {
-    expect(fits(appsPager(s.projects))).toEqual({ lines: ["ALL APPS UP", "2 UP, 1 PAUSED"], tone: "green" });
-    const down = s.projects.map((p, i) => (i === 0 ? { ...p, state: "down" as const } : p));
-    expect(fits(appsPager(down))).toEqual({ lines: ["MAYAS SHOP DOWN", "1 UP, 1 PAUSED"], tone: "red" });
-    expect(fits(appsPager(s.projects.slice(0, 1))).lines).toEqual(["MAYAS SHOP: UP", "1 UP"]);
+  it("4: an app with an open problem is failing (red), never up; one app's line 2 says where it runs", () => {
+    // Regression (walkthrough): "MAYAS SHOP: UP / 1 UP" in green while payments were failing.
     const [shop] = s.projects;
     if (!shop) throw new Error("seed has apps");
+    expect(fits(appsPager([shop], [payments]))).toEqual({
+      lines: ["MAYA'S SHOP FAILING", "1 PROBLEM OPEN"],
+      tone: "red",
+    });
+    expect(fits(appsPager([shop], []))).toEqual({ lines: ["MAYA'S SHOP: UP", "ON VERCEL"], tone: "green" });
+    expect(fits(appsPager(s.projects, []))).toEqual({ lines: ["ALL APPS UP", "2 UP, 1 PAUSED"], tone: "green" });
+    expect(fits(appsPager(s.projects, [payments])).lines).toEqual(["MAYA'S SHOP FAILING", "1 PROBLEM OPEN"]);
+    const down = s.projects.map((p, i) => (i === 1 ? { ...p, state: "down" as const } : p));
+    expect(fits(appsPager(down, [payments])).lines).toEqual(["2 APPS FAILING", "1 PROBLEM OPEN"]);
     const long = { ...shop, name: LONG };
-    fits(appsPager([long]));
-    fits(appsPager([{ ...long, state: "down" }]));
-    fits(appsPager([{ ...long, state: "waiting" }]));
-    fits(appsPager([]));
+    fits(appsPager([long], []));
+    fits(appsPager([long], [payments]));
+    fits(appsPager([{ ...long, state: "waiting" }], []));
+    fits(appsPager([], []));
   });
 
   it("rules: the preset and how much the helper does alone", () => {
@@ -190,7 +201,8 @@ describe("pager lines per screen", () => {
   });
 
   it("plan: the plan and what is used of the caps", () => {
-    expect(fits(planPager(s.plan))).toEqual({ lines: ["FREE PLAN: FULL", "2/2 PEOPLE, 3/3 APPS"], tone: "amber" });
+    // 7: usage, not an alarm.
+    expect(fits(planPager(s.plan))).toEqual({ lines: ["FREE PLAN", "PEOPLE 2/2, APPS 3/3"], tone: "green" });
   });
 
   it("i: weekly is two self-explanatory lines", () => {
@@ -203,7 +215,7 @@ describe("pager lines per screen", () => {
 
   it("setup connect: waiting, then online", () => {
     expect(fits(connectPager({ online: false, name: null })).lines).toEqual(["WAITING FOR", "YOUR APP"]);
-    expect(fits(connectPager({ online: true, name: "Maya's Shop" })).lines).toEqual(["MAYAS-SHOP", "IS ONLINE"]);
+    expect(fits(connectPager({ online: true, name: "Maya's Shop" })).lines).toEqual(["MAYA'S-SHOP", "IS ONLINE"]);
     expect(fits(connectPager({ online: true, name: LONG })).lines).toEqual(["YOUR APP", "IS ONLINE"]);
   });
 });

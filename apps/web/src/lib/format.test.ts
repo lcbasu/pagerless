@@ -21,7 +21,7 @@ describe("format", () => {
   });
 
   it("LCD text is upper-case ASCII the pager font can show", () => {
-    expect(lcdSlug("Maya's Shop")).toBe("MAYAS-SHOP");
+    expect(lcdSlug("Maya’s Shop")).toBe("MAYA'S-SHOP");
     expect(lcdText("Café “déjà vu” ✓ [YES]")).toBe("CAFE DEJA VU  [YES]");
     expect(lcdDuration(9_000)).toBe("9 SEC");
     expect(lcdDuration(6 * 60_000)).toBe("6 MIN");
