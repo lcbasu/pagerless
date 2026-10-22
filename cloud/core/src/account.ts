@@ -1,29 +1,36 @@
 import { DurableObject } from "cloudflare:workers";
 import { createDecide } from "@pagerless/decide";
 import {
+  type AccountAlertsApi,
   type AccountApi,
   type AccountConnectionsApi,
   AccountError,
   type AccountPasskeysApi,
+  type AccountProblemsApi,
   type AccountSecretsApi,
+  type AccountStatusApi,
   type Action,
   ActionKind,
   ActionNotReportable,
   ActionResult,
   type ActionState,
   type AgentLoopApi,
+  AlertSettings,
   type ApprovalChallenge,
   type ApprovalProof,
   type AskHumanInput,
   type AuditEntry,
   Channel,
+  ChannelKind,
   type DecideInput,
   type Decider,
   type Decision,
+  type DeliveryRecord,
   type DiagnoseInput,
   Diagnosis,
   evaluatePolicy,
   type FloorKind,
+  type HeartbeatStatus,
   type Helper,
   HostConnection,
   type HumanAnswer,
@@ -36,6 +43,7 @@ import {
   PolicyRule,
   PRESETS,
   type Problem,
+  type ProblemDetail,
   type ProblemRate,
   type ProblemSignal,
   type ProblemState,
@@ -43,6 +51,7 @@ import {
   QuestionClosed,
   QueueMessage,
   SECRET_REF_RE,
+  type TimelineItem,
   Timing,
   type WeekStats,
   WorkflowIds,
@@ -94,6 +103,21 @@ import {
   silentKey,
   windowCount,
 } from "./signals.js";
+import {
+  actionStateText,
+  clip,
+  DEFAULT_ALERT_SETTINGS,
+  decidedText,
+  deliveryText,
+  groupedMilestone,
+  groupedText,
+  HOT_ACTION_STATES,
+  proposedText,
+  TIMELINE_DEFAULT_LIMIT,
+  TIMELINE_MAX_LIMIT,
+  wholeDays,
+  withFloors,
+} from "./timeline.js";
 
 const DAY_MS = 86_400_000;
 /** Kinds whose approval needs a passkey (Face ID / fingerprint); a plain tap is not enough. */
@@ -147,7 +171,15 @@ function errText(err: unknown): string {
  */
 export class AccountDO
   extends DurableObject<Env>
-  implements AccountApi, AgentLoopApi, AccountPasskeysApi, AccountSecretsApi, AccountConnectionsApi
+  implements
+    AccountApi,
+    AgentLoopApi,
+    AccountPasskeysApi,
+    AccountSecretsApi,
+    AccountConnectionsApi,
+    AccountProblemsApi,
+    AccountAlertsApi,
+    AccountStatusApi
 {
   private readonly sql: SqlStorage;
   /** Injectable for tests: clock, randomness, AI and workflow starter. Null AI = built on first use. */
@@ -213,6 +245,42 @@ export class AccountDO
     return { timeZone };
   }
 
+  async getAlertSettings(): Promise<AlertSettings> {
+    const raw = this.meta("alert_settings");
+    if (!raw) return { ...DEFAULT_ALERT_SETTINGS, wakeFor: [...DEFAULT_ALERT_SETTINGS.wakeFor] };
+    const parsed = AlertSettings.safeParse(JSON.parse(raw));
+    // A stored value that no longer parses must not silence alerts: fall back to the defaults, loudly.
+    if (!parsed.success) {
+      console.error(JSON.stringify({ msg: "stored alert settings are invalid; using defaults" }));
+      return { ...DEFAULT_ALERT_SETTINGS, wakeFor: [...DEFAULT_ALERT_SETTINGS.wakeFor] };
+    }
+    return parsed.data;
+  }
+
+  /** Saves quiet hours, the wake-for list (floor signals always stay in it) and the morning summary. */
+  async setAlertSettings(s: AlertSettings, personId: string): Promise<AlertSettings> {
+    const parsed = AlertSettings.safeParse(s);
+    if (!parsed.success) throw new AccountError("invalid_input", "alert settings do not match the schema");
+    const tz = parsed.data.quietHours?.tz;
+    if (tz !== undefined) {
+      try {
+        new Intl.DateTimeFormat("en-US", { timeZone: tz });
+      } catch {
+        throw new AccountError("invalid_input", `unknown time zone ${tz.slice(0, 60)}`);
+      }
+    }
+    const next: AlertSettings = { ...parsed.data, wakeFor: withFloors(parsed.data.wakeFor) };
+    this.tx(() => {
+      this.setMeta("alert_settings", JSON.stringify(next));
+      this.audit_(personId, "settings.alerts", {
+        quietHours: next.quietHours,
+        wakeFor: next.wakeFor,
+        morningSummary: next.morningSummary,
+      });
+    });
+    return next;
+  }
+
   private rows<T extends Record<string, SqlStorageValue>>(query: string, ...args: SqlStorageValue[]): T[] {
     return this.sql.exec<T>(query, ...args).toArray();
   }
@@ -227,6 +295,36 @@ export class AccountDO
 
   private audit_(actor: string, kind: string, data: Record<string, unknown>): AuditEntry {
     return appendAudit(this.sql, this.now(), actor, kind, data);
+  }
+
+  /**
+   * Appends a plain-words timeline entry for a problem. Call inside the transaction that makes the
+   * change. With `dedupe`, a second entry with the same key is ignored (retried reports).
+   */
+  private event_(
+    problemId: string,
+    kind: string,
+    text: string,
+    opts: { hot?: boolean; at?: number; dedupe?: string } = {},
+  ): void {
+    this.sql.exec(
+      "INSERT OR IGNORE INTO problem_events (problem_id, at, kind, text, hot, dedupe) VALUES (?, ?, ?, ?, ?, ?)",
+      problemId,
+      opts.at ?? this.now(),
+      kind.slice(0, 40),
+      clip(scrub(text, 2000)),
+      opts.hot ? 1 : 0,
+      opts.dedupe ?? null,
+    );
+  }
+
+  /** A person's display name for the timeline; agents, the helper and the system get plain labels. */
+  private nameOf(actor: string): string {
+    if (actor.startsWith("agent:")) return "Your agent";
+    if (actor === "helper") return "The helper";
+    if (actor === "system" || actor === "flow" || actor === "decider") return "Pagerless";
+    const row = this.first<{ json: string }>("SELECT json FROM people WHERE id = ?", actor);
+    return row ? (JSON.parse(row.json) as Person).name : "Someone";
   }
 
   private meta(k: string): string | null {
@@ -457,11 +555,12 @@ export class AccountDO
     const dropped = Number(e.tags?.dropped ?? 0);
     const droppedN = Number.isFinite(dropped) && dropped > 0 ? Math.floor(dropped) : 0;
     this.sql.exec(
-      `INSERT INTO heartbeats (project_id, service, env, last_at, streak, armed, dropped_total, last_dropped_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO heartbeats (project_id, service, env, last_at, streak, armed, dropped_total, last_dropped_at, first_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(project_id, service, env) DO UPDATE SET last_at = excluded.last_at, streak = excluded.streak,
          armed = excluded.armed, dropped_total = dropped_total + excluded.dropped_total,
-         last_dropped_at = COALESCE(excluded.last_dropped_at, last_dropped_at)`,
+         last_dropped_at = COALESCE(excluded.last_dropped_at, last_dropped_at),
+         first_at = MIN(COALESCE(first_at, excluded.first_at), excluded.first_at)`,
       projectId,
       e.service,
       e.env,
@@ -470,30 +569,52 @@ export class AccountDO
       next.armed ? 1 : 0,
       droppedN,
       droppedN > 0 ? at : null,
+      at,
     );
     const silent = this.openProblemByKey(silentKey(projectId, e.service, e.env));
     if (silent) this.resolveRow(silent, "system", "Heartbeats are back.");
   }
 
-  /** Heartbeat health per service: cadence, whether app_silent is armed, and events the SDK dropped. */
-  async heartbeatStatus(): Promise<
-    Array<{ projectId: string; service: string; env: string; lastAt: number; armed: boolean; droppedTotal: number }>
-  > {
+  /**
+   * Heartbeat health per service: cadence, events the SDK dropped, whether it is online now, and how
+   * long it has been up (since the later of its first heartbeat and the end of its last outage).
+   */
+  async heartbeatStatus(): Promise<HeartbeatStatus[]> {
+    const now = this.now();
+    const silentAfter = this.silentAfterMs();
     return this.rows<{
       project_id: string;
       service: string;
       env: string;
       last_at: number;
+      first_at: number | null;
       armed: number;
       dropped_total: number;
-    }>("SELECT * FROM heartbeats ORDER BY project_id, service, env").map((r) => ({
-      projectId: r.project_id,
-      service: r.service,
-      env: r.env,
-      lastAt: r.last_at,
-      armed: r.armed === 1,
-      droppedTotal: r.dropped_total,
-    }));
+    }>("SELECT * FROM heartbeats ORDER BY project_id, service, env").map((r) => {
+      const key = silentKey(r.project_id, r.service, r.env);
+      const down = this.openProblemByKey(key) !== null;
+      // problems_by_key(key, resolved_at): one index seek per service.
+      const lastOutageEnd =
+        this.first<{ t: number | null }>(
+          "SELECT MAX(resolved_at) AS t FROM problems WHERE key = ? AND state = 'resolved'",
+          key,
+        )?.t ?? null;
+      const firstAt = r.first_at ?? r.last_at;
+      const online = !down && now - r.last_at <= silentAfter;
+      const upSince = online ? Math.max(firstAt, lastOutageEnd ?? 0) : null;
+      return {
+        projectId: r.project_id,
+        service: r.service,
+        env: r.env,
+        lastAt: r.last_at,
+        firstAt,
+        armed: r.armed === 1,
+        droppedTotal: r.dropped_total,
+        online,
+        upSince,
+        upDays: upSince === null ? null : wholeDays(upSince, now),
+      };
+    });
   }
 
   private touchProject(projectId: string, at: number): void {
@@ -667,6 +788,7 @@ export class AccountDO
         decidedBy: decision.decidedBy,
         floor: decision.floor,
       });
+      this.event_(id, "opened", `Problem opened: ${title}`, { hot: decision.level === "wake", at });
       if (decision.decidedBy === "floor" || opts.severity) {
         if (decision.level !== "log") {
           this.enqueueEscalate(id);
@@ -689,6 +811,7 @@ export class AccountDO
         };
         this.sql.exec("UPDATE problems SET decision = ? WHERE id = ?", JSON.stringify(decision), row.id);
         this.audit_("system", "problem.floor", { problemId: row.id, floor: opts.floor, from: d.level });
+        this.event_(row.id, "floor", `${FLOOR_TITLES[opts.floor]}: this always wakes someone`, { hot: true });
         this.enqueueEscalate(row.id);
         this.enqueueDiagnose(row.id);
       }
@@ -699,6 +822,8 @@ export class AccountDO
       at,
       row.id,
     );
+    const grouped = groupedMilestone(row.event_count, row.event_count + n);
+    if (grouped !== null) this.event_(row.id, "grouped", groupedText(grouped), { at });
     const minute = Math.floor(at / 60_000) * 60_000;
     this.sql.exec(
       `INSERT INTO problem_minutes (problem_id, minute, count) VALUES (?, ?, ?)
@@ -824,6 +949,7 @@ export class AccountDO
         confidence: decision.confidence,
         ...(failed ? { error: failed } : {}),
       });
+      this.event_(problemId, "decided", decidedText(decision));
       if (decision.level !== "log" && row.state !== "resolved") {
         this.enqueueEscalate(problemId);
         this.enqueueDiagnose(problemId);
@@ -875,6 +1001,7 @@ export class AccountDO
       confidence: d.confidence,
       plan: d.plan.map((s) => s.kind),
     });
+    this.event_(problemId, "diagnosis", `Likely cause: ${d.what}`);
     // Each host fix the helper suggests becomes an action; policy decides alone / ask / never.
     for (const p of proposals) {
       const dup = this.first<{ id: string }>(
@@ -1202,18 +1329,123 @@ export class AccountDO
     return this.tx(() => {
       const row = this.problemRow(problemId);
       if (row.state === "resolved") throw new AccountError("invalid_state", "problem is already resolved");
-      if (row.acked_at !== null) return toProblem(row);
-      const state = row.state === "open" ? "acked" : row.state;
-      this.sql.exec(
-        "UPDATE problems SET state = ?, acked_at = ?, acked_by = ?, first_human_at = COALESCE(first_human_at, ?) WHERE id = ?",
-        state,
-        this.now(),
-        personId,
-        this.now(),
+      this.ackInTx(row, personId, `${this.nameOf(personId)} is on it`, {});
+      return toProblem(this.problemRow(problemId));
+    });
+  }
+
+  /** Marks the problem as the person's. No-op when already acked. Call inside a transaction. */
+  private ackInTx(row: ProblemRow, personId: string, text: string, extra: Record<string, unknown>): void {
+    if (row.acked_at !== null) return;
+    const now = this.now();
+    const state = row.state === "open" ? "acked" : row.state;
+    this.sql.exec(
+      "UPDATE problems SET state = ?, acked_at = ?, acked_by = ?, first_human_at = COALESCE(first_human_at, ?) WHERE id = ?",
+      state,
+      now,
+      personId,
+      now,
+      row.id,
+    );
+    this.audit_(personId, "problem.acked", { problemId: row.id, ...extra });
+    this.event_(row.id, "acked", text);
+  }
+
+  /**
+   * "I'll handle it": every fix still waiting for a yes is turned down and the problem becomes the
+   * person's, in one transaction. Audit entries carry `via: "handle"` and a closing `problem.handled`.
+   */
+  async handleProblem(problemId: string, personId: string): Promise<{ problem: Problem; actions: Action[] }> {
+    return this.tx(() => {
+      const row = this.problemRow(problemId);
+      if (row.state === "resolved") throw new AccountError("invalid_state", "problem is already resolved");
+      const pending = this.rows<ActionRow>(
+        `SELECT * FROM actions WHERE problem_id = ? AND state IN ('proposed', 'awaiting_approval')
+         ORDER BY created_at, id`,
         problemId,
       );
-      this.audit_(personId, "problem.acked", { problemId });
-      return toProblem(this.problemRow(problemId));
+      const name = this.nameOf(personId);
+      for (const a of pending) this.rejectInTx(a, personId, name, { via: "handle" });
+      this.ackInTx(row, personId, `${name} will handle it`, { via: "handle" });
+      this.audit_(personId, "problem.handled", { problemId, rejected: pending.map((a) => a.id) });
+      return {
+        problem: toProblem(this.problemRow(problemId)),
+        actions: pending.map((a) => toAction(this.actionRow(a.id))),
+      };
+    });
+  }
+
+  async listActions(problemId: string): Promise<Action[]> {
+    return this.rows<ActionRow>("SELECT * FROM actions WHERE problem_id = ? ORDER BY created_at, id", problemId).map(
+      toAction,
+    );
+  }
+
+  async problemTimeline(problemId: string, limit = TIMELINE_DEFAULT_LIMIT): Promise<TimelineItem[]> {
+    const n = Math.min(TIMELINE_MAX_LIMIT, Math.max(1, Math.floor(Number(limit) || TIMELINE_DEFAULT_LIMIT)));
+    return this.rows<{ at: number; text: string; hot: number }>(
+      "SELECT at, text, hot FROM problem_events WHERE problem_id = ? ORDER BY id DESC LIMIT ?",
+      problemId,
+      n,
+    )
+      .reverse()
+      .map((r) => ({ at: r.at, text: r.text, hot: r.hot === 1 }));
+  }
+
+  async problemDetail(problemId: string, timelineLimit?: number): Promise<ProblemDetail | null> {
+    const row = this.first<ProblemRow>("SELECT * FROM problems WHERE id = ?", problemId);
+    if (!row) return null;
+    return {
+      problem: toProblem(row),
+      actions: await this.listActions(problemId),
+      timeline: await this.problemTimeline(problemId, timelineLimit),
+      pagedAt: row.paged_at,
+    };
+  }
+
+  /**
+   * Escalate reports every send. The first ok delivery sets pagedAt (the start of "human time" in the
+   * weekly report). Idempotent per `key`, so a retried workflow step records once.
+   */
+  async recordDelivery(problemId: string, d: DeliveryRecord): Promise<void> {
+    const kind = ChannelKind.safeParse(d?.channelKind);
+    if (
+      !kind.success ||
+      typeof d.personId !== "string" ||
+      typeof d.ok !== "boolean" ||
+      !Number.isInteger(d.at) ||
+      (d.key !== undefined && (typeof d.key !== "string" || d.key.length > 300))
+    ) {
+      throw new AccountError("invalid_input", "delivery must be { personId, channelKind, ok, at, key? }");
+    }
+    this.tx(() => {
+      this.problemRow(problemId);
+      const dedupe = d.key === undefined ? null : `dlv:${d.key}`;
+      if (dedupe && this.first("SELECT 1 AS x FROM problem_events WHERE dedupe = ?", dedupe)) return;
+      if (d.ok) {
+        this.sql.exec(
+          "UPDATE problems SET paged_at = CASE WHEN paged_at IS NULL OR paged_at > ? THEN ? ELSE paged_at END WHERE id = ?",
+          d.at,
+          d.at,
+          problemId,
+        );
+      }
+      this.audit_("flow", "delivery.recorded", {
+        problemId,
+        personId: d.personId.slice(0, 64),
+        channelKind: kind.data,
+        ok: d.ok,
+      });
+      this.event_(
+        problemId,
+        d.ok ? (kind.data === "call" ? "called" : "paged") : "unreached",
+        deliveryText(this.nameOf(d.personId), kind.data, d.ok),
+        {
+          hot: true,
+          at: d.at,
+          ...(dedupe ? { dedupe } : {}),
+        },
+      );
     });
   }
 
@@ -1234,6 +1466,7 @@ export class AccountDO
       row.id,
     );
     this.audit_(actor, "problem.resolved", { problemId: row.id });
+    this.event_(row.id, "resolved", summary.trim() ? `Resolved: ${summary}` : "Resolved");
   }
 
   async reopen(problemId: string, actor: string, reason: string): Promise<Problem> {
@@ -1251,6 +1484,7 @@ export class AccountDO
         problemId,
       );
       this.audit_(actor, "problem.reopened", { problemId, reason: scrub(reason, 300) });
+      this.event_(problemId, "reopened", `Reopened: ${reason}`, { hot: true });
       return toProblem(this.problemRow(problemId));
     });
   }
@@ -1283,7 +1517,9 @@ export class AccountDO
       const firstHuman = p.first_human_at;
       if (firstHuman !== null) {
         neededYou++;
-        humanSeconds += Math.max(0, Math.round((firstHuman - p.opened_at) / 1000));
+        // Human time starts when someone was first paged. Nobody paged (they found it themselves):
+        // no alert-to-answer time to count.
+        if (p.paged_at !== null) humanSeconds += Math.max(0, Math.round((firstHuman - p.paged_at) / 1000));
       } else if (p.state === "resolved" && actions.some((a) => a.state === "done")) {
         fixedByHelper++;
       }
@@ -1346,6 +1582,7 @@ export class AccountDO
         reason: verdict.reason,
         state,
       });
+      this.event_(input.problemId, "proposed", proposedText(input.title.slice(0, 200), state));
       if (state === "approved") this.enqueueFix(id, input.problemId);
       return toAction(this.actionRow(id));
     }
@@ -1475,6 +1712,8 @@ export class AccountDO
         method: proof.method,
         ...(credentialId ? { credentialId: credentialId.slice(0, 64) } : {}),
       });
+      const how = proof.method === "passkey" ? "with Face ID or fingerprint" : "with a tap";
+      this.event_(current.problem_id, "approved", `Approved by ${this.nameOf(personId)} ${how}: ${current.title}`);
       this.enqueueFix(actionId, current.problem_id);
       return toAction(this.actionRow(actionId));
     });
@@ -1512,12 +1751,17 @@ export class AccountDO
       if (!ACTION_TRANSITIONS[row.state].includes("rejected")) {
         throw new AccountError("invalid_state", `action is ${row.state}; it can no longer be rejected`);
       }
-      const now = this.now();
-      this.sql.exec("UPDATE actions SET state = 'rejected', updated_at = ? WHERE id = ?", now, actionId);
-      this.sql.exec("UPDATE approvals SET used_at = ? WHERE action_id = ? AND used_at IS NULL", now, actionId);
-      this.audit_(personId, "action.rejected", { actionId, problemId: row.problem_id });
+      this.rejectInTx(row, personId, this.nameOf(personId), {});
       return toAction(this.actionRow(actionId));
     });
+  }
+
+  private rejectInTx(row: ActionRow, personId: string, name: string, extra: Record<string, unknown>): void {
+    const now = this.now();
+    this.sql.exec("UPDATE actions SET state = 'rejected', updated_at = ? WHERE id = ?", now, row.id);
+    this.sql.exec("UPDATE approvals SET used_at = ? WHERE action_id = ? AND used_at IS NULL", now, row.id);
+    this.audit_(personId, "action.rejected", { actionId: row.id, problemId: row.problem_id, ...extra });
+    this.event_(row.problem_id, "rejected", `${name} turned down: ${row.title}`);
   }
 
   async setActionState(actionId: string, state: Action["state"], result?: Action["result"]): Promise<Action> {
@@ -1549,6 +1793,8 @@ export class AccountDO
         to: state,
         ...(cleanResult ? { ok: cleanResult.ok } : {}),
       });
+      const text = actionStateText(state, row.title);
+      if (text) this.event_(row.problem_id, `action.${state}`, text, { hot: HOT_ACTION_STATES.has(state) });
       return toAction(this.actionRow(actionId));
     });
   }
@@ -1733,6 +1979,7 @@ export class AccountDO
         now + QUESTION_TTL_MS,
       );
       this.audit_(input.actor, "question.asked", { questionId: id, problemId: input.problemId, question: text });
+      this.event_(input.problemId, "question", `${this.nameOf(input.actor)} asked: ${text}`);
       this.enqueue("question", id, null, { problemId: input.problemId });
       return toQuestion(this.first<QuestionRow>("SELECT * FROM questions WHERE id = ?", id) as QuestionRow);
     });
@@ -1761,6 +2008,7 @@ export class AccountDO
         questionId,
       );
       this.audit_(personId, "question.answered", { questionId, problemId: row.problem_id, answer });
+      this.event_(row.problem_id, "answer", `${this.nameOf(personId)} answered ${answer}: ${row.question}`);
       return toQuestion(this.first<QuestionRow>("SELECT * FROM questions WHERE id = ?", questionId) as QuestionRow);
     });
   }
@@ -1783,6 +2031,9 @@ export class AccountDO
         actionId,
       );
       this.audit_(actor, "action.reported", { actionId, problemId: a.problemId, ok: clean.ok, state });
+      const text = actionStateText(state, a.title);
+      if (text)
+        this.event_(a.problemId, `action.${state}`, `${this.nameOf(actor)} reports: ${text}`, { hot: !clean.ok });
       const p = this.problemRow(a.problemId);
       if (parsed.data.ok) {
         // Fix in verify-only mode: it just watches the error rate, then resolves or escalates.
@@ -1792,6 +2043,7 @@ export class AccountDO
         if (p.state !== "open") {
           this.sql.exec("UPDATE problems SET state = 'open', acked_at = NULL, acked_by = NULL WHERE id = ?", p.id);
           this.audit_(actor, "problem.reopened", { problemId: p.id, reason: "the agent's fix failed" });
+          this.event_(p.id, "reopened", "Reopened: the agent's fix didn't work", { hot: true });
         }
         this.enqueue("escalate", p.id, WorkflowIds.escalateAfterFix(p.id, actionId), { problemId: p.id });
       }

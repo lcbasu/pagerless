@@ -217,6 +217,26 @@ CREATE TABLE connections (
 );
 CREATE INDEX connections_by_project ON connections(project_id, created_at);
 `,
+  // 4: per-problem timeline written at the source, first-page time, outage history, first heartbeat
+  `
+CREATE TABLE problem_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  problem_id TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  text TEXT NOT NULL,
+  hot INTEGER NOT NULL DEFAULT 0,
+  dedupe TEXT
+);
+CREATE INDEX problem_events_by_problem ON problem_events(problem_id, id);
+CREATE UNIQUE INDEX problem_events_dedupe ON problem_events(dedupe) WHERE dedupe IS NOT NULL;
+ALTER TABLE problems ADD COLUMN paged_at INTEGER;
+CREATE INDEX problems_by_key ON problems(key, resolved_at);
+ALTER TABLE heartbeats ADD COLUMN first_at INTEGER;
+UPDATE heartbeats SET first_at = COALESCE((SELECT p.created_at FROM projects p WHERE p.id = heartbeats.project_id), last_at);
+INSERT INTO problem_events (problem_id, at, kind, text, hot) SELECT id, opened_at, 'opened', substr('Problem opened: ' || title, 1, 300), 0 FROM problems;
+INSERT INTO problem_events (problem_id, at, kind, text, hot) SELECT id, resolved_at, 'resolved', 'Resolved', 0 FROM problems WHERE resolved_at IS NOT NULL;
+`,
 ];
 
 /** Runs pending migrations. Must be called inside blockConcurrencyWhile. */

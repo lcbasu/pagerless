@@ -312,6 +312,9 @@ describe("ack, resolve, reopen, stats", () => {
       acc,
       async (o) => {
         const pid = await setup(o, acc);
+        // Human time runs from the first successful page, not from when the problem opened.
+        await o.recordDelivery(pid, { personId: "per_maya", channelKind: "push_ios", ok: false, at: T0 + 10_000 });
+        await o.recordDelivery(pid, { personId: "per_maya", channelKind: "push_ios", ok: true, at: T0 + 30_000 });
         clock.t = T0 + 90_000;
         await o.ack(pid, "per_maya");
         await o.resolve(pid, "per_maya", "Undid the update");
@@ -321,6 +324,22 @@ describe("ack, resolve, reopen, stats", () => {
       },
       { clock },
     );
-    expect(stats).toMatchObject({ problems: 1, neededYou: 1, humanSeconds: 90 });
+    expect(stats).toMatchObject({ problems: 1, neededYou: 1, humanSeconds: 60 });
+  });
+
+  it("a human who acts without being paged counts as needed, with no alert-to-answer time", async () => {
+    const acc = uid("acc");
+    const clock = { t: T0 };
+    const stats = await inDO(
+      acc,
+      async (o) => {
+        const pid = await setup(o, acc);
+        clock.t = T0 + 3_600_000;
+        await o.ack(pid, "per_maya");
+        return o.weekStats(T0 - 1000, T0 + 7 * 86_400_000);
+      },
+      { clock },
+    );
+    expect(stats).toMatchObject({ neededYou: 1, humanSeconds: 0 });
   });
 });

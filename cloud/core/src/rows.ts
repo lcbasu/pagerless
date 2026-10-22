@@ -18,6 +18,8 @@ export type ProblemRow = {
   resolved_at: number | null;
   summary: string | null;
   first_human_at: number | null;
+  /** First successful delivery to a person (recordDelivery). */
+  paged_at: number | null;
 };
 
 export function toProblem(r: ProblemRow): Problem {
