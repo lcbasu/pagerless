@@ -122,7 +122,7 @@ export async function connect(args: ConnectArgs, deps: ConnectDeps): Promise<num
     }
 
     const d = detect(deps.repo, deps.repoName);
-    if (d.units.length === 0 && d.alarms.length === 0 && d.jobs.length === 0) {
+    if (d.units.length === 0 && d.alarms.length === 0 && d.jobs.length === 0 && d.tools.length === 0) {
       say("Didn't find a service here (Node, Go, Cloudflare, Python or Terraform for AWS).");
       say(
         "Run this from the root of your repo, or add Pagerless by hand: npm i pagerless, then import 'pagerless/auto'.",
@@ -135,6 +135,7 @@ export async function connect(args: ConnectArgs, deps: ConnectDeps): Promise<num
       projectName: project?.name ?? args.project ?? deps.repoName,
       hasVercel,
       install: args.install,
+      toolsPage: `${api.base}/apps${project ? `/${encodeURIComponent(project.id)}/tools` : ""}`,
     });
     say(renderPlan(plan, s));
     const diff = renderDiff(plan, s);

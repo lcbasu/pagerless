@@ -492,6 +492,10 @@ export const Ingest = {
   otlpTracesPath: "/v1/otlp/v1/traces",
   /** AWS SNS HTTPS subscription (CloudWatch alarms, EventBridge). Key via basic auth or ?key=. */
   awsSnsPath: "/v1/aws/sns",
+  /** Alert webhooks from other tools: POST `${hooksPath}/<HookSource>/<key>` (see hooks.ts). */
+  hooksPath: "/v1/hooks",
+  /** OTLP/HTTP metrics (JSON or protobuf): delta HTTP server histograms become request counts. */
+  otlpMetricsPath: "/v1/otlp/v1/metrics",
   /** Local dev: ingest runs inside the api dev session on :8787 under /ingest. */
   localEventsUrl: "http://localhost:8787/ingest/v1/events",
 } as const;

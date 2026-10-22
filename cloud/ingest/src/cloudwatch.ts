@@ -59,12 +59,17 @@ function globToRegExp(glob: string): RegExp {
 const matchesAny = (name: string, patterns: string[] | undefined): boolean =>
   (patterns ?? []).some((p) => globToRegExp(p).test(name));
 
-/** Loudest matching name rule, else the topic's level. */
-export function levelFor(name: string, rules: AwsRules): Level {
+/** Loudest name rule that matches, if any. */
+export function ruleLevel(name: string, rules: AwsRules): Level | undefined {
   if (matchesAny(name, rules.wake)) return "wake";
   if (matchesAny(name, rules.tell)) return "tell";
   if (matchesAny(name, rules.log)) return "log";
-  return rules.level;
+  return undefined;
+}
+
+/** Loudest matching name rule, else the topic's level. */
+export function levelFor(name: string, rules: AwsRules): Level {
+  return ruleLevel(name, rules) ?? rules.level;
 }
 
 // ───────────── AWS message shapes ─────────────

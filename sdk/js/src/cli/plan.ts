@@ -4,6 +4,7 @@ import { alarmCount, type Detection, type Job, type Unit } from "./detect.js";
 import { unifiedDiff } from "./diff.js";
 import { pingLine } from "./jobs.js";
 import { joinPath, type Repo } from "./repo.js";
+import { type Hookup, hookups } from "./tools.js";
 
 /**
  * The plan: what connect will change, where each key goes, which alarms and jobs it found. Built
@@ -35,6 +36,8 @@ export type Plan = {
   /** null = not known yet (dry run without signing in). */
   caps: CliCapabilities | null;
   projectSlug: string;
+  /** How to send each monitoring tool's alerts here. */
+  tools: Hookup[];
 };
 
 export function slug(s: string): string {
@@ -74,7 +77,14 @@ function keyTarget(repo: Repo, d: Detection, u: Unit, projectSlug: string, hasVe
 export function buildPlan(
   repo: Repo,
   d: Detection,
-  o: { caps: CliCapabilities | null; projectName: string; hasVercel: boolean; install: boolean },
+  o: {
+    caps: CliCapabilities | null;
+    projectName: string;
+    hasVercel: boolean;
+    install: boolean;
+    /** The web page listing each tool's URL; default: the product's Apps screen. */
+    toolsPage?: string;
+  },
 ): Plan {
   const projectSlug = slug(o.projectName);
   const change = changes(repo, d, { projectSlug });
@@ -117,7 +127,9 @@ export function buildPlan(
     for (const dir of goDirs)
       installs.push({ cmd: "go", args: ["get", `${GO_MODULE}@latest`], cwd: dir, why: "add the Go package" });
   }
-  return { detection: d, change, keys, alarms, installs, caps: o.caps, projectSlug };
+  const ingestBase = (o.caps?.eventsUrl ?? `${DEFAULT_EVENTS}/v1/events`).replace(/\/v1\/events$/, "");
+  const tools = hookups(d.tools, { ingestBase, toolsPage: o.toolsPage ?? "https://app.pagerless.dev/apps" });
+  return { detection: d, change, keys, alarms, installs, caps: o.caps, projectSlug, tools };
 }
 
 function goModDir(repo: Repo, dir: string): string {
@@ -279,6 +291,16 @@ export function renderPlan(p: Plan, s: Style): string {
     }
     for (const [k, j] of kinds)
       out.push(`    ${pad(`${k}:`, 15)}${s.dim(pingLine({ ...j, name: "<job>" }, base).replace("job", "job"))}`);
+  }
+  if (p.tools.length > 0) {
+    out.push("");
+    out.push(s.bold("Other monitoring tools"));
+    out.push("  → their alerts open and close problems here. Connect changes nothing in them; do this once:");
+    for (const t of p.tools) {
+      out.push(`  ${t.title}`);
+      for (const step of t.steps) out.push(`    ${step}`);
+      if (t.snippet) for (const line of t.snippet.split("\n")) out.push(s.dim(`      ${line}`));
+    }
   }
   out.push("");
   out.push(s.bold("Undo access"));

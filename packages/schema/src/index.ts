@@ -3,6 +3,7 @@ export * from "./checkin.js";
 export * from "./cli.js";
 export * from "./contracts.js";
 export * from "./cron.js";
+export * from "./hooks.js";
 export * from "./keys.js";
 export * from "./policy.js";
 export * from "./views.js";

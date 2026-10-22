@@ -201,6 +201,30 @@ export function createMockServer(opts: MockOptions = {}) {
     ["GET", "/v1/projects", () => json({ projects: state.projects })],
     ["POST", "/v1/setup/connect", () => json({ project: state.projects[0] ?? null, key: state.ingestKey })],
     [
+      "POST",
+      "/v1/projects/:id/keys",
+      ({ params }) => {
+        if (state.me.person.role !== "owner") return fail(403, "forbidden", "Only the owner can make keys.");
+        if (!state.projects.some((p) => p.id === params.id))
+          return fail(404, "not_found", "We couldn't find this app.");
+        return json(
+          { key: state.ingestKey, id: "key_mock_1", projectId: params.id, last4: state.ingestKey.slice(-4) },
+          201,
+        );
+      },
+    ],
+    [
+      "PUT",
+      "/v1/projects/:id/keys/:keyId/hook-secrets/:source",
+      ({ params, body }) => {
+        const secret = (body as { secret?: unknown } | null)?.secret;
+        if (typeof secret !== "string" || secret.trim().length < 8) {
+          return fail(400, "bad_request", "Paste the whole secret from the tool.");
+        }
+        return json({ source: params.source, saved: true, takesEffectWithinS: 60 });
+      },
+    ],
+    [
       "GET",
       "/v1/projects/:id/status",
       ({ params }) => {

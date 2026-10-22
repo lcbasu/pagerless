@@ -7,6 +7,7 @@ import { Landing } from "./pages/Landing";
 import { ProblemPage } from "./pages/Problem";
 import { Rules } from "./pages/Rules";
 import { SetupConnect, SetupHelper, SetupPeople } from "./pages/Setup";
+import { Sources } from "./pages/Sources";
 
 /** Every route, used by the router and by the smoke test. */
 export const ROUTES = [
@@ -66,6 +67,7 @@ export function App() {
         <Route path="/problems" element={<Problems />} />
         <Route path="/problems/:id" element={<ProblemPage />} />
         <Route path="/apps" element={<Apps />} />
+        <Route path="/apps/:id/tools" element={<Sources />} />
         <Route path="/rules" element={<Rules />} />
         <Route path="/people" element={<People />} />
         <Route path="/alerts" element={<Alerts />} />

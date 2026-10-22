@@ -55,6 +55,43 @@ describe("ingest keys", () => {
     expect(after.revoked).toBe(true);
   });
 
+  it("saves and removes a tool's signing secret on the key's record, never echoing it", async () => {
+    const h = harness();
+    await h.signIn(email());
+    const prj = await project(h);
+    const created = await json<{ key: string; id: string }>(
+      await h.req("POST", `/v1/projects/${prj}/keys`, { json: {} }),
+    );
+    const path = `/v1/projects/${prj}/keys/${created.id}/hook-secrets`;
+    const record = async () =>
+      IngestKeyRecord.parse(JSON.parse((await h.env.KEYS.get(await hashIngestKey(created.key))) ?? "null"));
+
+    const put = await h.req("PUT", `${path}/stripe`, { json: { secret: "whsec_abcdefgh" } });
+    expect(put.status).toBe(200);
+    const body = await put.text();
+    expect(body).not.toContain("whsec_abcdefgh");
+    expect(JSON.parse(body)).toMatchObject({ source: "stripe", saved: true });
+    await h.req("PUT", `${path}/sentry`, { json: { secret: "sentry-secret-1" } });
+    expect((await record()).hookSecrets).toEqual({ stripe: "whsec_abcdefgh", sentry: "sentry-secret-1" });
+
+    expect((await h.req("DELETE", `${path}/stripe`)).status).toBe(200);
+    expect((await record()).hookSecrets).toEqual({ sentry: "sentry-secret-1" });
+    await h.req("DELETE", `${path}/sentry`);
+    expect((await record()).hookSecrets).toBeUndefined();
+
+    expect((await h.req("PUT", `${path}/nagios`, { json: { secret: "12345678" } })).status).toBe(404);
+    expect((await h.req("PUT", `${path}/stripe`, { json: { secret: "short" } })).status).toBe(400);
+    expect(
+      (
+        await h.req("PUT", `/v1/projects/prj_other/keys/${created.id}/hook-secrets/stripe`, {
+          json: { secret: "12345678" },
+        })
+      ).status,
+    ).toBe(404);
+    await h.req("DELETE", `/v1/projects/${prj}/keys/${created.id}`);
+    expect((await h.req("PUT", `${path}/stripe`, { json: { secret: "whsec_abcdefgh" } })).status).toBe(409);
+  });
+
   it("is owner-only and checks the project belongs to the account", async () => {
     const h = harness();
     await h.signIn(email());

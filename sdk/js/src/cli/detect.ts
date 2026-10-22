@@ -1,5 +1,6 @@
 import { baseName, dirOf, filesIn, filesUnder, joinPath, type Repo } from "./repo.js";
 import { exprAttr, multiplicity, refs, strAttr, type TfResource, tfBlocks } from "./terraform.js";
+import { detectTools, type ToolFinding } from "./tools.js";
 
 /**
  * What `connect` finds in a repo. Every function here is pure over a Repo, so a fixture repo on disk
@@ -62,6 +63,8 @@ export type Detection = {
   packageManager: "pnpm" | "yarn" | "npm" | "bun" | null;
   /** Programs found but not deployed anywhere we can see (one-off tools, backfills, seeds): left alone. */
   skipped: string[];
+  /** Other monitoring tools set up here (Alertmanager, Grafana, Datadog, Sentry). */
+  tools: ToolFinding[];
 };
 
 // ------------------------------------------------------------------ helpers
@@ -655,6 +658,7 @@ export function detect(repo: Repo, repoName: string): Detection {
     tfDir: a.tfDir,
     awsRegion: a.region,
     skipped: skipped.sort(),
+    tools: detectTools(repo),
     packageManager: lock("pnpm-lock.yaml")
       ? "pnpm"
       : lock("yarn.lock")
