@@ -259,6 +259,30 @@ CREATE TABLE IF NOT EXISTS traffic (
 );
 CREATE INDEX IF NOT EXISTS traffic_by_sec ON traffic(sec);
 `,
+  // 7: scheduled-job check-ins. due_at is the next expected run; alert_at (due + grace) is when a miss
+  // is called. Both null while unscheduled or paused. edited = 1 once a person changed it in the app.
+  `
+CREATE TABLE IF NOT EXISTS checkins (
+  project_id TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  name TEXT NOT NULL,
+  every_s INTEGER,
+  cron TEXT,
+  tz TEXT,
+  grace_s INTEGER,
+  level TEXT NOT NULL,
+  edited INTEGER NOT NULL DEFAULT 0,
+  paused INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  last_at INTEGER,
+  last_status TEXT,
+  last_duration_ms INTEGER,
+  due_at INTEGER,
+  alert_at INTEGER,
+  PRIMARY KEY (project_id, slug)
+);
+CREATE INDEX IF NOT EXISTS checkins_by_alert ON checkins(alert_at);
+`,
 ];
 
 /** Runs pending migrations. Must be called inside blockConcurrencyWhile. */
