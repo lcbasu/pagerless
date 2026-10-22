@@ -1,46 +1,14 @@
-import type { DeliveryRequest } from "@pagerless/schema";
+import { type DeliveryRequest, signWebhook, WEBHOOK_SIGNATURE_HEADER } from "@pagerless/schema";
 import type { Adapter, AdapterContext, HttpRequest, SendOk } from "../adapter.js";
 import { checkUrl, DeliveryError, execute, isRetryableStatus } from "../adapter.js";
 import { clip, Limits, TEST_PROBLEM_ID } from "../copy.js";
-import { hmacSha256Hex, timingSafeEqual } from "../crypto.js";
 
 /**
- * Signed outbound webhook. Header: `Pagerless-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256>`,
- * where the HMAC key is the channel's signing secret and the message is `${t}.${rawBody}`.
- * Receivers reject signatures older than the tolerance (default 300 s) to stop replays.
+ * Signed outbound webhook in the one Pagerless format (packages/schema/src/webhook.ts):
+ * `Pagerless-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, `${t}.${rawBody}`)>`.
+ * Receivers verify with verifyWebhook from @pagerless/schema (300 s tolerance).
  * Channel config: url, secret (secret ref).
  */
-
-export const SIGNATURE_HEADER = "Pagerless-Signature";
-export const DEFAULT_TOLERANCE_S = 300;
-
-export async function signWebhook(secret: string, body: string, nowMs: number): Promise<string> {
-  const t = Math.floor(nowMs / 1000);
-  return `t=${t},v1=${await hmacSha256Hex(secret, `${t}.${body}`)}`;
-}
-
-export type VerifyResult = { ok: true } | { ok: false; reason: "malformed" | "stale" | "mismatch" };
-
-/** Verifies a Pagerless-Signature header. Exported for receivers (sdk, tests, fake servers). */
-export async function verifyWebhook(
-  secret: string,
-  body: string,
-  header: string,
-  nowMs: number,
-  toleranceS = DEFAULT_TOLERANCE_S,
-): Promise<VerifyResult> {
-  let t: number | null = null;
-  const v1: string[] = [];
-  for (const part of header.split(",")) {
-    const [k, v] = part.split("=", 2).map((s) => s.trim());
-    if (k === "t" && v && /^\d+$/.test(v)) t = Number(v);
-    else if (k === "v1" && v) v1.push(v);
-  }
-  if (t === null || v1.length === 0) return { ok: false, reason: "malformed" };
-  if (Math.abs(Math.floor(nowMs / 1000) - t) > toleranceS) return { ok: false, reason: "stale" };
-  const expected = await hmacSha256Hex(secret, `${t}.${body}`);
-  return v1.some((s) => timingSafeEqual(s, expected)) ? { ok: true } : { ok: false, reason: "mismatch" };
-}
 
 export type WebhookEvent = {
   type: "problem.alert" | "channel.test";
@@ -87,7 +55,7 @@ export async function buildWebhookRequest(
       "user-agent": "Pagerless-Webhook/1",
       "pagerless-event": event.type,
       "pagerless-delivery-id": event.id,
-      [SIGNATURE_HEADER.toLowerCase()]: await signWebhook(secret, body, nowMs),
+      [WEBHOOK_SIGNATURE_HEADER.toLowerCase()]: await signWebhook(secret, body, nowMs),
     },
     body,
   };

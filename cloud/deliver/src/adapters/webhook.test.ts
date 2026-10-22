@@ -1,39 +1,10 @@
+import { verifyWebhook } from "@pagerless/schema";
 import { describe, expect, it } from "vitest";
-import { hmacSha256Hex } from "../crypto.js";
 import { channel, ctxFor, fakeFetch, NOW, request } from "../testkit.js";
-import { signWebhook, verifyWebhook, webhookAdapter } from "./webhook.js";
+import { webhookAdapter } from "./webhook.js";
 
 const SECRET = "whsec_SUPERSECRET";
 const wh = channel("webhook", { url: "https://hooks.example.com/pagerless", secret: "secret:webhook_secret:chn_w" });
-
-describe("webhook signature", () => {
-  it("matches a known HMAC-SHA256 vector", async () => {
-    // RFC 4231 test case 2.
-    expect(await hmacSha256Hex("Jefe", "what do ya want for nothing?")).toBe(
-      "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
-    );
-  });
-
-  it("signs t.body and verifies within tolerance", async () => {
-    const body = '{"a":1}';
-    const header = await signWebhook(SECRET, body, NOW);
-    const t = Math.floor(NOW / 1000);
-    expect(header).toBe(`t=${t},v1=${await hmacSha256Hex(SECRET, `${t}.${body}`)}`);
-    expect(await verifyWebhook(SECRET, body, header, NOW + 299_000)).toEqual({ ok: true });
-    expect(await verifyWebhook(SECRET, body, header, NOW + 301_000)).toEqual({ ok: false, reason: "stale" });
-    expect(await verifyWebhook(SECRET, '{"a":2}', header, NOW)).toEqual({ ok: false, reason: "mismatch" });
-    expect(await verifyWebhook("other", body, header, NOW)).toEqual({ ok: false, reason: "mismatch" });
-    expect(await verifyWebhook(SECRET, body, "garbage", NOW)).toEqual({ ok: false, reason: "malformed" });
-  });
-
-  it("accepts any of several v1 signatures (secret rotation)", async () => {
-    const body = "{}";
-    const good = await signWebhook(SECRET, body, NOW);
-    const v1 = good.split("v1=")[1];
-    const header = `t=${Math.floor(NOW / 1000)},v1=${"0".repeat(64)},v1=${v1}`;
-    expect(await verifyWebhook(SECRET, body, header, NOW)).toEqual({ ok: true });
-  });
-});
 
 describe("webhook send", () => {
   it("posts a signed event the receiver can verify", async () => {
@@ -42,7 +13,7 @@ describe("webhook send", () => {
     expect(out).toEqual({ providerId: "whd_01TESTID" });
     expect(f.calls).toMatchSnapshot();
     const call = f.calls[0];
-    expect(await verifyWebhook(SECRET, call?.body ?? "", call?.headers["pagerless-signature"] ?? "", NOW)).toEqual({
+    expect(await verifyWebhook([SECRET], call?.headers["pagerless-signature"], call?.body ?? "", NOW)).toEqual({
       ok: true,
     });
   });
