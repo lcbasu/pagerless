@@ -1,0 +1,219 @@
+import { hashIngestKey, IdPrefix, type IngestKeyRecord } from "@pagerless/schema";
+import { Hono } from "hono";
+import { z } from "zod";
+import { publicPasskey } from "../auth/passkey.js";
+import { endSession } from "../auth/session.js";
+import { removePasskeyEverywhere } from "../auth/sync.js";
+import {
+  API_TOKEN_PREFIX,
+  type AppEnv,
+  type Ctx,
+  readJson,
+  requireAccount,
+  requireUser,
+  upstream,
+} from "../context.js";
+import { hex, newId, newSecret, sha256Hex } from "../crypto.js";
+import type { Plan } from "../directory.js";
+import { ApiError, notFound } from "../errors.js";
+
+/** Plan limits from the mock's plan screen. Helper allowance size is still open (task 17). */
+export const PLAN_LIMITS: Record<Plan, { people: number | null; apps: number | null }> = {
+  free: { people: 1, apps: 3 },
+  team: { people: null, apps: null },
+};
+
+/** Ingest keys look like the mock: `pl_live_` + 32 hex chars (128 bits). */
+export const INGEST_KEY_PREFIX = "pl_live_";
+/** How long ingest may keep accepting a revoked key (its cache TTL plus KV propagation). */
+export const REVOKE_PROPAGATION_S = 60;
+
+async function planOf(c: Ctx, accountId: string): Promise<Plan> {
+  return (await c.var.deps.directory.getAccount(accountId))?.plan ?? "free";
+}
+
+// ------------------------------------------------------------------ projects ("apps")
+
+export const projects = new Hono<AppEnv>();
+
+projects.get("/", async (c) => {
+  const a = await requireAccount(c);
+  return c.json({ projects: await c.var.deps.directory.listProjects(a.accountId) });
+});
+
+projects.post("/", async (c) => {
+  const a = await requireAccount(c, { ownerOnly: true });
+  const deps = c.var.deps;
+  const body = await readJson(
+    c,
+    z.object({ name: z.string().trim().min(1).max(100), host: z.string().trim().max(40).nullable().default(null) }),
+  );
+  const limit = PLAN_LIMITS[await planOf(c, a.accountId)].apps;
+  const count = (await deps.directory.listProjects(a.accountId)).length;
+  if (limit !== null && count >= limit) {
+    throw new ApiError("plan_limit", `The free plan covers ${limit} apps. Upgrade to add more.`);
+  }
+  const id = newId(IdPrefix.project, deps.now(), deps.random);
+  await deps.directory.createProject({ id, accountId: a.accountId, name: body.name, host: body.host, at: deps.now() });
+  return c.json({ project: await deps.directory.getProject(a.accountId, id) }, 201);
+});
+
+projects.patch("/:id", async (c) => {
+  const a = await requireAccount(c, { ownerOnly: true });
+  const patch = await readJson(
+    c,
+    z.object({
+      name: z.string().trim().min(1).max(100).optional(),
+      host: z.string().trim().max(40).nullable().optional(),
+      paused: z.boolean().optional(),
+    }),
+  );
+  const p = await c.var.deps.directory.updateProject(a.accountId, c.req.param("id"), patch, c.var.deps.now());
+  if (!p) throw notFound("We couldn't find this app.");
+  return c.json({ project: p });
+});
+
+// ------------------------------------------------------------------ ingest keys (write-only, per project)
+
+projects.get("/:id/keys", async (c) => {
+  const a = await requireAccount(c, { ownerOnly: true });
+  return c.json({ keys: await c.var.deps.directory.listIngestKeys(a.accountId, c.req.param("id")) });
+});
+
+/** Returns the raw key once. Only sha256(key) is kept: KV for ingest, the directory for listing. */
+projects.post("/:id/keys", async (c) => {
+  const a = await requireAccount(c, { ownerOnly: true });
+  const deps = c.var.deps;
+  const projectId = c.req.param("id");
+  if (!(await deps.directory.getProject(a.accountId, projectId))) throw notFound("We couldn't find this app.");
+  const at = deps.now();
+  const key = `${INGEST_KEY_PREFIX}${hex(deps.random(16))}`;
+  const keyId = newId(IdPrefix.key, at, deps.random);
+  const hash = await hashIngestKey(key);
+  const record: IngestKeyRecord = { accountId: a.accountId, projectId, revoked: false, keyId };
+  // KV first: if it fails nothing was shown to anyone, and no listed key is unusable.
+  await upstream(c, "create the key", () => deps.keys.put(hash, JSON.stringify(record)));
+  await deps.directory.createIngestKey({
+    id: keyId,
+    hash,
+    accountId: a.accountId,
+    projectId,
+    last4: key.slice(-4),
+    createdBy: a.actor,
+    at,
+  });
+  return c.json({ key, id: keyId, projectId, last4: key.slice(-4), createdAt: at }, 201);
+});
+
+projects.delete("/:id/keys/:keyId", async (c) => {
+  const a = await requireAccount(c, { ownerOnly: true });
+  const deps = c.var.deps;
+  const r = await deps.directory.revokeIngestKey(a.accountId, c.req.param("keyId"), deps.now());
+  if (!r || r.projectId !== c.req.param("id")) throw notFound("We couldn't find this key.");
+  const record: IngestKeyRecord = {
+    accountId: a.accountId,
+    projectId: r.projectId,
+    revoked: true,
+    keyId: c.req.param("keyId"),
+  };
+  await upstream(c, "turn off the key", () => deps.keys.put(r.hash, JSON.stringify(record)));
+  return c.json({ revoked: true, stopsWithinS: REVOKE_PROPAGATION_S });
+});
+
+// ------------------------------------------------------------------ API tokens for agents (MCP + REST)
+
+export const tokens = new Hono<AppEnv>();
+
+tokens.get("/", async (c) => {
+  const a = await requireAccount(c, { ownerOnly: true });
+  return c.json({ tokens: await c.var.deps.directory.listApiTokens(a.accountId) });
+});
+
+tokens.post("/", async (c) => {
+  const a = await requireAccount(c, { ownerOnly: true });
+  const deps = c.var.deps;
+  const { name } = await readJson(c, z.object({ name: z.string().trim().min(1).max(60) }));
+  const token = newSecret(API_TOKEN_PREFIX, deps.random);
+  const at = deps.now();
+  const id = newId("tok", at, deps.random);
+  await deps.directory.createApiToken({
+    id,
+    hash: await sha256Hex(token),
+    accountId: a.accountId,
+    name,
+    createdBy: a.actor,
+    at,
+  });
+  return c.json({ token, id, name, createdAt: at }, 201);
+});
+
+tokens.delete("/:id", async (c) => {
+  const a = await requireAccount(c, { ownerOnly: true });
+  const ok = await c.var.deps.directory.revokeApiToken(a.accountId, c.req.param("id"), c.var.deps.now());
+  if (!ok) throw notFound("We couldn't find this token.");
+  return c.json({ revoked: true });
+});
+
+// ------------------------------------------------------------------ plan and weekly report
+
+export const plan = new Hono<AppEnv>();
+
+plan.get("/", async (c) => {
+  const a = await requireAccount(c, { humanOnly: true });
+  const deps = c.var.deps;
+  const p = await planOf(c, a.accountId);
+  const [people, apps] = await Promise.all([
+    upstream(c, "load people", () => deps.account(a.accountId).listPeople()),
+    deps.directory.listProjects(a.accountId),
+  ]);
+  return c.json({
+    plan: p,
+    limits: PLAN_LIMITS[p],
+    usage: { people: people.length, apps: apps.length },
+    // D-8 / task 17: the monthly helper allowance is not decided yet.
+    helperAllowance: { perMonth: null },
+    calls: "Phone calls use your own Twilio account, so we never mark them up.",
+  });
+});
+
+export const report = new Hono<AppEnv>();
+
+const WEEK_MS = 7 * 24 * 3600_000;
+
+report.get("/weekly", async (c) => {
+  const a = await requireAccount(c);
+  const to = c.var.deps.now();
+  const stats = await upstream(c, "load the weekly report", () =>
+    c.var.deps.account(a.accountId).weekStats(to - WEEK_MS, to),
+  );
+  return c.json({ report: stats });
+});
+
+// ------------------------------------------------------------------ me
+
+export const me = new Hono<AppEnv>();
+
+me.get("/", async (c) => {
+  const { user } = requireUser(c);
+  const { directory } = c.var.deps;
+  const [accounts, passkeys] = await Promise.all([directory.listMemberships(user.id), directory.listPasskeys(user.id)]);
+  return c.json({ user, accounts, passkeys: passkeys.map(publicPasskey) });
+});
+
+me.delete("/passkeys/:id", async (c) => {
+  const { user } = requireUser(c);
+  const deps = c.var.deps;
+  const id = c.req.param("id");
+  const pk = await deps.directory.getPasskey(id);
+  if (!pk || pk.userId !== user.id) throw notFound("We couldn't find this passkey.");
+  await removePasskeyEverywhere(deps, id, await deps.directory.listMemberships(user.id));
+  await deps.directory.deletePasskey(user.id, id);
+  return c.json({ removed: true });
+});
+
+export const signOut = async (c: Ctx) => {
+  const p = requireUser(c);
+  await endSession(c, p.sessionHash);
+  return c.json({ signedOut: true });
+};
+me.post("/logout", signOut);
