@@ -1,4 +1,4 @@
-.PHONY: install dev test typecheck lint fmt e2e drill ci hooks
+.PHONY: install dev test typecheck lint fmt e2e drill ci hooks deploy-prod-plan deploy-prod
 
 install:
 	pnpm install
@@ -9,6 +9,7 @@ dev:
 
 test:
 	pnpm -r --if-present test
+	node --test infra/scripts/*.test.mjs
 
 typecheck:
 	pnpm -r --if-present typecheck
@@ -33,3 +34,12 @@ ci: lint typecheck test
 
 hooks:
 	git config core.hooksPath scripts/git-hooks
+
+## Deploy (P-2): Terraform + wrangler, all from code. Inputs in infra/.env.prod (template infra/prod.env.example).
+## 1) make deploy-prod-plan   review the Terraform plan   2) make deploy-prod   apply it, deploy, smoke-test
+## WATCHDOG=1 make deploy-prod also deploys the watchdog (needs CANARY_INGEST_KEY).
+deploy-prod-plan:
+	node infra/scripts/deploy.mjs prod plan
+
+deploy-prod:
+	node infra/scripts/deploy.mjs prod apply

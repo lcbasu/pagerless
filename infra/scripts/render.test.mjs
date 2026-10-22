@@ -1,0 +1,78 @@
+// node --test infra/scripts
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { deployPlan, PACKAGE_DIR, parseJsonc, renderConfig, SERVICES, secretsFor } from "./render.mjs";
+
+const ROOT = resolve(fileURLToPath(import.meta.url), "../../..");
+const base = (svc) => parseJsonc(readFileSync(resolve(ROOT, PACKAGE_DIR[svc], "wrangler.jsonc"), "utf8"));
+
+const ctx = {
+  env: "prod",
+  names: Object.fromEntries(SERVICES.map((s) => [s, `pl-prod-${s}`])),
+  kvKeysId: "0123456789abcdef0123456789abcdef",
+  ingestQueue: "pl-prod-ingest-events",
+  ingestDlq: "pl-prod-ingest-events-dlq",
+  auditBucket: "pl-prod-audit",
+  webHost: "pl-prod-web.lokesh.workers.dev",
+  watchdogHost: "pl-prod-watchdog.lokesh.workers.dev",
+  workersDev: true,
+  inputs: { APNS_KEY_ID: "K", APNS_TEAM_ID: "T", APNS_BUNDLE_ID: "dev.pagerless.app", EMAIL_FROM: "P <a@b.c>", ONCALL_PHONE: "+15555550100" },
+};
+
+test("parseJsonc keeps // inside strings (URLs) and drops comments and trailing commas", () => {
+  assert.deepEqual(parseJsonc('{ // c\n "u": "http://x/y", /* b */ "a": [1,2,], }'), { u: "http://x/y", a: [1, 2] });
+});
+
+test("every package config parses and renders with only Terraform names, never a local one", () => {
+  for (const svc of SERVICES) {
+    const out = JSON.stringify(renderConfig(svc, base(svc), ctx));
+    assert.doesNotMatch(out, /localhost|pl-keys-local|"pl-(api|core|deliver|ingest|web|audit|ingest-events)"/, svc);
+    assert.doesNotMatch(out, /pagerless\.dev/, `${svc}: stale codename host`);
+    assert.match(out, new RegExp(`"name":"pl-prod-${svc}"`), svc);
+  }
+});
+
+test("one public origin: api, core passkeys and deliver links all use the web host", () => {
+  const api = renderConfig("api", base("api"), ctx);
+  assert.equal(api.vars.RP_ID, "pl-prod-web.lokesh.workers.dev");
+  assert.equal(api.vars.API_ORIGIN, "https://pl-prod-web.lokesh.workers.dev");
+  assert.equal(api.vars.WEB_ORIGINS, "https://pl-prod-web.lokesh.workers.dev");
+  const core = renderConfig("core", base("core"), ctx);
+  assert.equal(core.vars.WEBAUTHN_RP_ID, api.vars.RP_ID);
+  assert.equal(core.vars.APP_URL, api.vars.API_ORIGIN);
+  assert.equal(core.vars.ESCALATE_STEP_S, "300", "real pacing, not the 5 s local step");
+  assert.equal(renderConfig("deliver", base("deliver"), ctx).vars.API_BASE_URL, api.vars.API_ORIGIN);
+  assert.deepEqual(renderConfig("web", base("web"), ctx).services, [{ binding: "API", service: "pl-prod-api" }]);
+});
+
+test("bindings point at this environment's resources", () => {
+  const core = renderConfig("core", base("core"), ctx);
+  assert.deepEqual(core.queues.consumers.map((q) => [q.queue, q.dead_letter_queue]), [["pl-prod-ingest-events", "pl-prod-ingest-events-dlq"]]);
+  assert.equal(core.r2_buckets[0].bucket_name, "pl-prod-audit");
+  assert.deepEqual(core.workflows.map((w) => w.name), ["pl-prod-escalate", "pl-prod-fix", "pl-prod-digest", "pl-prod-channel-check"]);
+  assert.equal(core.env, undefined);
+  const api = renderConfig("api", base("api"), ctx);
+  assert.equal(api.durable_objects.bindings.find((b) => b.name === "ACCOUNT").script_name, "pl-prod-core");
+  assert.equal(api.durable_objects.bindings.find((b) => b.name === "DIRECTORY").script_name, undefined);
+  assert.equal(api.kv_namespaces[0].id, ctx.kvKeysId);
+  assert.equal(renderConfig("ingest", base("ingest"), ctx).queues.producers[0].queue, "pl-prod-ingest-events");
+});
+
+test("first deploy: core goes out once without services, then again with them; web after api", () => {
+  const plan = deployPlan({ withWatchdog: false }).map((p) => `${p.service}${p.withoutServices ? "-" : ""}`);
+  assert.deepEqual(plan, ["core-", "deliver", "ingest", "api", "core", "web"]);
+  assert.equal(renderConfig("core", base("core"), ctx, { withoutServices: true }).services, undefined);
+});
+
+test("secrets: generated and provided values only, empty ones left out", () => {
+  const gen = { SECRETS_MASTER_KEY: "m", CANARY_ACK_SECRET: "c", OPERATOR_ACK_TOKEN: "o" };
+  assert.deepEqual(secretsFor("core", gen, { ANTHROPIC_API_KEY: "" }), { SECRETS_MASTER_KEY: "m" });
+  assert.deepEqual(secretsFor("deliver", gen, { RESEND_API_KEY: "r" }, "pem"), {
+    SECRET_RESEND_API_KEY_PLATFORM: "r",
+    SECRET_APNS_PRIVATE_KEY_PLATFORM: "pem",
+  });
+  assert.deepEqual(secretsFor("api", gen, {}), {});
+});

@@ -45,3 +45,13 @@ output "deploy_token" {
   value       = cloudflare_account_token.deploy.value
   sensitive   = true
 }
+
+output "platform_secrets" {
+  description = "Generated platform secrets for `wrangler secret`. Read only by infra/scripts/deploy.mjs."
+  sensitive   = true
+  value = {
+    SECRETS_MASTER_KEY = random_bytes.secrets_master_key.base64
+    CANARY_ACK_SECRET  = random_password.canary_ack_secret.result
+    OPERATOR_ACK_TOKEN = random_password.operator_ack_token.result
+  }
+}
