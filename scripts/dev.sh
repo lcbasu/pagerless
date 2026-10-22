@@ -81,6 +81,11 @@ else
   echo "[dev] cloud/api not on this branch yet: skipping api and seed"
 fi
 
+# The shop loads pagerless/auto from sdk/js/dist (git-ignored); build it first or the shop exits at import.
+if wanted sample-shop && [ -f sdk/js/package.json ]; then
+  pnpm --silent --filter pagerless build 2>&1 | awk '{ print "[sdk-js] " $0; fflush() }' ||
+    echo "[dev] sdk/js build failed (see above); the shop cannot load pagerless/auto" >&2
+fi
 start sample-shop 3100 pnpm --silent --filter @pagerless/sample-shop start
 if [ -f cloud/watchdog/package.json ]; then
   start watchdog 8790 pnpm --silent --filter @pagerless/watchdog dev
