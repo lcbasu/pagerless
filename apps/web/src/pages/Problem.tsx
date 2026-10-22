@@ -39,6 +39,8 @@ type ApproveState =
   | { s: "asking" }
   | { s: "signing" }
   | { s: "sending" }
+  /** The yes went through (or the fix was already under way): the button stays off for good. */
+  | { s: "sent"; note: string | null }
   | { s: "error"; message: string }
   /** This browser has no passkey for this person: point to People or the phone. */
   | { s: "no_passkey" };
@@ -148,9 +150,10 @@ function AskBox({ action, problemId, onDone }: { action: Action; problemId: stri
   const me = useResource((a) => a.me());
   const [st, setSt] = useState<ApproveState>({ s: "idle" });
   const [other, setOther] = useState<null | "handle" | "notnow">(null);
-  const busy = st.s === "asking" || st.s === "signing" || st.s === "sending" || other !== null;
+  const busy = st.s === "asking" || st.s === "signing" || st.s === "sending" || st.s === "sent" || other !== null;
 
   async function yes() {
+    if (busy) return;
     setSt({ s: "asking" });
     try {
       const challenge = await api.requestApproval(action.id);
@@ -158,9 +161,16 @@ function AskBox({ action, problemId, onDone }: { action: Action; problemId: stri
       const proof = await passkey.approve(challenge, now());
       setSt({ s: "sending" });
       await api.approve(action.id, proof);
-      setSt({ s: "idle" });
+      // Never back to idle: the page reloads into "fixing", and a second yes must not be sent.
+      setSt({ s: "sent", note: null });
       onDone();
     } catch (e) {
+      // Someone (or another device) already said yes: nothing went wrong, show where it is.
+      if (e instanceof ApiError && (e.code === "already_running" || e.code === "already_done")) {
+        setSt({ s: "sent", note: e.message });
+        onDone();
+        return;
+      }
       // "Cancelled" for a person with no passkey at all means the browser had nothing to offer.
       const hasPasskey = me.status === "ok" ? me.data.hasPasskey : true;
       if (e instanceof PasskeyUnavailable || (e instanceof PasskeyCancelled && !hasPasskey)) {
@@ -216,7 +226,9 @@ function AskBox({ action, problemId, onDone }: { action: Action; problemId: stri
               ? "Waiting for Face ID…"
               : st.s === "sending"
                 ? "Sending…"
-                : YES_LABEL[action.kind]}
+                : st.s === "sent"
+                  ? "Sent. Fixing now…"
+                  : YES_LABEL[action.kind]}
         </button>
         <button type="button" className="btn alt" onClick={handleIt} disabled={busy}>
           {other === "handle" ? "Telling your helper…" : "I'll handle it"}
@@ -228,6 +240,11 @@ function AskBox({ action, problemId, onDone }: { action: Action; problemId: stri
       {st.s === "error" && (
         <p className="err" role="alert">
           {st.message}
+        </p>
+      )}
+      {st.s === "sent" && st.note && (
+        <p className="muted" role="status">
+          {st.note}
         </p>
       )}
       {st.s === "no_passkey" && (

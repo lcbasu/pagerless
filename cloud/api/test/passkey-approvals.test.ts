@@ -1,5 +1,5 @@
-import type { Action } from "@pagerless/schema";
-import { describe, expect, it } from "vitest";
+import { AccountError, type Action } from "@pagerless/schema";
+import { describe, expect, it, vi } from "vitest";
 import { SESSION_COOKIE } from "../src/context.js";
 import { SoftAuthenticator } from "./authenticator.js";
 import { email, harness, WEB } from "./harness.js";
@@ -250,5 +250,63 @@ describe("passkey-signed approvals", () => {
     const ack = await h.req("POST", "/v1/problems/prb_pay/ack", { json: {} });
     expect(ack.status).toBe(200);
     expect(me.acc.acks).toEqual([{ problemId: "prb_pay", personId: me.personId }]);
+  });
+});
+
+describe("approving a fix that is already under way (bug #13)", () => {
+  // Regression (walkthrough, 22 Oct): a second "Yes" after the fix started logged
+  // "Uncaught AccountError: [invalid_state] action is verifying, not awaiting approval".
+  it("a second challenge is a clean 409 and never reaches AccountDO", async () => {
+    const h = harness();
+    const me = await h.signIn(email());
+    const a = seedAction(h, me.accountId);
+    me.acc.actions.set(a.id, { ...a, state: "verifying" });
+    const asked = vi.spyOn(me.acc, "requestApproval");
+    const logged = vi.spyOn(console, "error");
+    const res = await h.req("POST", `/v1/actions/${a.id}/challenge`, { json: {} });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({
+      error: { code: "already_running", message: "This fix is already running." },
+    });
+    expect(asked).not.toHaveBeenCalled();
+    expect(logged).not.toHaveBeenCalled();
+    logged.mockRestore();
+  });
+
+  it("says done, or no longer waiting, for the other states", async () => {
+    const h = harness();
+    const me = await h.signIn(email());
+    const a = seedAction(h, me.accountId);
+    me.acc.actions.set(a.id, { ...a, state: "done" });
+    const done = await h.req("POST", `/v1/actions/${a.id}/challenge`, { json: {} });
+    expect(done.status).toBe(409);
+    expect(await done.json()).toMatchObject({ error: { code: "already_done", message: "This fix is already done." } });
+    me.acc.actions.set(a.id, { ...a, state: "rejected" });
+    const gone = await h.req("POST", `/v1/actions/${a.id}/challenge`, { json: {} });
+    expect(gone.status).toBe(409);
+    expect(await gone.json()).toMatchObject({
+      error: {
+        code: "invalid_state",
+        message: "This fix isn't waiting for a yes any more. Refresh to see where it is.",
+      },
+    });
+  });
+
+  it("an approve that loses the race to a running fix is the same clean 409, with no error log", async () => {
+    const h = harness();
+    const me = await h.signIn(email());
+    const a = seedAction(h, me.accountId);
+    me.acc.approve = async () => {
+      me.acc.actions.set(a.id, { ...a, state: "verifying" });
+      throw new AccountError("invalid_state", "action is verifying, not awaiting approval");
+    };
+    const logged = vi.spyOn(console, "error");
+    const res = await h.req("POST", `/v1/actions/${a.id}/approve`, { json: { method: "tap" } });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({
+      error: { code: "already_running", message: "This fix is already running." },
+    });
+    expect(logged).not.toHaveBeenCalled();
+    logged.mockRestore();
   });
 });

@@ -1,4 +1,5 @@
 import {
+  type Action,
   ActionKind,
   ActionTarget,
   type ApprovalProof,
@@ -9,8 +10,17 @@ import {
 import { Hono } from "hono";
 import { z } from "zod";
 import { AssertionJson } from "../auth/passkey.js";
-import { type AppEnv, parseQuery, personOf, readJson, requireAccount, requireUser, upstream } from "../context.js";
-import { notFound } from "../errors.js";
+import {
+  type AppEnv,
+  type Ctx,
+  parseQuery,
+  personOf,
+  readJson,
+  requireAccount,
+  requireUser,
+  upstream,
+} from "../context.js";
+import { ApiError, notFound } from "../errors.js";
 
 export const problems = new Hono<AppEnv>();
 
@@ -119,6 +129,53 @@ actions.get("/:id", async (c) => {
 });
 
 /**
+ * A yes for a fix that is no longer waiting for one (a second tap, another device, a retry):
+ * a plain 409 the clients can show as is (bug #13).
+ */
+export function notAwaitingYes(state: Action["state"]): ApiError {
+  const conflict = (code: string, message: string) =>
+    new ApiError("conflict", message, { state }, { code, status: 409 });
+  switch (state) {
+    case "approved":
+    case "running":
+    case "verifying":
+      return conflict("already_running", "This fix is already running.");
+    case "done":
+      return conflict("already_done", "This fix is already done.");
+    default:
+      return conflict("invalid_state", "This fix isn't waiting for a yes any more. Refresh to see where it is.");
+  }
+}
+
+/**
+ * AccountDO is the authority on state; this pre-check only keeps the common repeat (a second yes)
+ * from becoming a thrown error inside AccountDO, which workerd logs as uncaught.
+ */
+async function requireAwaitingYes(c: Ctx, acc: ReturnType<Ctx["var"]["deps"]["account"]>, actionId: string) {
+  const action = await upstream(c, "load this fix", () => acc.getAction(actionId));
+  if (!action) throw notFound("We couldn't find this fix.");
+  if (action.state !== "awaiting_approval") throw notAwaitingYes(action.state);
+}
+
+/** A typed invalid_state from AccountDO (lost a race) gets the same plain answer as the pre-check. */
+async function explainInvalidState<T>(
+  c: Ctx,
+  acc: ReturnType<Ctx["var"]["deps"]["account"]>,
+  actionId: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof ApiError && err.code === "invalid_state") {
+      const now = await acc.getAction(actionId).catch(() => null);
+      if (now && now.state !== "awaiting_approval") throw notAwaitingYes(now.state);
+    }
+    throw err;
+  }
+}
+
+/**
  * Step 1 of approving: AccountDO issues a challenge bound to this one action and person.
  * Returns WebAuthn request options the browser or phone passes straight to the authenticator.
  */
@@ -127,7 +184,10 @@ actions.post("/:id/challenge", async (c) => {
   const { user } = requireUser(c);
   const actionId = c.req.param("id");
   const acc = c.var.deps.account(a.accountId);
-  const challenge = await upstream(c, "start the approval", () => acc.requestApproval(actionId, personOf(a)));
+  await requireAwaitingYes(c, acc, actionId);
+  const challenge = await explainInvalidState(c, acc, actionId, () =>
+    upstream(c, "start the approval", () => acc.requestApproval(actionId, personOf(a))),
+  );
   const passkeys = await c.var.deps.directory.listPasskeys(user.id);
   return c.json({
     ...challenge,
@@ -189,8 +249,11 @@ actions.post("/:id/approve", async (c) => {
       signature: body.signature,
     };
   }
-  const action = await upstream(c, "approve this fix", () =>
-    c.var.deps.account(a.accountId).approve(c.req.param("id"), personOf(a), proof),
+  // No pre-check here: AccountDO's replay and challenge checks answer a repeated proof precisely.
+  const acc = c.var.deps.account(a.accountId);
+  const actionId = c.req.param("id");
+  const action = await explainInvalidState(c, acc, actionId, () =>
+    upstream(c, "approve this fix", () => acc.approve(actionId, personOf(a), proof)),
   );
   return c.json({ action });
 });

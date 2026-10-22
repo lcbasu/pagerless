@@ -2,8 +2,10 @@ import type { ApprovalProof } from "@pagerless/schema";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { createApi } from "../api";
 import { type Passkey, PasskeyCancelled, PasskeyUnavailable } from "../lib/passkey";
-import { seed } from "../mock/data";
+import { SEED_NOW, seed } from "../mock/data";
+import { createMockServer } from "../mock/server";
 import { renderApp } from "../test-utils";
 
 const proof: ApprovalProof = {
@@ -120,6 +122,43 @@ describe("Problem page", () => {
     renderApp("/problems/prb_payments", { deps: { passkey: passkeyWith(approve) }, mock: { state } });
     await userEvent.click(await screen.findByRole("button", { name: "Yes, undo it" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("This browser doesn't have your passkey yet.");
+  });
+
+  it("after a yes goes through, the button stays off so it can't send again (bug #13)", async () => {
+    // Regression (walkthrough, 22 Oct): the button came back while the page reloaded, and a second
+    // tap asked to approve a fix that was already running.
+    const server = createMockServer({ now: () => SEED_NOW });
+    let approved = false;
+    const fetchSpy = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      // Hold the reload after the yes, so the ask box stays on screen.
+      if (approved && url === "/v1/problems/prb_payments") return new Promise<Response>(() => {});
+      const res = await server.fetch(input, init);
+      if (url.endsWith("/approve")) approved = true;
+      return res;
+    });
+    renderApp("/problems/prb_payments", { deps: { api: createApi({ fetch: fetchSpy }) } });
+    await userEvent.click(await screen.findByRole("button", { name: "Yes, undo it" }));
+    const sent = await screen.findByRole("button", { name: "Sent. Fixing now…" });
+    expect(sent).toBeDisabled();
+    await userEvent.click(sent);
+    expect(calls(fetchSpy).filter((c) => c.endsWith("/approve"))).toHaveLength(1);
+    expect(calls(fetchSpy).filter((c) => c.endsWith("/challenge"))).toHaveLength(1);
+  });
+
+  it("a 409 'already running' is treated as done, not as an error (bug #13)", async () => {
+    const already = async () =>
+      new Response(JSON.stringify({ error: { code: "already_running", message: "This fix is already running." } }), {
+        status: 409,
+      });
+    const server = createMockServer({ now: () => SEED_NOW });
+    const fetchSpy = vi.fn<typeof fetch>(async (input, init) =>
+      String(input).endsWith("/challenge") ? already() : server.fetch(input, init),
+    );
+    renderApp("/problems/prb_payments", { deps: { api: createApi({ fetch: fetchSpy }) } });
+    await userEvent.click(await screen.findByRole("button", { name: "Yes, undo it" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("This fix is already running.");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("an expired challenge shows the server's plain message", async () => {
