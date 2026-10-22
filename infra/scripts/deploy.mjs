@@ -3,8 +3,9 @@
 // Terraform state credentials, no secrets file. Safe to rerun: it creates what is missing and
 // redeploys the rest.
 //
-//   make deploy-prod             create pl-prod-* resources if missing, deploy every Worker and the
-//                                web app, generate platform secrets once, smoke-test the public origin
+//   make deploy-prod             create pl-prod-* resources if missing, deploy every Worker, the web
+//                                app and the marketing site, generate platform secrets once, smoke-test
+//                                the public origins, tell IndexNow which marketing pages changed
 //   make prod-secrets            (in your own terminal) type the third-party keys into wrangler prompts
 //   WATCHDOG=1 make deploy-prod  also deploy the watchdog (needs its secrets; see README)
 import { execFileSync, spawnSync } from "node:child_process";
@@ -145,8 +146,11 @@ function ensureGenerated(svc) {
 
 // ---------------------------------------------------------------- build + deploy
 
-step("Building the web app");
+step("Building the web app and the marketing site");
 execFileSync("pnpm", ["--filter", "@pagerless/web", "build"], { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] });
+execFileSync("pnpm", ["--filter", "@pagerless/site", "build"], { cwd: ROOT, stdio: ["ignore", "inherit", "inherit"] });
+const indexnow = (cmd) => spawnSync(process.execPath, [join(ROOT, "apps/site/scripts/indexnow.mjs"), cmd], { cwd: ROOT, stdio: "inherit" });
+if (cfg.domain) indexnow("snapshot"); // the live sitemap, before this deploy replaces it
 
 const done = new Set();
 for (const { service, withoutServices } of deployPlan({ withWatchdog })) {
@@ -181,13 +185,20 @@ if (cfg.hosts?.events)
     method: "POST",
     body: "{}",
   });
-if (cfg.domain)
+if (cfg.domain) {
+  const site = `https://${cfg.domain}`;
+  await check(`${site}/`, (r) => r.status === 200 && (r.headers.get("content-type") ?? "").includes("text/html"), `${cfg.domain} serves the marketing site`);
+  await check(`${site}/pricing`, (r) => r.status === 200, `${cfg.domain}/pricing is prerendered`);
+  await check(`${site}/llms.txt`, (r) => r.status === 200, `${cfg.domain}/llms.txt`);
+  await check(`${site}/nope-404`, (r) => r.status === 404, `${cfg.domain} answers unknown pages with 404`);
   await check(
-    `https://${cfg.domain}/pricing`,
-    (r) => r.status === 301 && r.headers.get("location") === `https://${webHost}/pricing`,
-    `${cfg.domain} redirects to ${webHost}`,
+    `${site}/login`,
+    (r) => r.status === 301 && r.headers.get("location") === `https://${webHost}/login`,
+    `${cfg.domain}/login moves to ${webHost}`,
     { redirect: "manual" },
   );
+  indexnow("submit");
+}
 
 // ---------------------------------------------------------------- what you still have to type
 

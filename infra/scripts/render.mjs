@@ -38,7 +38,7 @@ export function parseJsonc(text) {
 }
 
 /** The services this script deploys, in a valid first-deploy order (see deployPlan). */
-export const SERVICES = ["core", "deliver", "ingest", "api", "web", "watchdog"];
+export const SERVICES = ["core", "deliver", "ingest", "api", "web", "site", "watchdog"];
 
 /** Package directory of each service, relative to the repo root. */
 export const PACKAGE_DIR = {
@@ -48,6 +48,7 @@ export const PACKAGE_DIR = {
   ingest: "cloud/ingest",
   watchdog: "cloud/watchdog",
   web: "apps/web",
+  site: "apps/site",
 };
 
 /**
@@ -70,12 +71,13 @@ export function hosts(ctx) {
 }
 
 /**
- * Custom domains per service, from infra/<env>.json: the app (and the bare domain, which redirects to
- * it) on web; events.<domain> on ingest, the SDKs' default address (packages/schema Ingest.baseUrl).
+ * Custom domains per service, from infra/<env>.json: app.<domain> on web; the bare domain on site, the
+ * prerendered marketing site (apps/site); events.<domain> on ingest, the SDKs' default address
+ * (packages/schema Ingest.baseUrl).
  */
 export function customDomains(cfg) {
   if (!cfg.domain || !cfg.hosts) return {};
-  return { web: [cfg.hosts.app, cfg.domain], ingest: [cfg.hosts.events] };
+  return { web: [cfg.hosts.app], site: [cfg.domain], ingest: [cfg.hosts.events] };
 }
 
 /** Workflow name for a binding in this environment: pl-<env>-<suffix of the local name>. */
@@ -93,9 +95,9 @@ export function renderConfig(service, base, ctx, opts = {}) {
   delete c.env;
   delete c.dev;
   c.name = ctx.names[service];
-  // Only the web app (the one public origin) and the watchdog (Twilio callbacks, operator acks) get a
-  // workers.dev address; api, ingest, core and deliver are reachable only through bindings.
-  const publicWorker = service === "web" || service === "watchdog";
+  // Only the web app (the one public origin), the marketing site and the watchdog (Twilio callbacks,
+  // operator acks) get a workers.dev address; api, ingest, core and deliver are reachable only through bindings.
+  const publicWorker = service === "web" || service === "site" || service === "watchdog";
   const domains = ctx.domains?.[service] ?? [];
   // A custom domain replaces workers.dev: one public address per service, never two.
   c.workers_dev = ctx.workersDev && publicWorker && domains.length === 0;
@@ -213,7 +215,8 @@ export const SECRETS = {
 /**
  * Deploy passes. Core and deliver bind each other (core → DELIVER service, deliver → AccountDO in
  * core), so on a first deploy core goes out without its service binding, then deliver, ingest and api,
- * then core again with every binding, then web (needs api). `withWatchdog` adds the watchdog last.
+ * then core again with every binding, then web (needs api), then the marketing site (no bindings).
+ * `withWatchdog` adds the watchdog last.
  */
 export function deployPlan({ withWatchdog }) {
   const plan = [
@@ -223,6 +226,7 @@ export function deployPlan({ withWatchdog }) {
     { service: "api" },
     { service: "core" },
     { service: "web" },
+    { service: "site" },
   ];
   if (withWatchdog) plan.push({ service: "watchdog" });
   return plan;
