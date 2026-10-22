@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useOutletContext } from "react-router";
 import { ApiError } from "../api";
 import { useResource } from "../context";
@@ -46,6 +46,16 @@ export function Shell() {
   const location = useLocation();
   const me = useResource((api) => api.me());
   const open = useResource((api) => api.problems("open"), location.pathname);
+  const navRef = useRef<HTMLElement>(null);
+
+  // On phones the nav scrolls sideways; keep the current page in view.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run on navigation.
+  useEffect(() => {
+    navRef.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView?.({
+      block: "nearest",
+      inline: "nearest",
+    });
+  }, [location.pathname]);
 
   if (me.status === "error" && me.error instanceof ApiError && me.error.status === 401) {
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;
@@ -61,7 +71,7 @@ export function Shell() {
         <Link to="/home" className="logo" aria-label="Pagerless home">
           pagerless
         </Link>
-        <nav aria-label="Main">
+        <nav aria-label="Main" ref={navRef}>
           {NAV.map((n) => (
             <NavLink
               key={n.to}
