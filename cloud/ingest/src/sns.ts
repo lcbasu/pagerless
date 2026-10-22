@@ -172,7 +172,9 @@ export function createSnsVerifier(opts: { fetch: typeof fetch; now: () => number
     if (hit) return hit;
     let pem: string;
     try {
-      const res = await opts.fetch(url, { redirect: "error" });
+      // "manual", never "error": Workers' fetch throws on "error", which failed every SNS message in
+      // production. A redirect is a 3xx here, so `ok` is false and it isn't followed.
+      const res = await opts.fetch(url, { redirect: "manual" });
       if (!res.ok) return "cert_fetch";
       pem = await res.text();
     } catch {

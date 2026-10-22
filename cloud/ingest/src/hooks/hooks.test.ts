@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createIngest } from "../app.js";
 import type { Env } from "../env.js";
 import { tokenBucketLimiter } from "../ratelimit.js";
-import { FakeQueue, putKey } from "../testing.js";
+import { FakeQueue, putKey, workerdRedirect } from "../testing.js";
 import { alertFingerprint, hmacSha256, levelOf, parseWhen, severityLevel, toHex } from "./common.js";
 import * as fx from "./fixtures.js";
 
@@ -30,7 +30,8 @@ beforeEach(async () => {
     now: () => clock,
     randomId: () => "uuid",
     limiter: () => tokenBucketLimiter({ now: () => clock, capacity: 10_000 }),
-    fetch: async (input) => {
+    fetch: async (input, init) => {
+      workerdRedirect(init);
       fetched.push(String(input));
       return Response.json(jwks);
     },

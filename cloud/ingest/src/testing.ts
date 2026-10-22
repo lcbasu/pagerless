@@ -93,6 +93,16 @@ export function fakeCert(spki: Uint8Array): string {
 export const CERT_URL = "https://sns.us-east-1.amazonaws.com/SimpleNotificationService-test.pem";
 export const TOPIC_ARN = "arn:aws:sns:us-east-1:123456789012:proofsource-alarms";
 
+/**
+ * Workers' fetch accepts only redirect "follow" or "manual" and throws on "error". Fakes call this so a
+ * test fails the way production did (every SNS certificate fetch threw, so nothing was ever confirmed).
+ */
+export function workerdRedirect(init?: RequestInit): void {
+  const r = init?.redirect;
+  if (r !== undefined && r !== "follow" && r !== "manual")
+    throw new TypeError(`Invalid redirect value, must be one of "follow" or "manual" (got "${r}")`);
+}
+
 /** Signs SNS envelopes the way AWS does, and serves its certificate through a fake fetch. */
 export class SnsSigner {
   readonly fetched: string[] = [];
@@ -124,7 +134,8 @@ export class SnsSigner {
     return new SnsSigner({ "1": sha1, "2": pair.privateKey }, fakeCert(spki));
   }
 
-  readonly fetch: typeof fetch = async (input) => {
+  readonly fetch: typeof fetch = async (input, init) => {
+    workerdRedirect(init);
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     this.fetched.push(url);
     const route = this.routes.get(url);

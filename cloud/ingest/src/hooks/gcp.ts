@@ -153,7 +153,7 @@ export function createGoogleOidcVerifier(deps: { fetch: typeof fetch; now: () =>
 
   async function keys(force: boolean): Promise<Map<string, CryptoKey>> {
     if (!force && cache && deps.now() - cache.at < CERTS_TTL_MS) return cache.keys;
-    const res = await deps.fetch(GOOGLE_CERTS, { redirect: "error" });
+    const res = await deps.fetch(GOOGLE_CERTS, { redirect: "manual" });
     if (!res.ok) throw new Error(`google certs ${res.status}`);
     const parsed = Jwks.parse(await res.json());
     const out = new Map<string, CryptoKey>();

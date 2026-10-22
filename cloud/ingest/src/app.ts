@@ -312,7 +312,7 @@ export function createIngest(deps: Deps) {
       }
       let ok = false;
       try {
-        ok = (await outbound(m.SubscribeURL, { redirect: "error" })).ok;
+        ok = (await outbound(m.SubscribeURL, { redirect: "manual" })).ok;
       } catch {
         ok = false;
       }
