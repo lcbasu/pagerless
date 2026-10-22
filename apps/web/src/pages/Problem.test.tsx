@@ -105,11 +105,8 @@ describe("Problem page", () => {
     const { fetchSpy } = renderApp("/problems/prb_payments", { deps: { passkey: passkeyWith(approve) } });
     await userEvent.click(await screen.findByRole("button", { name: "Yes, undo it" }));
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(
-      "This browser doesn't have your passkey yet. Add one in People, or approve from your phone.",
-    );
+    expect(alert).toHaveTextContent("This browser can't use a passkey. Approve from your phone.");
     expect(alert).not.toHaveTextContent(/cancelled/);
-    expect(within(alert).getByRole("link", { name: "Add one in People" })).toHaveAttribute("href", "/setup/people");
     expect(calls(fetchSpy)).not.toContain("POST /v1/actions/act_undo/approve");
     expect(screen.getByRole("button", { name: "Yes, undo it" })).toBeEnabled();
   });
@@ -122,7 +119,56 @@ describe("Problem page", () => {
     });
     renderApp("/problems/prb_payments", { deps: { passkey: passkeyWith(approve) }, mock: { state } });
     await userEvent.click(await screen.findByRole("button", { name: "Yes, undo it" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("This browser doesn't have your passkey yet.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("No passkey on this device.");
+  });
+
+  it("d: a passkey the server can't match is not a dead end: save one here, then the yes goes through", async () => {
+    // Regression (live demo, 22 Oct): "The passkey check failed. Please try again." — retrying never works.
+    const server = createMockServer({ now: () => SEED_NOW });
+    let firstApprove = true;
+    const fetchSpy = vi.fn<typeof fetch>(async (input, init) => {
+      if (String(input).endsWith("/approve") && firstApprove) {
+        firstApprove = false;
+        return new Response(
+          JSON.stringify({ error: { code: "proof_invalid", message: "The passkey check failed. Please try again." } }),
+          { status: 403 },
+        );
+      }
+      return server.fetch(input, init);
+    });
+    const register = vi.fn<Passkey["register"]>(async () => ({
+      id: "new-cred",
+      rawId: "new-cred",
+      type: "public-key",
+      clientExtensionResults: {},
+      response: { clientDataJSON: "cd", attestationObject: "ao" },
+    }));
+    const approve = vi.fn<Passkey["approve"]>(async () => proof);
+    renderApp("/problems/prb_payments", {
+      deps: { api: createApi({ fetch: fetchSpy }), passkey: { approve, login: vi.fn(), register } },
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Yes, undo it" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("No passkey on this device.");
+    expect(alert).not.toHaveTextContent(/Please try again/);
+    await userEvent.click(within(alert).getByRole("button", { name: "Save one now" }));
+    expect(await screen.findByText(/FIXED IN/, { selector: ".sr-only" })).toBeInTheDocument();
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(approve).toHaveBeenCalledTimes(2);
+    expect(calls(fetchSpy).filter((c) => c.includes("/passkey/register/"))).toEqual([
+      "POST /v1/auth/passkey/register/options",
+      "POST /v1/auth/passkey/register/verify",
+    ]);
+  });
+
+  it("d: a cancelled Face ID also offers to save a passkey here", async () => {
+    const approve = vi.fn<Passkey["approve"]>(async () => {
+      throw new PasskeyCancelled();
+    });
+    renderApp("/problems/prb_payments", { deps: { passkey: passkeyWith(approve) } });
+    await userEvent.click(await screen.findByRole("button", { name: "Yes, undo it" }));
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByRole("button", { name: "Save one now" })).toBeInTheDocument();
   });
 
   it("after a yes goes through, the button stays off so it can't send again (bug #13)", async () => {

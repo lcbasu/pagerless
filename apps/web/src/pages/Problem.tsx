@@ -5,6 +5,7 @@ import { ApiError, type ProblemView } from "../api";
 import { ScreenHead } from "../components/ScreenHead";
 import { ErrorNote, Loading, useShell } from "../components/Shell";
 import { useDeps, useResource } from "../context";
+import { savePasskeyHere } from "../lib/devicePasskey";
 import { clock, KIND_VERB, problemPhase, shortClock } from "../lib/format";
 import { type FixedBy, problemPager } from "../lib/pager";
 import { PasskeyCancelled, PasskeyUnavailable } from "../lib/passkey";
@@ -42,9 +43,12 @@ type ApproveState =
   | { s: "sending" }
   /** The yes went through (or the fix was already under way): the button stays off for good. */
   | { s: "sent"; note: string | null }
-  | { s: "error"; message: string }
-  /** This browser has no passkey for this person: point to People or the phone. */
-  | { s: "no_passkey" };
+  | { s: "error"; message: string; offerSave?: boolean }
+  /** No passkey for this account on this device: offer to save one here, then retry (bug d). */
+  | { s: "no_passkey" }
+  /** This browser can't do passkeys at all: only the phone can approve. */
+  | { s: "unsupported" }
+  | { s: "saving" };
 
 const ACTIVE: Action["state"][] = ["approved", "running", "verifying"];
 
@@ -172,10 +176,38 @@ export function AskBox({ action, problemId, onDone }: { action: Action; problemI
   const me = useResource((a) => a.me());
   const [st, setSt] = useState<ApproveState>({ s: "idle" });
   const [other, setOther] = useState<null | "handle" | "notnow">(null);
-  const busy = st.s === "asking" || st.s === "signing" || st.s === "sending" || st.s === "sent" || other !== null;
+  const busy =
+    st.s === "asking" ||
+    st.s === "signing" ||
+    st.s === "sending" ||
+    st.s === "sent" ||
+    st.s === "saving" ||
+    other !== null;
 
-  async function yes() {
-    if (busy) return;
+  async function saveThenRetry() {
+    if (me.status !== "ok") return;
+    setSt({ s: "saving" });
+    try {
+      await savePasskeyHere(api, passkey, me.data.person.id);
+      me.reload();
+    } catch (e) {
+      setSt({
+        s: "error",
+        message:
+          e instanceof PasskeyCancelled
+            ? "Saving the passkey was cancelled. Nothing was changed."
+            : e instanceof ApiError
+              ? e.message
+              : "We couldn't save a passkey here. Approve from your phone.",
+        offerSave: true,
+      });
+      return;
+    }
+    await yes(true);
+  }
+
+  async function yes(force = false) {
+    if (busy && !force) return;
     setSt({ s: "asking" });
     try {
       const challenge = await api.requestApproval(action.id);
@@ -193,21 +225,27 @@ export function AskBox({ action, problemId, onDone }: { action: Action; problemI
         onDone();
         return;
       }
-      // "Cancelled" for a person with no passkey at all means the browser had nothing to offer.
+      if (e instanceof PasskeyUnavailable) {
+        setSt({ s: "unsupported" });
+        return;
+      }
+      // "Cancelled" for a person with no passkey at all means the browser had nothing to offer; a
+      // signature the server can't match means this device's passkey isn't one for this account.
+      // Retrying can never work in either case, so offer to save one here (bug d).
       const hasPasskey = me.status === "ok" ? me.data.hasPasskey : true;
-      if (e instanceof PasskeyUnavailable || (e instanceof PasskeyCancelled && !hasPasskey)) {
+      if ((e instanceof PasskeyCancelled && !hasPasskey) || (e instanceof ApiError && e.code === "proof_invalid")) {
         setSt({ s: "no_passkey" });
         return;
       }
-      setSt({
-        s: "error",
-        message:
-          e instanceof PasskeyCancelled
-            ? "Face ID was cancelled. Nothing was changed."
-            : e instanceof ApiError
-              ? e.message
-              : "We couldn't send your yes. Nothing was changed. Try again.",
-      });
+      setSt(
+        e instanceof PasskeyCancelled
+          ? // The browser can't tell a cancel from "no passkey here", so offer both ways forward.
+            { s: "error", message: "Face ID was cancelled. Nothing was changed.", offerSave: true }
+          : {
+              s: "error",
+              message: e instanceof ApiError ? e.message : "We couldn't send your yes. Nothing was changed. Try again.",
+            },
+      );
     }
   }
 
@@ -241,7 +279,7 @@ export function AskBox({ action, problemId, onDone }: { action: Action; problemI
         <b>{title}</b>
       </p>
       <div className="btn-row" style={{ margin: "8px 0" }}>
-        <button type="button" className="btn hot" onClick={yes} disabled={busy}>
+        <button type="button" className="btn hot" onClick={() => void yes()} disabled={busy}>
           {st.s === "asking"
             ? "Getting ready…"
             : st.s === "signing"
@@ -250,7 +288,9 @@ export function AskBox({ action, problemId, onDone }: { action: Action; problemI
                 ? "Sending…"
                 : st.s === "sent"
                   ? "Sent. Fixing now…"
-                  : YES_LABEL[action.kind]}
+                  : st.s === "saving"
+                    ? "Saving a passkey…"
+                    : YES_LABEL[action.kind]}
         </button>
         <button type="button" className="btn alt" onClick={handleIt} disabled={busy}>
           {other === "handle" ? "Telling your helper…" : "I'll handle it"}
@@ -262,6 +302,15 @@ export function AskBox({ action, problemId, onDone }: { action: Action; problemI
       {st.s === "error" && (
         <p className="err" role="alert">
           {st.message}
+          {st.offerSave && (
+            <>
+              {" "}
+              No passkey on this device?{" "}
+              <button type="button" className="link-btn" onClick={() => void saveThenRetry()}>
+                Save one now
+              </button>
+            </>
+          )}
         </p>
       )}
       {st.s === "sent" && st.note && (
@@ -270,9 +319,17 @@ export function AskBox({ action, problemId, onDone }: { action: Action; problemI
         </p>
       )}
       {st.s === "no_passkey" && (
+        <div className="err" role="alert">
+          <b>No passkey on this device.</b>{" "}
+          <button type="button" className="btn sm" onClick={() => void saveThenRetry()}>
+            Save one now
+          </button>{" "}
+          or approve from your phone.
+        </div>
+      )}
+      {st.s === "unsupported" && (
         <p className="err" role="alert">
-          This browser doesn't have your passkey yet. <Link to="/setup/people">Add one in People</Link>, or approve from
-          your phone.
+          This browser can't use a passkey. Approve from your phone.
         </p>
       )}
       <p className="note" style={{ margin: 0 }}>
