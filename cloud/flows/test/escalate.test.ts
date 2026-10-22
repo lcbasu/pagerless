@@ -89,12 +89,20 @@ describe("EscalateWorkflow", () => {
     // Only Sam's waits are skipped. If Maya's failures triggered a 300 s wait, this test would time out.
     await wf.modify(async (m) => {
       await m.disableSleeps([{ name: "wait:1:push" }, { name: "wait:1:call" }]);
+      await m.disableRetryDelays();
     });
     await run.create();
     await wf.waitForStatus("complete");
 
     expect(((await wf.getOutput()) as EscalateResult).outcome).toBe("handled");
-    expect(await sendsOf(acc)).toEqual(["per_maya:push_ios:fail", "per_maya:call:fail", "per_sam:push_ios:ok"]);
+    // Each failed send is retried once (deliver never retries), then the next channel or person.
+    expect(await sendsOf(acc)).toEqual([
+      "per_maya:push_ios:fail",
+      "per_maya:push_ios:fail",
+      "per_maya:call:fail",
+      "per_maya:call:fail",
+      "per_sam:push_ios:ok",
+    ]);
   });
 
   it("a failed push makes the call happen now (louder, never quieter)", async () => {
@@ -109,10 +117,55 @@ describe("EscalateWorkflow", () => {
     await using wf = await introspectWorkflowInstance(env.ESCALATE, run.id);
     await wf.modify(async (m) => {
       await m.disableSleeps([{ name: "wait:0:call" }]);
+      await m.disableRetryDelays();
     });
     await run.create();
     await wf.waitForStatus("complete");
-    expect(await sendsOf(acc)).toEqual(["per_maya:push_ios:fail", "per_maya:call:ok"]);
+    expect(await sendsOf(acc)).toEqual(["per_maya:push_ios:fail", "per_maya:push_ios:fail", "per_maya:call:ok"]);
+  });
+
+  it("a send that fails once is retried and counts as delivered", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    await seed(acc, {
+      problem: problem(prb),
+      ...team(),
+      script: { failOnceChannels: ["chn_maya_push"], ackAfterSends: 1 },
+    });
+    const run = await start(acc, prb);
+    await using wf = await introspectWorkflowInstance(env.ESCALATE, run.id);
+    await wf.modify(async (m) => {
+      await m.disableSleeps();
+      await m.disableRetryDelays();
+    });
+    await run.create();
+    await wf.waitForStatus("complete");
+    const out = (await wf.getOutput()) as EscalateResult;
+    expect(out.outcome).toBe("handled");
+    expect(out.sends).toEqual([{ personId: "per_maya", channelId: "chn_maya_push", kind: "push_ios", ok: true }]);
+    expect(await sendsOf(acc)).toEqual(["per_maya:push_ios:fail", "per_maya:push_ios:ok"]);
+  });
+
+  it("records the plain reason when a send keeps failing", async () => {
+    const acc = uid("acc");
+    const prb = uid("prb");
+    await seed(acc, {
+      problem: problem(prb),
+      people: [maya],
+      channels: team().channels,
+      script: { failChannels: ["chn_maya_push", "chn_maya_call"] },
+    });
+    const run = await start(acc, prb);
+    await using wf = await introspectWorkflowInstance(env.ESCALATE, run.id);
+    await wf.modify(async (m) => {
+      await m.disableSleeps();
+      await m.disableRetryDelays();
+    });
+    await run.create();
+    await wf.waitForStatus("complete");
+    const out = (await wf.getOutput()) as EscalateResult;
+    expect(out.outcome).toBe("unreachable");
+    expect(out.sends.map((s) => s.error)).toEqual(["channel revoked", "channel revoked"]);
   });
 
   it("does nothing for a problem already acked, fixing or resolved", async () => {

@@ -25,6 +25,10 @@ import { createFlows, type FlowsEnv } from "../src/index.js";
 export type Script = {
   /** Channel IDs whose delivery fails. */
   failChannels?: string[];
+  /** Channel IDs whose first delivery fails, then works. */
+  failOnceChannels?: string[];
+  /** Channel IDs whose DELIVER.test fails. */
+  failTestChannels?: string[];
   /** Ack the problem (by the person reached) after this many successful deliveries. */
   ackAfterSends?: number;
   /** getProblemRate returns these counts in order (last one repeats). */
@@ -52,6 +56,7 @@ export type State = Seed & {
   }>;
   actionStates: Action["state"][];
   rateCalls: number;
+  tests: string[];
   reopened: string[];
   resolved: string[];
 };
@@ -67,7 +72,7 @@ export class FakeAccount extends DurableObject {
   }
 
   async seed(seed: Seed): Promise<void> {
-    await this.save({ ...seed, deliveries: [], actionStates: [], rateCalls: 0, reopened: [], resolved: [] });
+    await this.save({ ...seed, deliveries: [], actionStates: [], rateCalls: 0, tests: [], reopened: [], resolved: [] });
   }
   async state(): Promise<State> {
     return this.load();
@@ -82,6 +87,20 @@ export class FakeAccount extends DurableObject {
   }
   async listChannels(): Promise<Channel[]> {
     return (await this.load()).channels;
+  }
+  async upsertChannel(c: Channel): Promise<Channel> {
+    const s = await this.load();
+    s.channels = [...s.channels.filter((x) => x.id !== c.id), c];
+    await this.save(s);
+    return c;
+  }
+  /** Called by FakeDeliver.test. */
+  async recordTest(channel: Channel): Promise<DeliveryResult> {
+    const s = await this.load();
+    const ok = !(s.script?.failTestChannels ?? []).includes(channel.id);
+    s.tests.push(channel.id);
+    await this.save(s);
+    return ok ? { ok: true, at: Date.now() } : { ok: false, error: "Slack says the app was removed", at: Date.now() };
   }
   async ack(problemId: string, personId: string): Promise<Problem> {
     const s = await this.load();
@@ -134,7 +153,9 @@ export class FakeAccount extends DurableObject {
   /** Called by FakeDeliver. */
   async recordDelivery(req: DeliveryRequest): Promise<DeliveryResult> {
     const s = await this.load();
-    const ok = !(s.script?.failChannels ?? []).includes(req.channel.id);
+    const id = req.channel.id;
+    const failOnce = (s.script?.failOnceChannels ?? []).includes(id) && !s.deliveries.some((d) => d.channelId === id);
+    const ok = !failOnce && !(s.script?.failChannels ?? []).includes(id);
     s.deliveries.push({
       personId: req.person.id,
       channelId: req.channel.id,
@@ -162,10 +183,24 @@ export class FakeAccount extends DurableObject {
 
 type TestEnv = FlowsEnv & { HOST: DurableObjectNamespace };
 
-export class FakeDeliver extends WorkerEntrypoint<TestEnv> {
+/** Same trick as cloud/deliver: drop workers-types' `test(controller)` so `test(channel, person)` types. */
+const RpcEntrypoint = WorkerEntrypoint as unknown as new (
+  ctx: ExecutionContext,
+  env: TestEnv,
+) => { readonly ctx: ExecutionContext; readonly env: TestEnv };
+
+/** DeliverApi has no accountId on test(); the fake finds the account through the channel config. */
+export class FakeDeliver extends RpcEntrypoint {
+  private account(accountId: string): FakeAccount {
+    return this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(accountId)) as unknown as FakeAccount;
+  }
   async send(req: DeliveryRequest): Promise<DeliveryResult> {
-    const stub = this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(req.accountId)) as unknown as FakeAccount;
-    return stub.recordDelivery(req);
+    return this.account(req.accountId).recordDelivery(req);
+  }
+  async test(channel: Channel, _person: Person): Promise<DeliveryResult> {
+    const acc = channel.config.testAccount;
+    if (!acc) return { ok: false, error: "test fixture: channel.config.testAccount missing", at: Date.now() };
+    return this.account(acc).recordTest(channel);
   }
 }
 
@@ -231,7 +266,7 @@ const noApiConnector: Connector = {
 
 const testConnectors = new Map([fakeConnector, noApiConnector].map((c) => [c.hostId, c]));
 
-export const { EscalateWorkflow, FixWorkflow, DigestWorkflow } = createFlows((env) => ({
+export const { EscalateWorkflow, FixWorkflow, DigestWorkflow, ChannelCheckWorkflow } = createFlows((env) => ({
   getConnector: (hostId) => testConnectors.get(hostId),
   // Route the connector's HTTP to the FakeHost DO for the resource.
   fetch: async (input, init) => {

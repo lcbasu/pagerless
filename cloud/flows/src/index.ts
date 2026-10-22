@@ -1,10 +1,12 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
-import type { DigestParams, EscalateParams, FixParams } from "@pagerless/schema";
+import type { ChannelCheckParams, DigestParams, EscalateParams, FixParams } from "@pagerless/schema";
+import { type ChannelCheckResult, runChannelCheck } from "./channel-check.js";
 import { type DigestResult, runDigest } from "./digest.js";
 import { defaultDeps, type FlowDeps, type FlowsEnv } from "./env.js";
 import { type EscalateResult, runEscalate } from "./escalate.js";
 import { type FixResult, runFix } from "./fix.js";
 
+export type { ChannelCheckResult, ChannelNotice, ChannelTest } from "./channel-check.js";
 export { type Credentials, envCredentials, MissingCredentials } from "./credentials.js";
 export { type DigestResult, digestTargets } from "./digest.js";
 export { accountStub, defaultDeps, type FlowDeps, type FlowsEnv } from "./env.js";
@@ -15,7 +17,7 @@ export { guidedFix, quietUntil } from "./plan.js";
 type DepsInput = Partial<FlowDeps> | ((env: FlowsEnv) => Partial<FlowDeps>);
 
 /**
- * Builds the three Workflow classes with injected side effects. Production uses the defaults
+ * Builds the Workflow classes with injected side effects. Production uses the defaults
  * (exported below); tests and dev can swap the connector registry, clock, fetch or credentials.
  */
 export function createFlows(input: DepsInput = {}) {
@@ -42,8 +44,17 @@ export function createFlows(input: DepsInput = {}) {
     }
   }
 
-  return { EscalateWorkflow, FixWorkflow, DigestWorkflow };
+  class ChannelCheckWorkflow extends WorkflowEntrypoint<FlowsEnv, ChannelCheckParams> {
+    override run(event: Readonly<WorkflowEvent<ChannelCheckParams>>, step: WorkflowStep): Promise<ChannelCheckResult> {
+      return runChannelCheck(this.env, resolve(this.env), event, step);
+    }
+  }
+
+  return { EscalateWorkflow, FixWorkflow, DigestWorkflow, ChannelCheckWorkflow };
 }
 
-/** Bound by cloud/core: `workflows: [{ binding: "ESCALATE", class_name: "EscalateWorkflow" }, ...]`. */
-export const { EscalateWorkflow, FixWorkflow, DigestWorkflow } = createFlows();
+/**
+ * Bound by cloud/core: `workflows: [{ binding: "ESCALATE", class_name: "EscalateWorkflow" }, FIX,
+ * DIGEST, CHANNEL_CHECK]`.
+ */
+export const { EscalateWorkflow, FixWorkflow, DigestWorkflow, ChannelCheckWorkflow } = createFlows();

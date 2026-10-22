@@ -1,4 +1,4 @@
-import type { DigestParams, EscalateParams, FixParams } from "@pagerless/schema";
+import type { ChannelCheckParams, DigestParams, EscalateParams, FixParams } from "@pagerless/schema";
 import type { FakeAccount, FakeHost } from "./worker.js";
 
 declare global {
@@ -9,6 +9,7 @@ declare global {
       ESCALATE: Workflow<EscalateParams>;
       FIX: Workflow<FixParams>;
       DIGEST: Workflow<DigestParams>;
+      CHANNEL_CHECK: Workflow<ChannelCheckParams>;
     }
   }
 }

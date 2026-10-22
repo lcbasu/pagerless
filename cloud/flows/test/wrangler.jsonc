@@ -10,7 +10,8 @@
   "workflows": [
     { "binding": "ESCALATE", "name": "pl-escalate-test", "class_name": "EscalateWorkflow" },
     { "binding": "FIX", "name": "pl-fix-test", "class_name": "FixWorkflow" },
-    { "binding": "DIGEST", "name": "pl-digest-test", "class_name": "DigestWorkflow" }
+    { "binding": "DIGEST", "name": "pl-digest-test", "class_name": "DigestWorkflow" },
+    { "binding": "CHANNEL_CHECK", "name": "pl-channel-check-test", "class_name": "ChannelCheckWorkflow" }
   ],
   "services": [{ "binding": "DELIVER", "service": "pl-flows-test", "entrypoint": "FakeDeliver" }],
   "vars": {

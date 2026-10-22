@@ -1,6 +1,6 @@
 import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
 import type { Channel, DeliveryRequest, EscalateParams, Level, Person, Problem } from "@pagerless/schema";
-import { appUrl, errorText, escalateStepS, type FlowDeps, type FlowsEnv } from "./env.js";
+import { appUrl, escalateStepS, type FlowDeps, type FlowsEnv } from "./env.js";
 import {
   channelsFor,
   escalationOrder,
@@ -36,11 +36,29 @@ const READ: WorkflowStepConfig = {
   retries: { limit: 4, delay: "2 seconds", backoff: "exponential" },
   timeout: "30 seconds",
 };
-/** A send that throws (transport) is retried a little, then counted as failed so escalation moves on. */
-const SEND: WorkflowStepConfig = {
-  retries: { limit: 2, delay: "2 seconds", backoff: "constant" },
+/**
+ * Deliver never retries, so Escalate does: a failed send (refused or unreachable) is tried once more
+ * after a short pause, then counted as failed so escalation moves on.
+ */
+export const SEND: WorkflowStepConfig = {
+  retries: { limit: 1, delay: "3 seconds", backoff: "constant" },
   timeout: "45 seconds",
 };
+
+/** Thrown inside a send step so the step's retry policy covers refused deliveries too. */
+export class DeliveryFailed extends Error {
+  constructor(reason: string) {
+    super(reason);
+    this.name = "DeliveryFailed";
+  }
+}
+
+/** The plain reason from a failed send step (errors may cross the engine as plain Errors). */
+export function failureReason(e: unknown): string {
+  // The Workflows engine re-throws step errors with "Name: message" folded into the message.
+  const text = e instanceof Error ? e.message || e.name : String(e);
+  return text.replace(/^DeliveryFailed:\s*/, "");
+}
 
 export function viewOf(p: Problem): ProblemView {
   return {
@@ -96,14 +114,14 @@ export async function runEscalate(
     };
     let rec: SendRecord;
     try {
-      const r = await step.do(`send:${name}:${channel.id}`, SEND, async () => {
+      await step.do(`send:${name}:${channel.id}`, SEND, async () => {
         const res = await deps.deliver(env).send(req);
-        return { ok: res.ok === true, error: res.ok ? null : (res.error ?? "delivery failed") };
+        if (!res.ok) throw new DeliveryFailed(res.error ?? "delivery failed");
+        return true;
       });
-      rec = { personId: person.id, channelId: channel.id, kind: channel.kind, ok: r.ok };
-      if (r.error) rec.error = r.error;
+      rec = { personId: person.id, channelId: channel.id, kind: channel.kind, ok: true };
     } catch (e) {
-      rec = { personId: person.id, channelId: channel.id, kind: channel.kind, ok: false, error: errorText(e) };
+      rec = { personId: person.id, channelId: channel.id, kind: channel.kind, ok: false, error: failureReason(e) };
     }
     sends.push(rec);
     return rec.ok;
