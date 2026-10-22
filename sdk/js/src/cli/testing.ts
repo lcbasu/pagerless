@@ -5,3 +5,6 @@ export const FIXTURE: string = fileURLToPath(new URL("../../fixtures/proofsource
 
 /** Shaped like the real proofsource monorepo: deployed services, one-off Go tools, Pages, Lambdas, Terraform. */
 export const MONO: string = fileURLToPath(new URL("../../fixtures/proofsource-mono", import.meta.url));
+
+/** A Gin API with its own Recovery plus a Temporal worker with 24 schedules (a spec table, consts, per-agent schedules). */
+export const GIN_TEMPORAL: string = fileURLToPath(new URL("../../fixtures/gin-temporal", import.meta.url));

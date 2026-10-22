@@ -1,14 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { addBrowserInit, chainPagesMiddleware, changes, goMain } from "./codemod.js";
+import { addBrowserInit, chainPagesMiddleware, changes, GO_MODULE, goMain } from "./codemod.js";
 import { detect } from "./detect.js";
 import { unifiedDiff } from "./diff.js";
-import { buildPlan } from "./plan.js";
+import { buildPlan, renderPlan, style } from "./plan.js";
 import { diskRepo, memoryRepo } from "./repo.js";
-import { MONO } from "./testing.js";
+import { GIN_TEMPORAL, MONO } from "./testing.js";
 
 /** Regressions from the first real run (`npx pagerless connect --dry-run` in proofsource, 22 Oct 2026). */
 
@@ -186,4 +186,135 @@ describe("codemods added for the proofsource shape", () => {
     );
     expect(addBrowserInit(out)).toBe(out);
   });
+});
+
+/**
+ * A Gin API whose own Recovery swallowed panics before the old net/http wrap saw them, and a
+ * Temporal worker whose schedules (a spec table keyed by consts, 24 of them) weren't found.
+ */
+describe("5. Gin with its own Recovery + a Temporal worker with 24 schedules", () => {
+  const repo = diskRepo(GIN_TEMPORAL);
+  const d = detect(repo, "shopapi");
+  const first = changes(repo, d, { projectSlug: "shopapi" });
+  const edit = (p: string) => first.edits.find((e) => e.path === p);
+
+  it("finds the frameworks through the packages main imports", () => {
+    expect(d.units.map((u) => [u.name, u.framework, u.adapters])).toEqual([
+      ["api", "gin", ["gin"]],
+      ["worker", "temporal", ["temporal"]],
+    ]);
+  });
+
+  it("lists every schedule: the table (consts in two files), the one created inline; never the per-agent ones", () => {
+    expect(d.jobs).toHaveLength(24);
+    expect(d.jobs.every((j) => j.source === "temporal" && j.name.startsWith("shop-"))).toBe(true);
+    const byName = Object.fromEntries(d.jobs.map((j) => [j.name, j.schedule]));
+    expect(byName).toMatchObject({
+      "shop-nightly-report": "0 3 * * *",
+      "shop-ad-campaign-sync": "every 6 hours",
+      "shop-stability-check": "every 24 hours",
+      "shop-margin-alarm": "every 30 minutes",
+      "shop-population-curve": "every 168 hours",
+      // From an env-driven parameter: the cadence comes with the first check-in (the worker reads it).
+      "shop-sampling-sweep": "on a schedule",
+    });
+    expect(d.jobs.some((j) => j.name.startsWith("agent-"))).toBe(false);
+    expect(d.temporalDynamic).toEqual(["agent-scheduled-run-"]);
+  });
+
+  it("puts the Gin adapter right after the app's own Recovery, in the file that builds the router", () => {
+    const r = edit("cmd/api/router.go");
+    const diff = unifiedDiff(r?.path ?? "", r?.before ?? "", r?.after ?? "").split("\n");
+    expect(diff.filter((l) => /^[+-][^+-]/.test(l))).toEqual([
+      '+\tpagerlessgin "github.com/lcbasu/pagerless-go/gin"',
+      "+\tr.Use(pagerlessgin.Middleware()) // panics and per-route health to Pagerless",
+    ]);
+    const after = r?.after ?? "";
+    expect(after.indexOf("pagerlessgin.Middleware")).toBeGreaterThan(after.indexOf("r.Use(handler.Recovery())"));
+    expect(after.indexOf("pagerlessgin.Middleware")).toBeLessThan(after.indexOf("r.NoRoute("));
+    // The server keeps its plain handler: the adapter records requests (a wrap would count them twice).
+    expect(edit("cmd/api/main.go")?.after).toContain("Handler:           newRouter(),");
+  });
+
+  it("gives the worker the interceptor (per-agent schedules skipped) and wraps its slog default", () => {
+    const w = edit("cmd/worker/main.go")?.after ?? "";
+    expect(w).toContain(
+      'Interceptors: []interceptor.WorkerInterceptor{pagerlesstemporal.New(c, pagerlesstemporal.SkipSchedules("agent-scheduled-run-"))},',
+    );
+    expect(w).toContain("slog.SetDefault(slog.New(pagerless.SlogHandler(slog.Default().Handler())))");
+    // The person's option lines are untouched (gofmt alignment included).
+    expect(w).toContain(
+      "\t\tMaxConcurrentActivityExecutionSize: 20,\n\t\tWorkerStopTimeout:                  30 * time.Second,",
+    );
+  });
+
+  it("only inserts, nothing by hand, and a second run changes nothing", () => {
+    expect(first.manual).toEqual([]);
+    for (const e of first.edits.filter((x) => x.path.endsWith(".go"))) {
+      const removed = unifiedDiff(e.path, e.before, e.after)
+        .split("\n")
+        .filter((l) => l.startsWith("-") && !l.startsWith("---"));
+      expect(removed, e.path).toEqual([]);
+    }
+    const files: Record<string, string> = {};
+    for (const f of repo.files) files[f] = repo.read(f) ?? "";
+    for (const e of first.edits) files[e.path] = e.after;
+    const again = memoryRepo(files);
+    expect(changes(again, detect(again, "shopapi"), { projectSlug: "shopapi" })).toMatchObject({
+      edits: [],
+      manual: [],
+    });
+  });
+
+  it("the plan installs the adapters and says Temporal schedules need nothing more", () => {
+    const plan = buildPlan(repo, d, { caps: null, projectName: "shopapi", hasVercel: false, install: true });
+    expect(plan.installs.filter((c) => c.cmd === "go").map((c) => c.args.join(" "))).toEqual([
+      "get github.com/lcbasu/pagerless-go@latest github.com/lcbasu/pagerless-go/gin@latest github.com/lcbasu/pagerless-go/temporal@latest",
+    ]);
+    const text = renderPlan(plan, style(false));
+    expect(text).toContain("… and 12 more");
+    expect(text).toContain("Temporal:      nothing: the worker's Pagerless interceptor checks in every scheduled run");
+    expect(text).toMatch(/api\s+Go · gin\s+\+11 lines in 2 files/);
+  });
+
+  it("writes Go that gofmt leaves alone (when Go is installed)", (ctx) => {
+    let gofmt = "";
+    try {
+      gofmt = execFileSync("which", ["gofmt"]).toString().trim();
+    } catch {
+      ctx.skip();
+    }
+    const dir = mkdtempSync(join(tmpdir(), "pl-gofmt-"));
+    for (const e of first.edits.filter((x) => x.path.endsWith(".go"))) {
+      const f = join(dir, e.path.replaceAll("/", "_"));
+      writeFileSync(f, e.after);
+      expect(execFileSync(gofmt, ["-l", f]).toString(), e.path).toBe("");
+    }
+  });
+
+  // Compiles the edited fixture against this checkout's Go SDK and adapters (downloads gin and
+  // Temporal on first run, so it is opt-in): PAGERLESS_GO_BUILD=1 pnpm vitest run regressions
+  it.runIf(process.env.PAGERLESS_GO_BUILD === "1")(
+    "the edited repo builds and vets with the real adapters",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "pl-gobuild-"));
+      cpSync(GIN_TEMPORAL, dir, { recursive: true });
+      for (const e of first.edits) {
+        mkdirSync(dirname(join(dir, e.path)), { recursive: true });
+        writeFileSync(join(dir, e.path), e.after);
+      }
+      const sdk = join(dirname(GIN_TEMPORAL), "../../go");
+      const mods = ["", "/gin", "/temporal"];
+      const go = (...args: string[]) => execFileSync("go", args, { cwd: dir, stdio: "pipe" }).toString();
+      go(
+        "mod",
+        "edit",
+        ...mods.flatMap((m) => [`-require=${GO_MODULE}${m}@v0.2.0`, `-replace=${GO_MODULE}${m}=${sdk}${m}`]),
+      );
+      go("mod", "tidy");
+      go("vet", "./...");
+      go("build", "./...");
+    },
+    600_000,
+  );
 });

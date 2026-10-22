@@ -1,5 +1,20 @@
 import { SDK_VERSION } from "../version.js";
-import type { Detection, EcsTask } from "./detect.js";
+import type { Detection, EcsTask, Unit } from "./detect.js";
+import {
+  GO_ADAPTERS,
+  GO_MODULE,
+  type GoWire,
+  goAlias,
+  goImports,
+  goUnitFiles,
+  isRouter,
+  useLine,
+  wireGrpcClients,
+  wireGrpcServer,
+  wireRouter,
+  wireSlog,
+  wireTemporalWorker,
+} from "./golang.js";
 import { joinPath, type Repo } from "./repo.js";
 import { indentAt, matchBracket } from "./scan.js";
 import { tfBlocks } from "./terraform.js";
@@ -12,9 +27,14 @@ import { tfBlocks } from "./terraform.js";
 
 export type Edit = { path: string; before: string | null; after: string; why: string };
 export type Manual = { unit: string; what: string };
-export type Change = { edits: Edit[]; manual: Manual[] };
+export type Change = {
+  edits: Edit[];
+  manual: Manual[];
+  /** The files changed for each unit (a Go router is often built outside main.go). */
+  unitFiles?: Record<string, string[]>;
+};
 
-export const GO_MODULE = "github.com/lcbasu/pagerless-go";
+export { GO_MODULE };
 export const SSM_DATA = "data.aws_ssm_parameter.pagerless_key";
 
 const AUTO_RE = /(?:from\s+|import\s+|require\(\s*)["']pagerless\/auto["']/;
@@ -218,7 +238,10 @@ export function addDependency(text: string, name: string, range: string): string
 export function addGoImports(text: string, paths: string[]): string {
   const pathOf = (l: string) => /"([^"]+)"/.exec(l)?.[1] ?? "";
   const isStd = (p: string) => !p.split("/")[0]?.includes(".");
-  const line = (p: string) => (p === GO_MODULE ? `\tpagerless "${p}"` : `\t"${p}"`);
+  const line = (p: string) => {
+    const alias = goAlias(p);
+    return alias ? `\t${alias} "${p}"` : `\t"${p}"`;
+  };
   const block = /^import \(\n([\s\S]*?)\n\)/m.exec(text);
   if (!block) {
     const imports = [...text.matchAll(/^import\s+(?:\w+\s+)?"([^"]+)"[^\S\n]*\n/gm)];
@@ -284,8 +307,9 @@ export function addGoImports(text: string, paths: string[]): string {
 }
 
 /**
- * Go main: Init on start, flush on exit, and the HTTP handler wrapped. Gin's engine is an
- * http.Handler, so the same wrap reports its 5xx (gin.Recovery turns panics into 500s).
+ * Go main: Init on start, flush on exit, and, for a plain net/http server, the handler wrapped.
+ * Routers (Gin, Echo, chi…) get their own adapter where they are built instead (goChanges): it
+ * sees panics before the router's recovery and names routes by template.
  */
 export function goMain(text: string, framework: string | null): { text: string; manual: string | null } {
   if (/\bpagerless\.Init\(/.test(text)) return { text, manual: null };
@@ -300,8 +324,7 @@ export function goMain(text: string, framework: string | null): { text: string; 
 \t}()
 ${text.slice(at)}`;
   let manual: string | null = null;
-  const http = framework === "gin" || framework === "net/http" || framework === "echo";
-  if (http) {
+  if (framework === "net/http") {
     // Only inside main's own body, line by line in code: never a comment, a const block or another func.
     const open = at - 2;
     const close = matchBracket(out, open, "go");
@@ -404,6 +427,7 @@ export function changes(base: Repo, d: Detection, o: PlanOptions): Change {
     working.set(e.path, e.after);
     out.edits.push(e);
   };
+  const touched: Record<string, string[]> = {};
   const range = `^${SDK_VERSION}`;
   const pkgDone = new Set<string>();
   const addPkg = (dir: string) => {
@@ -476,23 +500,9 @@ export function changes(base: Repo, d: Detection, o: PlanOptions): Change {
           );
         }
         break;
-      case "go": {
-        if (!u.entry) break;
-        const before = repo.read(u.entry);
-        if (before === null) break;
-        const r = goMain(before, u.framework);
-        if (r.text !== before)
-          record({
-            path: u.entry,
-            before,
-            after: r.text,
-            why:
-              "start Pagerless, flush on exit" +
-              (u.framework && u.framework !== "temporal" ? ", report 5xx and panics" : ""),
-          });
-        if (r.manual) out.manual.push({ unit: u.name, what: r.manual });
+      case "go":
+        goChanges(repo, u, d, record, out, touched);
         break;
-      }
       case "python":
         break;
     }
@@ -524,7 +534,84 @@ export function changes(base: Repo, d: Detection, o: PlanOptions): Change {
     if (after !== null && after !== before) record({ path, before, after, why: "let ECS read the key" });
   }
   // One edit per file: later edits to the same file build on earlier ones.
-  return { edits: mergeEdits(out.edits), manual: out.manual };
+  return { edits: mergeEdits(out.edits), manual: out.manual, unitFiles: touched };
+}
+
+/**
+ * A Go unit: Init and flush in main, then each framework's adapter where that framework is set
+ * up, in whichever of the unit's own files that is. Each step only inserts and checks for its
+ * own line first, so a second run changes nothing.
+ */
+function goChanges(
+  repo: Repo,
+  u: Unit,
+  d: Detection,
+  record: (e: Edit) => void,
+  out: Change,
+  touched: Record<string, string[]>,
+): void {
+  if (!u.entry) return;
+  const files = goUnitFiles(repo, u.dir);
+  const adapters = u.adapters ?? [];
+  const routers = adapters.filter(isRouter);
+  const plainHttp = routers.length === 0 && files.some((f) => goImports(repo.read(f) ?? "").includes("net/http"));
+  const mark = (path: string) => {
+    touched[u.name] = [...new Set([...(touched[u.name] ?? []), path])];
+  };
+  const save = (path: string, before: string, after: string, why: string) => {
+    if (after === before) return;
+    record({ path, before, after, why });
+    mark(path);
+  };
+  const entry = repo.read(u.entry);
+  if (entry !== null) {
+    const r = goMain(entry, plainHttp ? "net/http" : u.framework);
+    save(u.entry, entry, r.text, `start Pagerless, flush on exit${plainHttp ? ", report 5xx and panics" : ""}`);
+    if (r.manual) out.manual.push({ unit: u.name, what: r.manual });
+  }
+  /** Runs one wiring over the unit's files; false when no file had the thing to wire. */
+  const wire = (fn: (text: string) => GoWire | null, imports: string[], why: string, once = false): boolean => {
+    let found = false;
+    for (const f of files) {
+      if (once && found) break;
+      const before = repo.read(f);
+      if (before === null) continue;
+      const r = fn(before);
+      if (r === null) continue;
+      found = true;
+      if ("manual" in r) {
+        out.manual.push({ unit: u.name, what: r.manual });
+        continue;
+      }
+      if (r.text !== before) save(f, before, addGoImports(r.text, imports), why);
+    }
+    return found;
+  };
+  for (const a of routers) {
+    const info = GO_ADAPTERS[a];
+    const ok = wire((t) => wireRouter(t, a), [info.path], `report ${info.label} panics and per-route health`);
+    if (!ok) out.manual.push({ unit: u.name, what: `add ${useLine(a, "r")} where your ${info.label} router is built` });
+  }
+  if (routers.length > 0 && files.some((f) => /\bpagerless\.Middleware\(/.test(repo.read(f) ?? ""))) {
+    out.manual.push({
+      unit: u.name,
+      what: `remove pagerless.Middleware(…) around the ${GO_ADAPTERS[routers[0] ?? "gin"].label} router: its adapter records requests now (else they count twice)`,
+    });
+  }
+  if (adapters.includes("grpc")) {
+    const g = GO_ADAPTERS.grpc.path;
+    wire(wireGrpcServer, ["google.golang.org/grpc", g], "report gRPC server failures and per-method health");
+    wire(wireGrpcClients, ["google.golang.org/grpc", g], "report failed outbound gRPC calls");
+  }
+  if (adapters.includes("temporal")) {
+    wire(
+      (t) => wireTemporalWorker(t, d.temporalDynamic),
+      ["go.temporal.io/sdk/interceptor", GO_ADAPTERS.temporal.path],
+      "report Temporal failures; each scheduled run checks in",
+    );
+  }
+  // One logger is the default: wrap it once.
+  wire(wireSlog, [GO_MODULE], "capture Error logs", true);
 }
 
 function mergeEdits(edits: Edit[]): Edit[] {

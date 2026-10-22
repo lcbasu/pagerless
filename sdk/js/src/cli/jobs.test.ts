@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Job } from "./detect.js";
-import { jobSchedule, jobSlug } from "./jobs.js";
+import { jobSchedule, jobSlug, pingLine } from "./jobs.js";
 
 const job = (schedule: string): Job => ({ name: "x", schedule, source: "aws-scheduler", file: "a.tf" });
 
@@ -19,5 +19,11 @@ describe("job schedules for check-in pings", () => {
   it("slugs fit the check-in rules", () => {
     expect(jobSlug("proofsource-edge (cron)")).toBe("proofsource-edge-cron");
     expect(jobSlug("Nightly Report!")).toBe("nightly-report");
+  });
+  it("a Temporal schedule needs nothing once its worker has the interceptor", () => {
+    const j: Job = { name: "Nightly Export", schedule: "0 3 * * *", source: "temporal", file: "w.go" };
+    expect(pingLine(j, "https://events.pagerless.dev", true)).toMatch(/^nothing: /);
+    expect(pingLine(j, "https://events.pagerless.dev")).toContain("pagerlesstemporal.New(c)");
+    expect(pingLine(j, "https://events.pagerless.dev")).toContain('pagerless.CheckIn(ctx, "nightly-export"');
   });
 });
