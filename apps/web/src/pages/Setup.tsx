@@ -38,7 +38,7 @@ function SetupFrame({
               Step {step} of 3
             </span>
           </div>
-          <main id="main" className="pad" style={{ padding: "22px 24px" }}>
+          <main id="main" className="pad" style={{ padding: "var(--s5)" }}>
             <ScreenHead pager={pager} title={title} live />
             {children}
           </main>
@@ -259,16 +259,8 @@ export function SetupPeople() {
       title="Who should we wake?"
       pager={people.status === "ok" ? peoplePager(people.data) : LOADING_PAGER}
     >
-      <div className="two">
-        <PeopleList />
-        <div>
-          <h2 className="h3" style={{ marginTop: 0 }}>
-            How we reach you
-          </h2>
-          <ChannelList />
-        </div>
-      </div>
-      <div className="btn-row" style={{ marginTop: 20 }}>
+      <PeopleAndChannels />
+      <div className="btn-row" style={{ marginTop: "var(--s5)" }}>
         <button type="button" className="btn alt" onClick={() => navigate("/setup")}>
           Back
         </button>
@@ -277,6 +269,26 @@ export function SetupPeople() {
         </button>
       </div>
     </SetupFrame>
+  );
+}
+
+/** People in call order beside how we reach them: two columns, same headings, same top edge. */
+export function PeopleAndChannels() {
+  return (
+    <div className="two">
+      <section aria-labelledby="who-h">
+        <h2 id="who-h" className="h3" style={{ marginTop: 0 }}>
+          In this order
+        </h2>
+        <PeopleList />
+      </section>
+      <section aria-labelledby="how-h">
+        <h2 id="how-h" className="h3" style={{ marginTop: 0 }}>
+          How we reach you
+        </h2>
+        <ChannelList />
+      </section>
+    </div>
   );
 }
 
@@ -331,7 +343,7 @@ export function PeopleList() {
 
   return (
     <div>
-      <ul className="box" style={{ listStyle: "none", padding: 0, margin: 0 }}>
+      <ul className="box list">
         {sorted.map((p, i) => (
           <li key={p.id} className="row">
             <span className="av" aria-hidden="true">
@@ -354,7 +366,7 @@ export function PeopleList() {
               // Always offered: people approve from several devices, and a passkey lives on one device.
               <button
                 type="button"
-                className={`btn sm${here ? " alt" : " hot"}`}
+                className={`btn sm${here ? " alt" : ""}`}
                 onClick={savePasskey}
                 disabled={savingKey}
               >
@@ -440,7 +452,7 @@ export function ChannelList() {
 
   return (
     <div>
-      <ul className="box" style={{ listStyle: "none", padding: 0, margin: 0 }}>
+      <ul className="box list">
         {CHANNEL_CHOICES.map((choice) => {
           const matching = channels.data.filter((c) => choice.kinds.includes(c.kind));
           const on = matching.some(channelOn);
@@ -560,7 +572,7 @@ export function SetupHelper() {
         <button type="button" className="btn alt" onClick={() => navigate("/setup/people")}>
           Back
         </button>
-        <button type="button" className="btn hot" onClick={finish} disabled={busy}>
+        <button type="button" className="btn" onClick={finish} disabled={busy}>
           {busy ? "Saving…" : "Finish, go to my dashboard"}
         </button>
       </div>

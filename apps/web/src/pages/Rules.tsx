@@ -103,7 +103,7 @@ export function Rules() {
         sub="Only you can change these."
       />
       {error && <ErrorNote error={error} />}
-      <ul className="box" style={{ listStyle: "none", padding: 0, margin: 0 }}>
+      <ul className="box list">
         {RULE_ROWS.map((row) => {
           const locked = ALWAYS_NEVER.includes(row.kind);
           const factor =

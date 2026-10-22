@@ -2,7 +2,6 @@ import type { Channel, OutcomeCounts, Problem } from "@pagerless/schema";
 import { useState } from "react";
 import { Link } from "react-router";
 import type { FeedItem, Home as HomeData, ProblemView, Project } from "../api";
-import { Pager } from "../components/Lcd";
 import { ScreenHead } from "../components/ScreenHead";
 import { ErrorNote, Loading, useShell } from "../components/Shell";
 import { useDeps, useResource } from "../context";
@@ -19,7 +18,7 @@ import {
   weeklyPager,
 } from "../lib/pager";
 import { AskBox } from "./Problem";
-import { ChannelList, PeopleList } from "./Setup";
+import { ChannelList, PeopleAndChannels } from "./Setup";
 
 /** The week's counts, with one meaning everywhere (bug #18). Older servers only send fixed/needed. */
 export function weekCounts(h: HomeData): OutcomeCounts {
@@ -85,7 +84,7 @@ export function Home() {
           <span className="n">{h.stats.told}</span>
           <span>told you, no action</span>
         </div>
-        <div className={`box${week.neededYou > 0 ? " hot" : ""}`}>
+        <div className="box">
           <span className="n">{week.neededYou}</span>
           <span>needed you</span>
         </div>
@@ -102,7 +101,7 @@ export function Home() {
                   <time className="when" dateTime={new Date(g.last).toISOString()}>
                     {g.items.length > 1 ? `${shortClock(g.first)}–${shortClock(g.last)}` : shortClock(g.last)}
                   </time>
-                  <span className={`gly ${g.kind === "open" ? "needed" : g.kind}`} aria-hidden="true" />
+                  <span className={`gly ${g.kind}`} aria-hidden="true" />
                   <div>
                     <b>
                       {g.problemId ? (
@@ -135,7 +134,7 @@ export function Home() {
           </section>
         ))
       )}
-      <p style={{ marginTop: 16 }}>
+      <p className="h3">
         <Link to="/weekly">Weekly report</Link>
       </p>
     </>
@@ -298,7 +297,7 @@ export function Problems() {
       {list.length === 0 ? (
         <p className="muted">No problems yet.</p>
       ) : (
-        <ul className="box" style={{ listStyle: "none", padding: 0, margin: 0 }}>
+        <ul className="box list">
           {list.map((p) => (
             <li key={p.id} className="row feed">
               <span className={STATE_LABEL[p.state].cls}>{STATE_LABEL[p.state].text}</span>
@@ -358,7 +357,7 @@ export function Apps() {
           Add an app
         </Link>
       </ScreenHead>
-      <ul className="box" style={{ listStyle: "none", padding: 0, margin: 0, maxWidth: 560 }}>
+      <ul className="box list">
         {projects.data.map((p) => (
           <li key={p.id} className="row">
             <span className={`dot${p.state === "up" ? " up" : p.state === "down" ? " down" : ""}`} aria-hidden="true" />
@@ -425,7 +424,7 @@ export function Alerts() {
           {test.s === "error" && <ErrorNote error={test.error} />}
         </div>
       </ScreenHead>
-      <ul className="box" style={{ listStyle: "none", padding: 0, margin: 0, maxWidth: 560 }}>
+      <ul className="box list">
         <li className="row two">
           <div>
             <b>Wake me for</b>
@@ -452,9 +451,7 @@ export function Alerts() {
         </li>
       </ul>
       <h2 className="h3">Where alerts go</h2>
-      <div style={{ maxWidth: 560 }}>
-        <ChannelList />
-      </div>
+      <ChannelList />
     </>
   );
 }
@@ -468,15 +465,7 @@ export function People() {
         pager={people.status === "ok" ? peoplePager(people.data) : LOADING_PAGER}
         title="Who should we wake?"
       />
-      <div className="two">
-        <PeopleList />
-        <div>
-          <h2 className="h3" style={{ marginTop: 0 }}>
-            How we reach you
-          </h2>
-          <ChannelList />
-        </div>
-      </div>
+      <PeopleAndChannels />
     </>
   );
 }
@@ -516,7 +505,7 @@ export function Plan() {
         )}
         {error && <ErrorNote error={error} />}
       </ScreenHead>
-      <div style={{ maxWidth: 560 }}>
+      <div className="two peers">
         <div className={`box planc${p.plan === "free" ? " on" : ""}`}>
           <b>Free</b>
           <p className="muted">You + 1 backup · 3 apps · unlimited fixes</p>
@@ -527,8 +516,8 @@ export function Plan() {
           <p className="muted">More people · pay per alert · no seat price</p>
           {p.plan === "team" && <span className="st ok">Your plan</span>}
         </div>
-        <p className="note">Calls use your own Twilio. No markup.</p>
       </div>
+      <p className="note">Calls use your own Twilio. No markup.</p>
     </>
   );
 }
@@ -544,15 +533,15 @@ export function Weekly() {
   return (
     <>
       <title>This week · Pagerless</title>
-      <h1 className="h2">This week</h1>
-      <div className="dark-stage">
-        <Pager lines={pager.lines} tone={pager.tone} />
-      </div>
-      {neededYou > 0 && (
-        <p className="muted" style={{ marginTop: 12 }}>
-          Time from page to your answer: {lcdDuration(w.secondsSpent * 1000).toLowerCase()} in total.
-        </p>
-      )}
+      <ScreenHead
+        pager={pager}
+        title="This week"
+        sub={
+          neededYou > 0
+            ? `Time from page to your answer: ${lcdDuration(w.secondsSpent * 1000).toLowerCase()} in total.`
+            : undefined
+        }
+      />
     </>
   );
 }

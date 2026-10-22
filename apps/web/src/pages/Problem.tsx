@@ -377,12 +377,12 @@ function FixedView({ view, humanApproved }: { view: ProblemView; humanApproved: 
     <div className="two">
       <div>
         {problem.summary && (
-          <p className="muted" style={{ margin: "0 0 14px" }}>
+          <p className="muted" style={{ margin: "0 0 var(--s4)" }}>
             {problem.summary}
           </p>
         )}
         {followUps.length > 0 && (
-          <div className="box plain pad" style={{ marginBottom: 14 }}>
+          <div className="box plain pad" style={{ marginBottom: "var(--s4)" }}>
             <p>
               <b>Waiting for you</b>
             </p>
@@ -402,7 +402,7 @@ function FixedView({ view, humanApproved }: { view: ProblemView; humanApproved: 
         {humanApproved && humanApproved.policy === "ask" && problem.decision.floor && (
           <TeachRule action={humanApproved} floor={problem.decision.floor} />
         )}
-        <p style={{ marginTop: 14 }}>
+        <p style={{ marginTop: "var(--s4)" }}>
           <Link to="/home">Back to home</Link>
         </p>
       </div>
