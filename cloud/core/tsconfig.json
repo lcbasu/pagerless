@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "lib": ["ES2022", "ESNext.Disposable"],
+    "types": ["@cloudflare/workers-types", "@cloudflare/vitest-plugin/types"],
+    // Same type-only view of connectors as cloud/flows (some host adapters don't typecheck under workers-types).
+    "paths": { "@pagerless/connectors": ["../flows/src/connectors-shim.d.ts"] }
+  },
+  "include": ["src", "test"]
+}

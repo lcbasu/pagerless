@@ -1,0 +1,106 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  // pl-core: AccountDO (one per customer), the pl-ingest-events consumer, and the Escalate/Fix/Digest
+  // Workflows from @pagerless/flows. No public routes; api and deliver reach AccountDO by binding
+  // (script_name "pl-core"). Top level = local dev (make dev); env blocks use Terraform's names.
+  "name": "pl-core",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "observability": { "enabled": true },
+  "durable_objects": { "bindings": [{ "name": "ACCOUNT", "class_name": "AccountDO" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AccountDO"] }],
+  "queues": {
+    "consumers": [
+      {
+        "queue": "pl-ingest-events",
+        "max_batch_size": 100,
+        "max_batch_timeout": 1,
+        "max_retries": 10,
+        "dead_letter_queue": "pl-ingest-events-dlq"
+      }
+    ]
+  },
+  "r2_buckets": [{ "binding": "AUDIT", "bucket_name": "pl-audit" }],
+  "workflows": [
+    { "binding": "ESCALATE", "name": "pl-escalate", "class_name": "EscalateWorkflow" },
+    { "binding": "FIX", "name": "pl-fix", "class_name": "FixWorkflow" },
+    { "binding": "DIGEST", "name": "pl-digest", "class_name": "DigestWorkflow" }
+  ],
+  "services": [{ "binding": "DELIVER", "service": "pl-deliver" }],
+  // Secrets (wrangler secret put / .dev.vars): SECRETS_MASTER_KEY (32 bytes base64), ANTHROPIC_API_KEY,
+  // JEV_API_KEY, PL_CONNECTIONS. AI is unset locally, so @pagerless/decide replays recorded answers.
+  "vars": {
+    "WEBAUTHN_RP_ID": "localhost",
+    "WEBAUTHN_ORIGINS": "http://localhost:5180,http://localhost:8787",
+    "APP_URL": "http://localhost:5180",
+    "HEARTBEAT_SILENT_S": "300",
+    "ESCALATE_STEP_S": "5",
+    "VERIFY_WINDOW_S": "30"
+  },
+  "env": {
+    "staging": {
+      "name": "pl-staging-core",
+      "durable_objects": { "bindings": [{ "name": "ACCOUNT", "class_name": "AccountDO" }] },
+      "queues": {
+        "consumers": [
+          {
+            "queue": "pl-staging-ingest-events",
+            "max_batch_size": 100,
+            "max_batch_timeout": 1,
+            "max_retries": 10,
+            "dead_letter_queue": "pl-staging-ingest-events-dlq"
+          }
+        ]
+      },
+      "r2_buckets": [{ "binding": "AUDIT", "bucket_name": "pl-staging-audit" }],
+      "workflows": [
+        { "binding": "ESCALATE", "name": "pl-staging-escalate", "class_name": "EscalateWorkflow" },
+        { "binding": "FIX", "name": "pl-staging-fix", "class_name": "FixWorkflow" },
+        { "binding": "DIGEST", "name": "pl-staging-digest", "class_name": "DigestWorkflow" }
+      ],
+      "services": [{ "binding": "DELIVER", "service": "pl-staging-deliver" }],
+      "vars": {
+        "WEBAUTHN_RP_ID": "staging.pagerless.dev",
+        "WEBAUTHN_ORIGINS": "https://app.staging.pagerless.dev",
+        "APP_URL": "https://app.staging.pagerless.dev",
+        "HEARTBEAT_SILENT_S": "300",
+        "ESCALATE_STEP_S": "300",
+        "VERIFY_WINDOW_S": "300",
+        "AI": "live"
+      }
+    },
+    "production": {
+      "name": "pl-prod-core",
+      "durable_objects": { "bindings": [{ "name": "ACCOUNT", "class_name": "AccountDO" }] },
+      "queues": {
+        "consumers": [
+          {
+            "queue": "pl-prod-ingest-events",
+            "max_batch_size": 100,
+            "max_batch_timeout": 1,
+            "max_retries": 10,
+            "dead_letter_queue": "pl-prod-ingest-events-dlq"
+          }
+        ]
+      },
+      "r2_buckets": [{ "binding": "AUDIT", "bucket_name": "pl-prod-audit" }],
+      "workflows": [
+        { "binding": "ESCALATE", "name": "pl-prod-escalate", "class_name": "EscalateWorkflow" },
+        { "binding": "FIX", "name": "pl-prod-fix", "class_name": "FixWorkflow" },
+        { "binding": "DIGEST", "name": "pl-prod-digest", "class_name": "DigestWorkflow" }
+      ],
+      "services": [{ "binding": "DELIVER", "service": "pl-prod-deliver" }],
+      "vars": {
+        "WEBAUTHN_RP_ID": "pagerless.dev",
+        "WEBAUTHN_ORIGINS": "https://app.pagerless.dev",
+        "APP_URL": "https://app.pagerless.dev",
+        "HEARTBEAT_SILENT_S": "300",
+        "ESCALATE_STEP_S": "300",
+        "VERIFY_WINDOW_S": "300",
+        "AI": "live"
+      }
+    }
+  }
+}
