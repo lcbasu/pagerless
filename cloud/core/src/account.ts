@@ -1507,10 +1507,6 @@ export class AccountDO
   }
 
   /**
-   * Escalate reports every send. The first ok delivery sets pagedAt (the start of "human time" in the
-   * weekly report). Idempotent per `key`, so a retried workflow step records once.
-   */
-  /**
    * One escalation at a time per problem (B1: a failed fix used to start a second run next to the
    * first, and everyone was paged twice). See AccountEscalationApi for the rules.
    */
@@ -1542,6 +1538,10 @@ export class AccountDO
     });
   }
 
+  /**
+   * Escalate reports every send. The first ok delivery sets pagedAt (the start of "human time" in the
+   * weekly report). Idempotent per `key`, so a retried workflow step records once.
+   */
   async recordDelivery(problemId: string, d: DeliveryRecord): Promise<void> {
     const kind = ChannelKind.safeParse(d?.channelKind);
     if (
