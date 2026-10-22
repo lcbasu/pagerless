@@ -6,6 +6,7 @@ import { ScreenHead } from "../components/ScreenHead";
 import { ErrorNote, Loading } from "../components/Shell";
 import { Wordmark } from "../components/Wordmark";
 import { useDeps, useResource } from "../context";
+import { passkeyHere, savePasskeyHere } from "../lib/devicePasskey";
 import { connectPager, LOADING_PAGER, type PagerView, peoplePager, setupHelperPager } from "../lib/pager";
 
 function SetupFrame({
@@ -288,6 +289,8 @@ export function PeopleList() {
   const [email, setEmail] = useState("");
   const [err, setErr] = useState<Error | null>(null);
   const [savingKey, setSavingKey] = useState(false);
+  // Re-read after saving, so the row updates without a reload.
+  const [savedHere, setSavedHere] = useState(0);
 
   async function invite(e: FormEvent) {
     e.preventDefault();
@@ -307,8 +310,9 @@ export function PeopleList() {
     setSavingKey(true);
     setErr(null);
     try {
-      const options = await api.passkeyRegisterOptions();
-      await api.passkeyRegisterVerify(await passkey.register(options));
+      if (me.status !== "ok") return;
+      await savePasskeyHere(api, passkey, me.data.person.id);
+      setSavedHere((n) => n + 1);
       me.reload();
     } catch (x) {
       setErr(x instanceof Error ? x : new Error(String(x)));
@@ -322,6 +326,8 @@ export function PeopleList() {
   const sorted = [...people.data].sort((a, b) => a.order - b.order);
   const myId = me.status === "ok" ? me.data.person.id : null;
   const first = sorted[0];
+  // The server only knows "has a passkey somewhere"; only this browser knows if one is here (bug e).
+  const here = myId !== null && savedHere >= 0 && passkeyHere(myId);
 
   return (
     <div>
@@ -335,13 +341,24 @@ export function PeopleList() {
               <b>{p.name}</b>
               <p className="muted">
                 {i === 0 ? "First" : `If ${first?.name ?? "they"} doesn't answer in 10 min`}
-                {p.id === myId && me.status === "ok" && me.data.hasPasskey ? " · passkey saved" : ""}
+                {p.id === myId && me.status === "ok"
+                  ? here
+                    ? " · passkey on this device"
+                    : me.data.hasPasskey
+                      ? " · passkey on another device"
+                      : " · no passkey yet"
+                  : ""}
               </p>
             </div>
             {p.id === myId && me.status === "ok" ? (
               // Always offered: people approve from several devices, and a passkey lives on one device.
-              <button type="button" className="btn sm" onClick={savePasskey} disabled={savingKey}>
-                {savingKey ? "Waiting…" : me.data.hasPasskey ? "Add a passkey for this device" : "Save a passkey"}
+              <button
+                type="button"
+                className={`btn sm${here ? " alt" : " hot"}`}
+                onClick={savePasskey}
+                disabled={savingKey}
+              >
+                {savingKey ? "Waiting…" : here ? "Add again" : "Add one for this device"}
               </button>
             ) : (
               <span className={`st${p.id === myId || p.role === "owner" ? " ok" : ""}`}>

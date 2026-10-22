@@ -40,6 +40,18 @@ describe("setup step 2: people and channels", () => {
     expect(await screen.findByText("Ari")).toBeInTheDocument();
   });
 
+  it("e: never claims a passkey on this device it doesn't know about; adding one here says so", async () => {
+    // Regression (live demo, 22 Oct): "passkey saved" while no passkey worked on this device.
+    localStorage.clear();
+    renderApp("/people");
+    expect(await screen.findByText(/passkey on another device/)).toBeInTheDocument();
+    expect(screen.queryByText(/passkey saved/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Add one for this device" }));
+    expect(await screen.findByText(/passkey on this device/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add again" })).toBeInTheDocument();
+    localStorage.clear();
+  });
+
   it("turning a channel on saves it", async () => {
     const { server } = renderApp("/setup/people");
     const slack = await screen.findByRole("checkbox", { name: /Slack or Telegram/ });
