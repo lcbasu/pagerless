@@ -148,18 +148,22 @@ export async function connect(args: ConnectArgs, deps: ConnectDeps): Promise<num
       install: args.install,
       toolsPage: `${api.base}/apps${project ? `/${encodeURIComponent(project.id)}/tools` : ""}`,
     });
-    say(renderPlan(plan, s));
-    const diff = renderDiff(plan, s);
-    if (diff) {
-      say(s.bold(`Changes (${plan.change.edits.length} file${plan.change.edits.length === 1 ? "" : "s"})`));
-      term.out(diff);
-      say();
-    }
+    const showPlan = () => {
+      say(renderPlan(plan, s));
+      const diff = renderDiff(plan, s);
+      if (diff) {
+        say(s.bold(`Changes (${plan.change.edits.length} file${plan.change.edits.length === 1 ? "" : "s"})`));
+        term.out(diff);
+        say();
+      }
+    };
 
     if (args.dryRun) {
+      showPlan();
       say(s.dim("Dry run: nothing was changed and nothing was sent. Run without --dry-run to sign in and apply."));
       return 0;
     }
+    plan.cloudflareConnected = await cloudflareAllConnected(api, plan, project);
 
     const env: KeyEnv = { endpoint: caps?.eventsUrl ?? null, awsProfile: args.awsProfile };
     // No --aws-profile: find the profile that reaches the account the Terraform deploys to.
@@ -177,10 +181,12 @@ export async function connect(args: ConnectArgs, deps: ConnectDeps): Promise<num
     // An earlier run's edits still uncommitted (one without the PR step, or one that stopped) go in this PR.
     const owned = args.pr ? await ownedByConnect(run, deps.repo, plan) : [];
     if (plan.change.edits.length === 0 && missing.length === 0 && owned.length === 0) {
-      say(`${s.green("✓")} Already connected. Nothing to change.`);
-      await report(api, plan, project);
+      // A rerun with nothing to do: one line, not the whole plan again.
+      const r = await report(api, plan, project);
+      say(`${s.green("✓")} Already connected: ${connectedLine(r).replace(/^Connected /, "")}. Nothing to change.`);
       return 0;
     }
+    showPlan();
     if (!args.yes) {
       if (!term.interactive) {
         say("Not a terminal, so not applying. Rerun with --yes to apply without asking.");
@@ -575,6 +581,26 @@ export function prBody(plan: Plan): string {
     "Keys aren't in this PR: they were put in your secret stores (Workers secrets, SSM and the like).",
     ...(next.length > 0 ? ["", "## After merging", ...next] : []),
   ].join("\n");
+}
+
+/** Every Cloudflare service already has undo access (asked of the server; unsure is false). */
+async function cloudflareAllConnected(api: CliApi, plan: Plan, project: { id: string } | null): Promise<boolean> {
+  const cf = plan.detection.units.filter(
+    (u) => u.deploy.kind === "cloudflare-worker" || u.deploy.kind === "cloudflare-pages",
+  );
+  if (!project || cf.length === 0) return false;
+  const have = new Set(
+    (await api.connections(project.id).catch(() => [])).filter((c) => c.hostId === "cloudflare").map((c) => c.resource),
+  );
+  return cf.every((u) =>
+    have.has(
+      u.deploy.kind === "cloudflare-worker"
+        ? u.deploy.name
+        : u.deploy.kind === "cloudflare-pages"
+          ? u.deploy.project
+          : u.name,
+    ),
+  );
 }
 
 /** `placed`: keys this run put somewhere new (null in the PR body, written before keys are placed). */
