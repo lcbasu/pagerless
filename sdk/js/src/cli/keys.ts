@@ -41,6 +41,9 @@ export async function hasKey(t: KeyTarget, run: Runner, files: Files, env: KeyEn
       const r = await run.run("npx", ["--yes", "wrangler", "pages", "secret", "list", "--project-name", t.project], {
         cwd: t.dir,
       });
+      // A Pages project that isn't in this Cloudflare account has nothing to place: not "missing", or every
+      // rerun would ask "Apply these changes?" for a key it then skips (proofsource's obility-site).
+      if (r.code !== 0 && /does not exist|project not found/i.test(`${r.stderr}\n${r.stdout}`)) return true;
       return r.code === 0 && /\bPAGERLESS_KEY\b/.test(r.stdout);
     }
     case "ssm": {
