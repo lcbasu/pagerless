@@ -52,3 +52,18 @@ describe("onlyClientKeys", () => {
     expect(onlyClientKeys("")).toBe(false);
   });
 });
+
+describe("a rerun with nothing left to do (proofsource, 0.2.10)", () => {
+  it("doesn't count a Pages project missing from the account as a missing key", async () => {
+    const t = { kind: "wrangler-pages", project: "obility-site", dir: "apps/obility" } as const;
+    const r: Runner = {
+      run: async () => ({
+        code: 1,
+        stdout: "",
+        stderr: "✘ [ERROR] Project not found. The specified project name does not match",
+      }),
+      has: async () => true,
+    };
+    expect(await hasKey(t, r, mem(), env)).toBe(true);
+  });
+});

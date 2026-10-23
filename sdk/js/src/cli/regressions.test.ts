@@ -461,3 +461,16 @@ describe("the report names where each unit runs (services map, 0.2.10)", () => {
     expect(reportDeploy({ ...u, deploy: { kind: "vercel" } })).toEqual({ kind: "vercel", names: [] });
   });
 });
+
+describe("next steps after a run", () => {
+  it("says nothing about deploying when nothing was edited and no key was placed", async () => {
+    const { nextSteps } = await import("./connect.js");
+    const repo = diskRepo(MONO);
+    const d = detect(repo, "proofsource");
+    const plan = buildPlan(repo, d, { caps: null, projectName: "proofsource", hasVercel: false, install: true });
+    const done = { ...plan, change: { ...plan.change, edits: [] } };
+    expect(nextSteps(done, 0)).toEqual([]);
+    expect(nextSteps(done, 1)[0]).toMatch(/pick up their new key/);
+    expect(nextSteps(plan, null).join(" ")).toMatch(/After merging/);
+  });
+});

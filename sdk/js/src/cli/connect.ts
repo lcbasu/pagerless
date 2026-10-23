@@ -266,7 +266,9 @@ export async function connect(args: ConnectArgs, deps: ConnectDeps): Promise<num
     const r = await report(api, plan, project);
     say();
     say(s.bold(`${connectedLine(r)}.`));
-    for (const line of nextSteps(plan)) say(`  ${line}`);
+    const next = nextSteps(plan, placements.filter((p) => p.state === "placed").length);
+    if (next.length === 0) say("  Nothing to deploy: everything was already in place.");
+    for (const line of next) say(`  ${line}`);
     if (placements.some((p) => p.state === "failed")) {
       say(
         s.amber("Some keys weren't placed (see ✗ above). Fix that, then run connect again: it only does what's left."),
@@ -575,16 +577,20 @@ export function prBody(plan: Plan): string {
   ].join("\n");
 }
 
-export function nextSteps(plan: Plan): string[] {
+/** `placed`: keys this run put somewhere new (null in the PR body, written before keys are placed). */
+export function nextSteps(plan: Plan, placed: number | null = null): string[] {
   const d = plan.detection;
   const out: string[] = [];
+  // Nothing edited and no key newly placed: nothing to merge or deploy (it said "Run make deploy" anyway).
+  if (plan.change.edits.length === 0 && placed === 0) return [];
   const tf = plan.change.edits.some((e) => e.path.endsWith(".tf"));
   const deploy = plan.deploy ? `run ${plan.deploy}` : "deploy as usual";
   const lit = "Your setup screen lights up when the first service checks in.";
   if (tf && d.tfDir) out.push(`After merging: terraform apply in ${d.tfDir}/ (gives ECS its key), then ${deploy}.`);
   else if (plan.change.edits.length > 0) out.push(`After merging: ${deploy}.`);
   const keys = [...new Set(plan.keys.map((k) => keyWhere(k.target)))];
-  if (keys.length > 0 && out.length === 0) out.push(`${deploy[0]?.toUpperCase()}${deploy.slice(1)}.`);
+  if (keys.length > 0 && out.length === 0)
+    out.push(`${deploy[0]?.toUpperCase()}${deploy.slice(1)} so services pick up their new key.`);
   if (out.length > 0) out.push(lit);
   return out;
 }
