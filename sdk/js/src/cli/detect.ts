@@ -15,7 +15,13 @@ export type Runtime = "node" | "bun" | "deno" | "go" | "cloudflare" | "python" |
 export type Deploy =
   | { kind: "cloudflare-worker"; name: string }
   | { kind: "cloudflare-pages"; project: string }
-  | { kind: "ecs"; service: string; taskDefinition: string }
+  | {
+      kind: "ecs";
+      service: string;
+      taskDefinition: string;
+      /** The names it has in ECS, resolved through var./local. defaults: service, task family, container. */
+      names: string[];
+    }
   | { kind: "lambda"; functions: string[] }
   | { kind: "vercel" }
   | { kind: "railway" }
@@ -554,7 +560,7 @@ function lambdaDir(l: TfResource, archives: TfResource[], vars: Vars): string | 
   return lit ? dirOf(resolve(lit)) : null;
 }
 
-function pythonUnits(lambdas: TfResource[], archives: TfResource[], vars: Vars): Unit[] {
+function pythonUnits(lambdas: TfResource[], archives: TfResource[], vars: Vars, locals: Vars): Unit[] {
   const out: Unit[] = [];
   for (const l of lambdas) {
     if (!(strAttr(l.body, "runtime") ?? "").startsWith("python")) continue;
@@ -566,7 +572,7 @@ function pythonUnits(lambdas: TfResource[], archives: TfResource[], vars: Vars):
       framework: "lambda",
       // No Python package yet: Lambda errors reach Pagerless through their CloudWatch alarms.
       entry: null,
-      deploy: { kind: "lambda", functions: [sub(strAttr(l.body, "function_name") ?? l.name, vars)] },
+      deploy: { kind: "lambda", functions: [subAll(strAttr(l.body, "function_name") ?? l.name, vars, locals)] },
     });
   }
   return out;
@@ -581,6 +587,14 @@ function sub(s: string, vars: Vars): string {
   return s.replace(/\$\{var\.([\w-]+)\}/g, (m, k: string) => vars.get(k) ?? m);
 }
 
+/** `${local.prefix}x` and `${var.name}-x` → literal when both resolve through plain defaults; else left as is. */
+function subAll(s: string, vars: Vars, locals: Vars): string {
+  return sub(
+    s.replace(/\$\{local\.([\w-]+)\}/g, (m, k: string) => locals.get(k) ?? m),
+    vars,
+  );
+}
+
 /** Literal names only: one with an unresolved `${…}` can't be looked up in AWS. */
 function literal(s: string | null, vars: Vars): string | null {
   if (s === null) return null;
@@ -591,6 +605,8 @@ function literal(s: string | null, vars: Vars): string | null {
 type Aws = {
   archives: TfResource[];
   vars: Vars;
+  /** `locals { k = "…" }` string values, with their `${var.…}` already resolved. */
+  locals: Vars;
   tfDir: string | null;
   region: string | null;
   topics: Topic[];
@@ -604,6 +620,7 @@ function aws(repo: Repo): Aws {
   const res: TfResource[] = [];
   const archives: TfResource[] = [];
   const vars: Vars = new Map();
+  const rawLocals: Vars = new Map();
   let region: string | null = null;
   let regionVar: string | null = null;
   for (const f of repo.files.filter((x) => x.endsWith(".tf"))) {
@@ -613,6 +630,11 @@ function aws(repo: Repo): Aws {
     for (const m of text.matchAll(/variable\s+"([\w-]+)"\s*\{[^}]*?\bdefault\s*=\s*"([^"$]*)"/g)) {
       if (!vars.has(m[1] ?? "")) vars.set(m[1] ?? "", m[2] ?? "");
     }
+    for (const b of text.matchAll(/^locals\s*\{([\s\S]*?)^\}/gm)) {
+      for (const m of (b[1] ?? "").matchAll(/^[ \t]*([\w-]+)[ \t]*=[ \t]*"([^"\n]*)"[ \t]*$/gm)) {
+        if (!rawLocals.has(m[1] ?? "")) rawLocals.set(m[1] ?? "", m[2] ?? "");
+      }
+    }
     // The default provider only: an aliased one (proofsource's backup copy region) isn't where things run.
     for (const p of text.matchAll(/provider\s+"aws"\s*\{([^}]*)\}/g)) {
       const body = p[1] ?? "";
@@ -621,6 +643,7 @@ function aws(repo: Repo): Aws {
       regionVar ??= /^\s*region\s*=\s*var\.([\w-]+)\s*$/m.exec(body)?.[1] ?? null;
     }
   }
+  const locals: Vars = new Map([...rawLocals].map(([k, v]) => [k, sub(v, vars)]));
   // `region = var.region` (proofsource's shape): use the variable's default.
   if (!region && regionVar) region = vars.get(regionVar) || null;
   const of = (t: string) => res.filter((r) => r.type === t);
@@ -685,7 +708,7 @@ function aws(repo: Repo): Aws {
   const byDir = new Map<string, number>();
   for (const r of res) if (r.type.startsWith("aws_")) byDir.set(dirOf(r.file), (byDir.get(dirOf(r.file)) ?? 0) + 1);
   const tfDir = [...byDir].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
-  return { tfDir, region, topics, alarms, jobs, ecs, lambdas: of("aws_lambda_function"), archives, vars };
+  return { tfDir, region, topics, alarms, jobs, ecs, lambdas: of("aws_lambda_function"), archives, vars, locals };
 }
 
 /**
@@ -704,6 +727,19 @@ function matchEcs(unit: Unit, ecs: EcsTask[]): EcsTask | null {
     ecs.find((t) => [t.family, t.service].some((x) => norm(x).endsWith(`-${n}`))) ??
     null
   );
+}
+
+/**
+ * What a task is called in ECS, so signals under any of those names find their unit: the service
+ * ("proofsource-api-api"), the task family and the container. Unresolvable names are left out.
+ */
+function ecsNames(t: EcsTask, vars: Vars, locals: Vars): string[] {
+  const out: string[] = [];
+  for (const raw of [t.service, t.family, t.container]) {
+    const n = raw === null ? null : subAll(raw, vars, locals);
+    if (n && !n.includes("${") && !out.includes(n)) out.push(n);
+  }
+  return out;
 }
 
 // ------------------------------------------------------------------ Dockerfiles
@@ -747,7 +783,12 @@ export function detect(repo: Repo, repoName: string): Detection {
     if (t)
       return {
         ...u,
-        deploy: { kind: "ecs", service: t.service ?? t.family ?? t.resource, taskDefinition: t.resource },
+        deploy: {
+          kind: "ecs",
+          service: t.service ?? t.family ?? t.resource,
+          taskDefinition: t.resource,
+          names: ecsNames(t, a.vars, a.locals),
+        },
       };
     if (u.runtime === "node" || u.runtime === "bun") {
       if (
@@ -771,7 +812,7 @@ export function detect(repo: Repo, repoName: string): Detection {
     return null;
   };
   const kept = [...goUnits(repo), ...node].map(deployed).filter((u): u is Unit => u !== null);
-  const py = pythonUnits(a.lambdas, a.archives, a.vars);
+  const py = pythonUnits(a.lambdas, a.archives, a.vars, a.locals);
   const devices = LANGS.flatMap((l) => l.detect(repo));
   // An extension's package.json is its bundler's, not a Node service.
   const deviceDirs = new Set(devices.filter((u) => u.runtime === "extension").map((u) => u.dir));

@@ -2,8 +2,10 @@ import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { CliDeploy, CliReport } from "@pagerless/schema/cli";
 import { describe, expect, it } from "vitest";
 import { addBrowserInit, chainPagesMiddleware, changes, GO_MODULE, goMain } from "./codemod.js";
+import { buildReport, reportDeploy } from "./connect.js";
 import { detect } from "./detect.js";
 import { unifiedDiff } from "./diff.js";
 import { buildPlan, renderPlan, style } from "./plan.js";
@@ -410,5 +412,52 @@ describe("proofsource PR 1528 (0.2.5)", () => {
       deployCommand(memoryRepo({ "package.json": JSON.stringify({ scripts: { deploy: "wrangler deploy" } }) }), "pnpm"),
     ).toBe("pnpm run deploy");
     expect(deployCommand(memoryRepo({ Makefile: "deploy := yes\n" }), "npm")).toBeNull();
+  });
+});
+
+describe("the report names where each unit runs (services map, 0.2.10)", () => {
+  /** Terraform's `${…}` in test strings, without a template placeholder. */
+  const $ = "$";
+  const repo = diskRepo(MONO);
+  const plan = buildPlan(repo, detect(repo, "proofsource"), {
+    caps: null,
+    projectName: "proofsource",
+    hasVercel: false,
+    install: false,
+  });
+  const r = buildReport(plan, "prj_1");
+  const unit = (n: string) => r.units.find((u) => u.name === n);
+
+  it("the api's ECS service as deployed (var.name resolved), its family and container; the report validates", () => {
+    expect(unit("api")?.deploy).toEqual({ kind: "ecs", names: ["proofsource-api-api", "api"] });
+    expect(unit("worker")?.deploy).toEqual({ kind: "ecs", names: ["proofsource-api-worker", "worker"] });
+    expect(unit("dashboard")?.deploy).toEqual({ kind: "ecs", names: ["proofsource-api-ui-edge", "dashboard"] });
+    // A task with no service (a one-off migration) still has its family.
+    expect(unit("migrate")?.deploy).toEqual({ kind: "ecs", names: ["proofsource-api-migrate", "migrate"] });
+    expect(unit("edge_probe")?.deploy).toEqual({ kind: "lambda", names: ["proofsource-api-edge-probe"] });
+    expect(unit("proofsource-site")?.deploy).toEqual({ kind: "cloudflare-pages", names: ["proofsource-site"] });
+    expect(CliReport.parse(r)).toEqual(r);
+    expect(r.units.every((u) => u.deploy !== undefined)).toBe(true);
+  });
+
+  it("resolves local. defaults, and leaves out names that can't be resolved", () => {
+    const tf = memoryRepo({
+      "cmd/api/main.go": 'package main\n\nimport "github.com/gin-gonic/gin"\n\nfunc main() { gin.New() }\n',
+      "cmd/api/Dockerfile": "FROM scratch\n",
+      "go.mod": "module x\n",
+      "infra/vars.tf": 'variable "name" {\n  default = "shop"\n}\nvariable "env" {\n  type = string\n}\n',
+      "infra/main.tf": `locals {\n  prefix = "${$}{var.name}-prod"\n}\n\nresource "aws_ecs_task_definition" "api" {\n  family = "${$}{var.env}-api"\n  container_definitions = jsonencode([{\n    name = "api"\n  }])\n}\n\nresource "aws_ecs_service" "api" {\n  name            = "${$}{local.prefix}-api"\n  task_definition = aws_ecs_task_definition.api.arn\n}\n`,
+    });
+    const api = detect(tf, "shop").units.find((u) => u.name === "api");
+    expect(api && reportDeploy(api)).toEqual({ kind: "ecs", names: ["shop-prod-api", "api"] });
+  });
+
+  it("caps names at 20 and drops ones the server would refuse", () => {
+    const functions = [...Array.from({ length: 25 }, (_, i) => `fn-${i}`), "a<b", "", `${$}{var.x}-y`];
+    const u = { name: "x", dir: ".", runtime: "python", framework: "lambda", entry: null } as const;
+    const out = reportDeploy({ ...u, deploy: { kind: "lambda", functions } });
+    expect(out.names).toEqual(functions.slice(0, 20));
+    expect(CliDeploy.parse(out)).toEqual(out);
+    expect(reportDeploy({ ...u, deploy: { kind: "vercel" } })).toEqual({ kind: "vercel", names: [] });
   });
 });
