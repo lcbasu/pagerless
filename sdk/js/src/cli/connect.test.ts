@@ -264,7 +264,14 @@ describe("npx pagerless connect --yes", () => {
     expect(srv.reports).toEqual([
       {
         projectId: "prj_1",
-        units: expect.arrayContaining([{ name: "api", runtime: "go", framework: "gin" }]),
+        units: expect.arrayContaining([
+          {
+            name: "api",
+            runtime: "go",
+            framework: "gin",
+            deploy: { kind: "ecs", names: ["proofsource-api", "api"] },
+          },
+        ]),
         services: 7,
         alarms: 4,
         jobs: 7,

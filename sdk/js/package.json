@@ -1,6 +1,6 @@
 {
   "name": "pagerless",
-  "version": "0.2.9",
+  "version": "0.2.10",
   "description": "Pagerless: wake the right person when your app breaks. One import groups, scrubs and sends errors.",
   "keywords": [
     "error-tracking",
