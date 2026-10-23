@@ -1,4 +1,4 @@
-import type { Channel, OutcomeCounts, Problem } from "@pagerless/schema";
+import { type Channel, type OutcomeCounts, type Problem, serviceLabel } from "@pagerless/schema";
 import { Fragment, useState } from "react";
 import { Link } from "react-router";
 import type { FeedItem, Home as HomeData, ProblemView, Project } from "../api";
@@ -20,6 +20,7 @@ import {
 } from "../lib/pager";
 import { Jobs } from "./Jobs";
 import { AskBox } from "./Problem";
+import { appHref } from "./Services";
 import { defaultLevels, PeopleList } from "./Setup";
 
 /** The week's counts, with one meaning everywhere (bug #18). Older servers only send fixed/needed. */
@@ -403,6 +404,7 @@ function ProblemRow({ problem: p }: { problem: Problem }) {
         <b>
           <Link to={`/problems/${p.id}`}>{p.title}</Link>
         </b>
+        {p.service && <span className="chip">{serviceLabel(p.service)}</span>}
         {line && <p className="muted">{line}</p>}
       </div>
       <time className="when" dateTime={new Date(p.openedAt).toISOString()}>
@@ -455,7 +457,9 @@ export function Apps() {
                 aria-hidden="true"
               />
               <div>
-                <b>{p.name}</b>
+                <b>
+                  <Link to={appHref(p.id)}>{p.name}</Link>
+                </b>
                 <p className="muted">{appLine(p, now(), openFor(p.id))}</p>
               </div>
               <Link

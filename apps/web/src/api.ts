@@ -23,6 +23,8 @@ import {
   ProjectState as ProjectStateSchema,
   ProjectStatusView,
   ProjectView,
+  ServiceActivityView,
+  ServicesView,
   TimelineItem as TimelineItemSchema,
   WeeklyView,
 } from "@pagerless/schema";
@@ -48,6 +50,8 @@ import { z } from "zod";
  *   GET  /v1/projects/:id/status             → ProjectStatus
  *   GET  /v1/projects/:id/checkins           → { checkins } (scheduled jobs)
  *   PUT  /v1/projects/:id/checkins/:slug     CheckInEdit → { checkin } (owner only)
+ *   GET  /v1/projects/:id/services           → ServicesView (failing first)
+ *   GET  /v1/projects/:id/services/:name/activity?limit= → ServiceActivityView (newest first)
  *   POST /v1/projects/:id/keys               → { key, id } (owner only; key shown once)
  *   PUT  /v1/projects/:id/keys/:keyId/hook-secrets/:tool  { secret } → { source, saved } (owner only)
  *   GET  /v1/problems?state=                 → { problems }
@@ -211,6 +215,15 @@ export function createApi({ fetch: doFetch, base = "" }: ApiOptions) {
         z.object({ checkin: CheckInView }),
         CheckInEdit.parse(edit),
       ).then((r) => r.checkin),
+    /** Every service of an app: what it runs on, its status, what watches it. */
+    services: (projectId: string) => call("GET", `/v1/projects/${enc(projectId)}/services`, ServicesView),
+    /** The signals one service sent, newest first. `limit` is capped by the server. */
+    serviceActivity: (projectId: string, name: string, limit?: number) =>
+      call(
+        "GET",
+        `/v1/projects/${enc(projectId)}/services/${enc(name)}/activity${limit ? `?limit=${limit}` : ""}`,
+        ServiceActivityView,
+      ),
     /** A new ingest key for an app; the raw key is returned once. */
     createKey: (projectId: string) =>
       call("POST", `/v1/projects/${enc(projectId)}/keys`, z.object({ key: z.string().min(8), id: z.string() }), {}),

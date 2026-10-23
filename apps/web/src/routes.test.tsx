@@ -21,6 +21,8 @@ const HEADINGS: Record<(typeof ROUTES)[number], string | RegExp> = {
   "/problems": "Problems",
   "/problems/prb_payments": "Payments stopped working",
   "/apps": "Apps",
+  "/apps/prj_shop": "Maya's Shop",
+  "/apps/prj_shop/services/checkout": "checkout",
   "/rules": "What your helper may do",
   "/people": "Who should we wake?",
   "/alerts": "Alerts",

@@ -5,6 +5,7 @@ import { Connect } from "./pages/Connect";
 import { Alerts, Apps, Home, People, Plan, Problems, Weekly } from "./pages/Dashboard";
 import { ProblemPage } from "./pages/Problem";
 import { Rules } from "./pages/Rules";
+import { AppServices, ServiceActivity } from "./pages/Services";
 import { SetupConnect, SetupHelper, SetupPeople } from "./pages/Setup";
 import { Sources } from "./pages/Sources";
 
@@ -22,6 +23,8 @@ export const ROUTES = [
   "/problems",
   "/problems/prb_payments",
   "/apps",
+  "/apps/prj_shop",
+  "/apps/prj_shop/services/checkout",
   "/rules",
   "/people",
   "/alerts",
@@ -67,6 +70,8 @@ export function App() {
         <Route path="/problems" element={<Problems />} />
         <Route path="/problems/:id" element={<ProblemPage />} />
         <Route path="/apps" element={<Apps />} />
+        <Route path="/apps/:id" element={<AppServices />} />
+        <Route path="/apps/:id/services/:name" element={<ServiceActivity />} />
         <Route path="/apps/:id/tools" element={<Sources />} />
         <Route path="/rules" element={<Rules />} />
         <Route path="/people" element={<People />} />

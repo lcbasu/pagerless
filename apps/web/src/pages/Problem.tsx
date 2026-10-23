@@ -1,4 +1,11 @@
-import { type Action, type ActionKind, type FloorKind, type Problem, problemNeedsYou } from "@pagerless/schema";
+import {
+  type Action,
+  type ActionKind,
+  type FloorKind,
+  type Problem,
+  problemNeedsYou,
+  serviceLabel,
+} from "@pagerless/schema";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { ApiError, type ProblemView } from "../api";
@@ -9,6 +16,7 @@ import { deviceLabel, savePasskeyHere } from "../lib/devicePasskey";
 import { clock, KIND_VERB, problemPhase, shortClock } from "../lib/format";
 import { type FixedBy, problemPager } from "../lib/pager";
 import { PasskeyCancelled, PasskeyUnavailable } from "../lib/passkey";
+import { serviceHref } from "./Services";
 
 const FLOOR_PHRASE: Record<FloorKind, string> = {
   payments_failing: "payments break",
@@ -82,9 +90,20 @@ function ProblemBody({ view, reload }: { view: ProblemView; reload: () => void }
   const phase = problemPhase(problem, waiting !== null, needsPerson(view));
   const humanApproved = actions.find((a) => a.approval !== null && a.state === "done");
   const fixedBy = whoFixed(view);
-  const sub = `${appName} · ${clock(problem.openedAt)} · ${PHASE_WORDS[phase]}${
+  const facts = `${appName} · ${clock(problem.openedAt)} · ${PHASE_WORDS[phase]}${
     phase === "fixed" && problem.resolvedAt ? ` ${clock(problem.resolvedAt)}` : ""
   }`;
+  // The service it came from opens that service's signals.
+  const sub = problem.service ? (
+    <>
+      {facts}{" "}
+      <Link to={serviceHref(problem.projectId, problem.service)} className="chip">
+        {serviceLabel(problem.service)}
+      </Link>
+    </>
+  ) : (
+    facts
+  );
 
   return (
     <>

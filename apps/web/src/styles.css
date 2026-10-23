@@ -1324,3 +1324,254 @@ a.quiet:hover {
 .pager.sm .wordmark.engraved {
   font-size: 18px;
 }
+
+/* Services: status, chips, tags, the map. */
+.dot.quiet {
+  background: #d9a02a;
+}
+.st.warn {
+  background: #f6e7c3;
+  color: #6b4b0c;
+}
+.svc-facts {
+  margin-top: 2px;
+}
+/* A service named on a problem: a quiet chip beside the title. */
+.chip {
+  display: inline-block;
+  margin-left: var(--s2);
+  padding: 1px 7px;
+  border: 1px solid var(--line2);
+  border-radius: 5px;
+  font-family: var(--mono);
+  font-size: var(--fs-meta);
+  font-weight: 400;
+  color: var(--ink2);
+  background: var(--paper);
+  text-decoration: none;
+  vertical-align: 1px;
+  white-space: nowrap;
+}
+a.chip:hover {
+  color: var(--ink);
+  border-color: var(--ink);
+}
+.row.sig {
+  grid-template-columns: 96px minmax(0, 1fr);
+  align-items: start;
+}
+.sig-head {
+  margin: 0;
+}
+.sig-head .st {
+  margin-right: var(--s1);
+}
+.tags {
+  list-style: none;
+  padding: 0;
+  margin: var(--s2) 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) 6px;
+}
+.svc-about {
+  margin: 0 0 var(--s4);
+}
+.tag {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  font-family: var(--mono);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--paper);
+  overflow: hidden;
+}
+.tag-btn {
+  display: inline-flex;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.tag:has(.tag-btn):hover {
+  border-color: var(--line2);
+}
+.tag-k {
+  padding: 0 6px;
+  color: var(--ink3);
+  border-right: 1px solid var(--line);
+  white-space: nowrap;
+}
+.tag-v {
+  padding: 0 6px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.svc-map {
+  position: relative;
+  padding: var(--s4);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.svc-lines {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+.svc-lines path {
+  fill: none;
+  stroke: var(--line2);
+  stroke-width: 1.25;
+  transition: opacity 0.15s;
+}
+.svc-lines path.hot {
+  stroke: var(--hot);
+}
+.svc-lines path.on {
+  stroke-width: 2;
+  stroke: var(--ink);
+}
+.svc-lines path.hot.on {
+  stroke: var(--hot-edge);
+}
+.svc-lines path.dim {
+  opacity: 0.25;
+}
+/* Watchers in their own column on the left; service lanes wrap to its right. Gaps are the line gutters. */
+.svc-body {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s5);
+}
+.svc-body.watched {
+  grid-template-columns: minmax(150px, 210px) minmax(0, 1fr);
+}
+.svc-lanes {
+  display: flex;
+  gap: var(--s5);
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+.svc-lanes .svc-lane {
+  flex: 1 1 150px;
+  min-width: 0;
+  max-width: 220px;
+}
+.svc-hint {
+  margin: 0 0 var(--s2);
+}
+.svc-node.lit {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+.svc-lane-h {
+  margin: 0 0 var(--s2);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  color: var(--ink3);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.svc-lane .list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.svc-node {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border: 1px solid var(--line2);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  color: var(--ink);
+  font-size: var(--fs-small);
+  text-decoration: none;
+  min-width: 0;
+}
+a.svc-node:hover {
+  border-color: var(--ink);
+}
+.svc-node.failing {
+  background: var(--hot-bg);
+  border-color: var(--hot);
+}
+.svc-node.silent {
+  background: #f6e7c3;
+  border-color: #d9a02a;
+}
+.svc-node.none {
+  color: var(--ink2);
+  border-style: dashed;
+}
+.svc-node .dot {
+  flex: none;
+}
+.svc-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.svc-node.watcher {
+  width: 100%;
+  background: var(--paper);
+  font-family: var(--mono);
+  font-size: var(--fs-meta);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.svc-node.watcher:hover,
+.svc-node.watcher[aria-pressed="true"] {
+  border-color: var(--ink);
+}
+.svc-map.stack .svc-node.watcher {
+  width: auto;
+}
+.svc-kind {
+  flex: none;
+  color: var(--ink3);
+}
+/* Narrow (a phone, or a narrow column): lanes stack; nodes in a lane wrap across the width. */
+.svc-map.stack .svc-body {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s4);
+}
+.svc-map.stack .svc-lanes {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s4);
+}
+.svc-map.stack .svc-lanes .svc-lane {
+  flex: none;
+  max-width: none;
+}
+.svc-map.stack .svc-lane .list {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+.svc-map.stack .svc-lane li {
+  min-width: 0;
+  max-width: 100%;
+}
+@media (max-width: 760px) {
+  .row.sig {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s1);
+  }
+}
