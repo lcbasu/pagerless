@@ -11,6 +11,7 @@ import {
   type AccountProblemsApi,
   type AccountProjectNamesApi,
   type AccountSecretsApi,
+  type AccountServicesApi,
   type AccountSettings,
   type AccountSettingsApi,
   type AccountStatusApi,
@@ -20,6 +21,7 @@ import {
   ActionNotReportable,
   ActionResult,
   type ActionState,
+  Activity,
   type AgentLoopApi,
   AlertSettings,
   type ApprovalChallenge,
@@ -49,6 +51,8 @@ import {
   type HumanQuestion,
   type IngestEvent,
   type IngestResult,
+  jobKey,
+  Level,
   nextCheckInDue,
   PasskeyCredential,
   Person,
@@ -65,6 +69,9 @@ import {
   QuestionClosed,
   QueueMessage,
   SECRET_REF_RE,
+  type ServiceFacts,
+  type ServiceSignal,
+  SignalKind,
   type TimelineItem,
   TimeZone,
   Timing,
@@ -72,6 +79,21 @@ import {
   WorkflowIds,
   whyNotReportable,
 } from "@pagerless/schema";
+import {
+  activityServiceOf,
+  capTags,
+  isLoggedSignal,
+  OVERFLOW_SERVICE,
+  parseWatchers,
+  platformOf,
+  RUNNING_STEADY_MS,
+  runningAgainText,
+  signalKindOf,
+  signalLevel,
+  signalTitle,
+  watcherOf,
+  withWatcher,
+} from "./activity.js";
 import { appendAudit, readAudit, verifyChain } from "./audit.js";
 import {
   type CheckInRow,
@@ -168,6 +190,13 @@ const QUESTION_TTL_MS = 30 * 60_000;
 const DECIDE_TIMEOUT_MS = 15_000;
 const OUTBOX_BATCH = 50;
 const AUDIT_EXPORT_CHUNK = 5000;
+/** The activity log is trimmed back to Activity.keepPerService once a service is this many over it. */
+const ACTIVITY_TRIM_SLACK = 20;
+/** Most service names one serviceActivity call may ask for (a unit's keys). */
+const ACTIVITY_MAX_KEYS = 30;
+
+/** Where a problem came from: the service of its first signal and that signal's kind. */
+type Origin = { service: string | null; kind: SignalKind | null };
 
 const ACTION_TRANSITIONS: Record<ActionState, readonly ActionState[]> = {
   proposed: ["awaiting_approval", "approved", "refused", "rejected"],
@@ -213,6 +242,7 @@ export class AccountDO
     AccountCheckInsApi,
     AccountPasskeysApi,
     AccountSecretsApi,
+    AccountServicesApi,
     AccountConnectionsApi,
     AccountProblemsApi,
     AccountAlertsApi,
@@ -556,25 +586,52 @@ export class AccountDO
           continue;
         }
         this.sql.exec("INSERT INTO processed_events (id, at) VALUES (?, ?)", dedupe, this.now());
-        const r = this.ingestOne(msg);
+        const r = this.ingestLogged(msg);
         if (r === null) ignored++;
         else for (const [id, isNew] of r) (isNew ? opened : updated).add(id);
       }
+      this.settleRecoveries(this.now());
     });
     for (const id of opened) updated.delete(id);
     await this.afterCommit();
     return { opened: [...opened], updated: [...updated], ignored };
   }
 
+  /**
+   * ingestOne, then the signal goes in its service's activity log (heartbeats and successful request
+   * metrics aside) with the problem it opened, joined or closed, or none. A repeated deploy (a restart
+   * or cold start announcing the same release) is not logged: it would crowd out the rest.
+   */
+  private ingestLogged(msg: QueueMessage): Map<string, boolean> | null {
+    const e = msg.event;
+    if (!isLoggedSignal(e)) return this.ingestOne(msg, null);
+    const kind = signalKindOf(e);
+    const repeat =
+      e.type === "deploy" &&
+      e.release !== undefined &&
+      this.first<{ release: string }>(
+        "SELECT release FROM deploys WHERE project_id = ? AND COALESCE(service, '') = ? ORDER BY at DESC LIMIT 1",
+        msg.projectId,
+        e.service,
+      )?.release === e.release;
+    const r = this.ingestOne(msg, kind);
+    if (!repeat) {
+      const problemId = r === null ? null : (r.keys().next().value ?? null);
+      this.recordSignal(msg.projectId, e, kind, msg.receivedAt, problemId);
+    }
+    return r;
+  }
+
   /** Returns touched problems (id → opened now), or null when the event carries no problem signal. */
-  private ingestOne(msg: QueueMessage): Map<string, boolean> | null {
+  private ingestOne(msg: QueueMessage, kind: SignalKind | null): Map<string, boolean> | null {
     const { projectId, event: e } = msg;
     const at = msg.receivedAt;
     this.touchProject(projectId, at);
     const touched = new Map<string, boolean>();
+    const origin: Origin = { service: activityServiceOf(e), kind };
 
     if (e.type === "heartbeat") {
-      this.recordHeartbeat(projectId, e, at);
+      this.recordHeartbeat(projectId, e, at, touched);
       this.addTraffic(projectId, "hb", at, 1);
       return touched;
     }
@@ -606,13 +663,31 @@ export class AccountDO
 
     if (e.type === "resolve") {
       // The source says it is healthy again (e.g. a CloudWatch alarm back to OK). Floors are never
-      // closed this way: only the pattern this fingerprint opened.
-      if (!e.fingerprint) return null;
-      const open = this.openProblemByKey(patternKey(projectId, e.fingerprint));
-      if (!open) return null;
-      this.resolveRow(open, "system", e.title ?? "The source says it is healthy again.");
-      touched.set(open.id, false);
+      // closed this way: only the pattern this fingerprint opened, and a stopped task on this service.
+      const open = e.fingerprint ? this.openProblemByKey(patternKey(projectId, e.fingerprint)) : null;
+      if (open) {
+        this.resolveRow(open, "system", e.title ?? "The source says it is healthy again.");
+        touched.set(open.id, false);
+      }
+      if (kind === "alarm_ok") this.recoverService(projectId, e.service, at, touched);
+      if (kind === "task_running") this.noteTaskRunning(projectId, e.service, at);
+      return touched.size > 0 ? touched : null;
+    }
+
+    // A custom event saying the service is healthy is no problem of its own. Errors and metrics never
+    // take this path, so a stray tag can't hide a failure.
+    if (e.type === "custom" && (kind === "task_running" || kind === "alarm_ok" || kind === "resolved")) {
+      if (kind === "alarm_ok") this.recoverService(projectId, e.service, at, touched);
+      if (kind === "task_running") this.noteTaskRunning(projectId, e.service, at);
       return touched;
+    }
+    // Another task stopped: whatever started before it has not proven the service steady.
+    if (kind === "task_stopped") {
+      this.sql.exec(
+        "DELETE FROM task_recoveries WHERE project_id = ? AND service = ?",
+        projectId,
+        e.service.slice(0, 100),
+      );
     }
 
     if (isRequestMetric(e)) {
@@ -632,12 +707,12 @@ export class AccountDO
     this.recordPattern(projectId, fp, e, at);
 
     if (isPaymentEvent(e)) {
-      this.bumpFloor(projectId, "payments_failing", e, at, e.count, touched, fp);
+      this.bumpFloor(projectId, "payments_failing", e, at, e.count, touched, origin, fp);
       return touched;
     }
     if (
       (isStartupCrash(e) || isProcessExit(e)) &&
-      this.bumpFloor(projectId, "crash_loop", e, at, e.count, touched, fp)
+      this.bumpFloor(projectId, "crash_loop", e, at, e.count, touched, origin, fp)
     ) {
       return touched;
     }
@@ -648,6 +723,7 @@ export class AccountDO
       if (floorOpen || http5xxOverThreshold(windowCount(c), windowCount(req), c.ewma)) {
         this.openOrUpdate(projectId, floorKey(projectId, "http_5xx"), FLOOR_TITLES.http_5xx, at, e.count, fp, touched, {
           floor: "http_5xx",
+          origin,
         });
         return touched;
       }
@@ -656,19 +732,24 @@ export class AccountDO
     const custom = e.type === "custom" && e.severity !== undefined ? e.severity : undefined;
     this.openOrUpdate(projectId, patternKey(projectId, fp), patternTitle(e), at, e.count, fp, touched, {
       floor: null,
+      origin,
       ...(custom ? { severity: custom } : {}),
     });
     return touched;
   }
 
   /** Learns the heartbeat cadence; resolves app_silent when beats come back. Dropped counts are kept, never a problem. */
-  private recordHeartbeat(projectId: string, e: IngestEvent, at: number): void {
+  private recordHeartbeat(projectId: string, e: IngestEvent, at: number, touched: Map<string, boolean>): void {
     const row = this.first<{ last_at: number; streak: number; armed: number }>(
       "SELECT last_at, streak, armed FROM heartbeats WHERE project_id = ? AND service = ? AND env = ?",
       projectId,
       e.service,
       e.env,
     );
+    const silent = this.openProblemByKey(silentKey(projectId, e.service, e.env));
+    // Back online: its first beat, or the first after a silence. Beats from tasks that kept running
+    // while another one stopped are not a recovery.
+    const backOnline = row === null || at - row.last_at > this.silentAfterMs() || silent !== null;
     const next = nextCadence(
       row
         ? { lastAt: row.last_at, streak: row.streak, armed: row.armed === 1 }
@@ -694,8 +775,8 @@ export class AccountDO
       droppedN > 0 ? at : null,
       at,
     );
-    const silent = this.openProblemByKey(silentKey(projectId, e.service, e.env));
     if (silent) this.resolveRow(silent, "system", "Heartbeats are back.");
+    if (backOnline) this.recoverService(projectId, e.service, at, touched);
   }
 
   /**
@@ -738,6 +819,282 @@ export class AccountDO
         upDays: upSince === null ? null : wholeDays(upSince, now),
       };
     });
+  }
+
+  // ───────────────────────────── services and activity ─────────────────────────────
+
+  /**
+   * The service is running again (a task_running signal, its heartbeat back online, an alarm on it
+   * back to OK): every open problem a stopped task on it opened resolves itself, and fixes still
+   * waiting for a yes (such as undoing the latest update) are withdrawn, so nothing asks for a tap
+   * once it recovered. Call inside a transaction.
+   */
+  private recoverService(projectId: string, service: string, at: number, touched: Map<string, boolean>): void {
+    const name = service.slice(0, 100);
+    const stopped = this.rows<ProblemRow>(
+      `SELECT * FROM problems WHERE project_id = ? AND service = ? AND state != 'resolved'
+       AND opened_kind = 'task_stopped' AND opened_at <= ?`,
+      projectId,
+      name,
+      at,
+    );
+    if (stopped.length > 0) {
+      this.sql.exec("DELETE FROM task_recoveries WHERE project_id = ? AND service = ?", projectId, name);
+    }
+    for (const row of stopped) {
+      const text = runningAgainText(name);
+      this.withdrawWaitingActions(row.id);
+      this.resolveRow(row, "system", `${text}.`, text);
+      if (!touched.has(row.id)) touched.set(row.id, false);
+    }
+  }
+
+  /**
+   * A task of the service started. ECS starts a replacement within a minute of a crash, so one start
+   * proves nothing: the stopped-task problem closes only once no task stopped for RUNNING_STEADY_MS
+   * after it (settleRecoveries). Only the first start since the last stop counts. Call inside a
+   * transaction.
+   */
+  private noteTaskRunning(projectId: string, service: string, at: number): void {
+    const name = service.slice(0, 100);
+    const open = this.first(
+      `SELECT 1 AS x FROM problems WHERE project_id = ? AND service = ? AND state != 'resolved'
+       AND opened_kind = 'task_stopped' LIMIT 1`,
+      projectId,
+      name,
+    );
+    if (!open) return;
+    this.sql.exec(
+      `INSERT INTO task_recoveries (project_id, service, running_at) VALUES (?, ?, ?)
+       ON CONFLICT(project_id, service) DO UPDATE SET running_at = MIN(running_at, excluded.running_at)`,
+      projectId,
+      name,
+      at,
+    );
+  }
+
+  /**
+   * Closes stopped-task problems whose service has been running for RUNNING_STEADY_MS with no task
+   * stopping since. Runs on every ingest and every alarm. Call inside a transaction.
+   */
+  private settleRecoveries(now: number): void {
+    const due = this.rows<{ project_id: string; service: string }>(
+      "SELECT project_id, service FROM task_recoveries WHERE running_at <= ?",
+      now - RUNNING_STEADY_MS,
+    );
+    for (const r of due) {
+      this.sql.exec("DELETE FROM task_recoveries WHERE project_id = ? AND service = ?", r.project_id, r.service);
+      this.recoverService(r.project_id, r.service, now, new Map());
+    }
+  }
+
+  /** Turns down fixes still waiting for a yes on a problem that fixed itself. Call inside a transaction. */
+  private withdrawWaitingActions(problemId: string): void {
+    const now = this.now();
+    const waiting = this.rows<ActionRow>(
+      "SELECT * FROM actions WHERE problem_id = ? AND state IN ('proposed', 'awaiting_approval') ORDER BY created_at, id",
+      problemId,
+    );
+    for (const a of waiting) {
+      this.sql.exec("UPDATE actions SET state = 'rejected', updated_at = ? WHERE id = ?", now, a.id);
+      this.sql.exec("UPDATE approvals SET used_at = ? WHERE action_id = ? AND used_at IS NULL", now, a.id);
+      this.audit_("system", "action.rejected", { actionId: a.id, problemId, via: "recovered" });
+      this.event_(problemId, "withdrawn", `No longer needed: ${a.title}`);
+    }
+  }
+
+  /**
+   * Adds one signal to its service's activity log and summary. Bounded (Activity): a new name past
+   * maxServicesPerProject goes under "other"; a service's log is trimmed back to keepPerService once
+   * it is ACTIVITY_TRIM_SLACK over (amortized); the 14-day TTL runs with daily maintenance. Call
+   * inside a transaction.
+   */
+  private recordSignal(
+    projectId: string,
+    e: IngestEvent,
+    kind: SignalKind,
+    at: number,
+    problemId: string | null,
+  ): void {
+    const named = activityServiceOf(e);
+    let service = named;
+    const summaryOf = (s: string) =>
+      this.first<{ watched_by: string; kept: number }>(
+        "SELECT watched_by, kept FROM services WHERE project_id = ? AND service = ?",
+        projectId,
+        s,
+      );
+    let summary = summaryOf(service);
+    if (!summary && service !== OVERFLOW_SERVICE) {
+      const n = this.first<{ n: number }>("SELECT COUNT(*) AS n FROM services WHERE project_id = ?", projectId)?.n ?? 0;
+      // One slot is kept for "other" itself.
+      if (n >= Activity.maxServicesPerProject - 1) {
+        service = OVERFLOW_SERVICE;
+        summary = summaryOf(service);
+      }
+    }
+    const tags = capTags(service === named ? e.tags : { service: named, ...e.tags });
+    this.sql.exec(
+      `INSERT INTO service_signals (project_id, service, env, at, kind, title, level, count, tags, problem_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      projectId,
+      service,
+      e.env.slice(0, 40),
+      at,
+      kind,
+      signalTitle(e, kind),
+      signalLevel(e),
+      e.count,
+      JSON.stringify(tags),
+      problemId,
+    );
+    const watchedBy = withWatcher(parseWatchers(summary?.watched_by ?? null), watcherOf(e.tags));
+    const kept = (summary?.kept ?? 0) + 1;
+    // SQLite evaluates every SET expression against the old row, so last_kind sees the old last_at.
+    // A plain "aws" (any CloudWatch alarm) never overwrites a platform a signal named more precisely.
+    this.sql.exec(
+      `INSERT INTO services (project_id, service, first_at, last_at, last_kind, platform, watched_by, kept)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(project_id, service) DO UPDATE SET first_at = MIN(first_at, excluded.first_at),
+         last_kind = CASE WHEN excluded.last_at >= last_at THEN excluded.last_kind ELSE last_kind END,
+         last_at = MAX(last_at, excluded.last_at),
+         platform = CASE WHEN excluded.platform IS NULL OR (excluded.platform = 'aws' AND platform IS NOT NULL)
+           THEN platform ELSE excluded.platform END,
+         watched_by = excluded.watched_by, kept = excluded.kept`,
+      projectId,
+      service,
+      at,
+      at,
+      kind,
+      platformOf(e.tags),
+      JSON.stringify(watchedBy),
+      kept,
+    );
+    if (kept > Activity.keepPerService + ACTIVITY_TRIM_SLACK) {
+      this.sql.exec(
+        `DELETE FROM service_signals WHERE project_id = ? AND service = ? AND id NOT IN (
+           SELECT id FROM service_signals WHERE project_id = ? AND service = ? ORDER BY at DESC, id DESC LIMIT ?)`,
+        projectId,
+        service,
+        projectId,
+        service,
+        Activity.keepPerService,
+      );
+      this.sql.exec(
+        "UPDATE services SET kept = ? WHERE project_id = ? AND service = ?",
+        Activity.keepPerService,
+        projectId,
+        service,
+      );
+    }
+  }
+
+  /** Daily: drops signals past the TTL and services with nothing left in it. Call inside a transaction. */
+  private pruneActivity(now: number): void {
+    const cutoff = now - Activity.ttlDays * DAY_MS;
+    this.sql.exec("DELETE FROM service_signals WHERE at < ?", cutoff);
+    this.sql.exec("DELETE FROM services WHERE last_at < ?", cutoff);
+    this.sql.exec(
+      `UPDATE services SET kept = (SELECT COUNT(*) FROM service_signals s
+         WHERE s.project_id = services.project_id AND s.service = services.service)`,
+    );
+  }
+
+  /**
+   * What core has seen of each service of one app: its activity summary, open problems that came from
+   * it, signals in the last 24 hours and its heartbeats (any instance online is the service online).
+   */
+  async serviceFacts(projectId: string): Promise<ServiceFacts[]> {
+    const pid = projectIdOf(projectId);
+    const now = this.now();
+    const out = new Map<string, ServiceFacts>();
+    const facts = (service: string, firstAt: number, lastAt: number, times = true): ServiceFacts => {
+      const f = out.get(service);
+      if (!f) {
+        const created: ServiceFacts = {
+          projectId: pid,
+          service,
+          firstAt,
+          lastAt,
+          lastKind: null,
+          openProblems: 0,
+          signals24h: 0,
+          platform: null,
+          watchedBy: [],
+          heartbeat: null,
+        };
+        out.set(service, created);
+        return created;
+      }
+      if (times) {
+        f.firstAt = Math.min(f.firstAt, firstAt);
+        f.lastAt = Math.max(f.lastAt, lastAt);
+      }
+      return f;
+    };
+    for (const r of this.rows<{
+      service: string;
+      first_at: number;
+      last_at: number;
+      last_kind: string | null;
+      platform: string | null;
+      watched_by: string;
+    }>("SELECT service, first_at, last_at, last_kind, platform, watched_by FROM services WHERE project_id = ?", pid)) {
+      const f = facts(r.service, r.first_at, r.last_at);
+      const k = SignalKind.safeParse(r.last_kind);
+      f.lastKind = k.success ? k.data : null;
+      f.platform = r.platform;
+      f.watchedBy = parseWatchers(r.watched_by);
+    }
+    for (const r of this.rows<{ service: string; n: number }>(
+      "SELECT service, COUNT(*) AS n FROM service_signals WHERE project_id = ? AND at >= ? GROUP BY service",
+      pid,
+      now - DAY_MS,
+    )) {
+      const f = out.get(r.service);
+      if (f) f.signals24h = r.n;
+    }
+    const silentAfter = this.silentAfterMs();
+    for (const r of this.rows<{ service: string; env: string; last_at: number; first_at: number | null }>(
+      "SELECT service, env, last_at, first_at FROM heartbeats WHERE project_id = ?",
+      pid,
+    )) {
+      const online = now - r.last_at <= silentAfter && this.openProblemByKey(silentKey(pid, r.service, r.env)) === null;
+      const f = facts(r.service, r.first_at ?? r.last_at, r.last_at);
+      f.heartbeat = {
+        lastAt: Math.max(f.heartbeat?.lastAt ?? 0, r.last_at),
+        online: (f.heartbeat?.online ?? false) || online,
+      };
+    }
+    for (const r of this.rows<{ service: string; n: number; first: number; last: number }>(
+      `SELECT service, COUNT(*) AS n, MIN(opened_at) AS first, MAX(last_seen_at) AS last FROM problems
+       WHERE project_id = ? AND state != 'resolved' AND service IS NOT NULL GROUP BY service`,
+      pid,
+    )) {
+      // A problem's times (an app gone quiet is "seen" when the silence is called) are not signals:
+      // they only date a service core has no other record of.
+      facts(r.service, r.first, r.last, false).openProblems = r.n;
+    }
+    return [...out.values()].sort((a, b) => a.service.localeCompare(b.service));
+  }
+
+  /** Newest first: signals under any of `services` (a unit may arrive under several names). */
+  async serviceActivity(projectId: string, services: string[], limit?: number): Promise<ServiceSignal[]> {
+    const pid = projectIdOf(projectId);
+    if (!Array.isArray(services)) throw new AccountError("invalid_input", "services must be a list of names");
+    const keys = [
+      ...new Set(services.filter((s): s is string => typeof s === "string" && s.length > 0 && s.length <= 100)),
+    ].slice(0, ACTIVITY_MAX_KEYS);
+    if (keys.length === 0) return [];
+    const asked = Math.floor(Number(limit ?? Activity.readDefault));
+    const n = Math.min(Activity.readMax, Math.max(1, Number.isFinite(asked) ? asked : Activity.readDefault));
+    return this.rows<SignalRow>(
+      `SELECT * FROM service_signals WHERE project_id = ? AND service IN (${keys.map(() => "?").join(", ")})
+       ORDER BY at DESC, id DESC LIMIT ?`,
+      pid,
+      ...keys,
+      n,
+    ).map(toServiceSignal);
   }
 
   private touchProject(projectId: string, at: number): void {
@@ -854,6 +1211,7 @@ export class AccountDO
     at: number,
     n: number,
     touched: Map<string, boolean>,
+    origin: Origin,
     fp?: string,
   ): boolean {
     let crossed: boolean;
@@ -872,6 +1230,7 @@ export class AccountDO
     if (!crossed && kind === "crash_loop" && !isStartupCrash(e) && !this.openProblemByKey(key)) return false;
     this.openOrUpdate(projectId, key, FLOOR_TITLES[kind], at, n, fp ?? null, touched, {
       floor: crossed ? kind : null,
+      origin,
     });
     return true;
   }
@@ -895,6 +1254,8 @@ export class AccountDO
       reason?: string;
       /** False: no helper diagnosis (nothing to diagnose, e.g. a job that didn't run). Default true. */
       diagnose?: boolean;
+      /** The service and signal kind of the first event; stored when the problem opens. */
+      origin: Origin;
     },
   ): void {
     const now = this.now();
@@ -915,8 +1276,8 @@ export class AccountDO
             }
           : { level: "tell", confidence: 0.5, decidedBy: "rules", reason: "New problem; deciding", floor: null };
       this.sql.exec(
-        `INSERT INTO problems (id, project_id, key, title, state, decision, event_count, opened_at, last_seen_at)
-         VALUES (?, ?, ?, ?, 'open', ?, 0, ?, ?)`,
+        `INSERT INTO problems (id, project_id, key, title, state, decision, event_count, opened_at, last_seen_at,
+         service, opened_kind) VALUES (?, ?, ?, ?, 'open', ?, 0, ?, ?, ?, ?)`,
         id,
         projectId,
         key,
@@ -924,6 +1285,8 @@ export class AccountDO
         JSON.stringify(decision),
         at,
         at,
+        opts.origin.service?.slice(0, 100) ?? null,
+        opts.origin.kind,
       );
       this.audit_("system", "problem.opened", {
         problemId: id,
@@ -1383,6 +1746,8 @@ export class AccountDO
          AND x.state != 'resolved')`,
     );
     if (hb?.t != null) candidates.push(hb.t + this.silentAfterMs() + 1000);
+    const steady = this.first<{ t: number | null }>("SELECT MIN(running_at) AS t FROM task_recoveries");
+    if (steady?.t != null) candidates.push(steady.t + RUNNING_STEADY_MS);
     const checkIn = this.first<{ t: number | null }>("SELECT MIN(alert_at) AS t FROM checkins WHERE paused = 0");
     if (checkIn?.t != null) candidates.push(checkIn.t);
     let maint = Number(this.meta("next_maintenance_at") ?? 0);
@@ -1402,6 +1767,7 @@ export class AccountDO
 
   override async alarm(): Promise<void> {
     await this.drainOutbox();
+    this.tx(() => this.settleRecoveries(this.now()));
     this.checkSilent();
     this.checkCheckIns();
     this.scheduleRecurring();
@@ -1464,6 +1830,7 @@ export class AccountDO
         if (this.openProblemByKey(key)) continue;
         this.openOrUpdate(h.project_id, key, `${h.service} has gone quiet`, now, 0, null, new Map(), {
           floor: "app_silent",
+          origin: { service: h.service, kind: null },
         });
       }
     });
@@ -1579,6 +1946,7 @@ export class AccountDO
         severity: row.level,
         reason: levelReason(row.name, row.level),
         diagnose: false,
+        origin: { service: jobKey(c.slug), kind: "checkin_failed" },
       });
       const opened = this.openProblemByKey(key);
       if (opened) this.event_(opened.id, "checkin_failed", failedRunText(at, tz, c.message), { hot: true, at });
@@ -1616,6 +1984,7 @@ export class AccountDO
             severity: r.level,
             reason: levelReason(r.name, r.level),
             diagnose: false,
+            origin: { service: jobKey(r.slug), kind: null },
           });
         }
         this.audit_("system", "checkin.missed", { projectId: r.project_id, slug: r.slug, dueAt });
@@ -1717,6 +2086,7 @@ export class AccountDO
       this.sql.exec("DELETE FROM problem_minutes WHERE minute < ?", now - PROBLEM_MINUTES_TTL_MS);
       this.sql.exec("DELETE FROM approvals WHERE expires_at < ?", now - DAY_MS);
       this.sql.exec("DELETE FROM outbox WHERE dispatched_at IS NOT NULL AND dispatched_at < ?", now - 7 * DAY_MS);
+      this.pruneActivity(now);
     });
   }
 
@@ -1974,7 +2344,8 @@ export class AccountDO
     });
   }
 
-  private resolveRow(row: ProblemRow, actor: string, summary: string): void {
+  /** `line`: the timeline text, when "Resolved: <summary>" doesn't read well. */
+  private resolveRow(row: ProblemRow, actor: string, summary: string, line?: string): void {
     this.sql.exec(
       "UPDATE problems SET state = 'resolved', resolved_at = ?, summary = ? WHERE id = ?",
       this.now(),
@@ -1982,7 +2353,7 @@ export class AccountDO
       row.id,
     );
     this.audit_(actor, "problem.resolved", { problemId: row.id });
-    this.event_(row.id, "resolved", summary.trim() ? `Resolved: ${summary}` : "Resolved");
+    this.event_(row.id, "resolved", line ?? (summary.trim() ? `Resolved: ${summary}` : "Resolved"));
   }
 
   async reopen(problemId: string, actor: string, reason: string): Promise<Problem> {
@@ -2711,6 +3082,56 @@ function isPlaceholderDiagnosis(stored: string): boolean {
   } catch {
     return false;
   }
+}
+
+type SignalRow = {
+  id: number;
+  project_id: string;
+  service: string;
+  env: string;
+  at: number;
+  kind: string;
+  title: string;
+  level: string | null;
+  count: number;
+  tags: string;
+  problem_id: string | null;
+};
+
+function toServiceSignal(r: SignalRow): ServiceSignal {
+  const kind = SignalKind.safeParse(r.kind);
+  const level = Level.safeParse(r.level);
+  return {
+    id: r.id,
+    at: r.at,
+    service: r.service,
+    env: r.env,
+    kind: kind.success ? kind.data : "event",
+    title: r.title,
+    level: level.success ? level.data : null,
+    count: Math.max(1, r.count),
+    tags: parseTags(r.tags),
+    problemId: r.problem_id,
+  };
+}
+
+function parseTags(raw: string): Record<string, string> {
+  try {
+    const v = JSON.parse(raw) as unknown;
+    if (typeof v !== "object" || v === null || Array.isArray(v)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, x] of Object.entries(v)) if (typeof x === "string") out[k] = x;
+    return out;
+  } catch {
+    // A row that no longer parses still shows; it just has no tags.
+    return {};
+  }
+}
+
+function projectIdOf(projectId: unknown): string {
+  const id = typeof projectId === "string" ? projectId.trim() : "";
+  if (!id || id.length > 64) throw new AccountError("invalid_input", "project id must be 1-64 characters");
+  return id;
 }
 
 /** A display name safe to put in alert copy: one line, no control characters, at most 100 characters. */

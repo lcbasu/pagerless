@@ -20,6 +20,10 @@ export type ProblemRow = {
   first_human_at: number | null;
   /** First successful delivery to a person (recordDelivery). */
   paged_at: number | null;
+  /** The service of the first event (migration 8); null on older problems. */
+  service: string | null;
+  /** The signal kind that opened it (migration 8), e.g. "task_stopped". */
+  opened_kind: string | null;
 };
 
 export function toProblem(r: ProblemRow): Problem {
@@ -39,6 +43,7 @@ export function toProblem(r: ProblemRow): Problem {
     resolvedAt: r.resolved_at,
     summary: r.summary,
     firstHumanAt: r.first_human_at,
+    service: r.service ?? null,
   };
 }
 
