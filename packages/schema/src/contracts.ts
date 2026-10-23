@@ -1,4 +1,5 @@
 import type { CheckInView } from "./checkin.js";
+import type { ServiceFacts, ServiceSignal } from "./services.js";
 import type { TimelineItem } from "./views.js";
 import type {
   AccountSettings,
@@ -277,6 +278,18 @@ export interface AccountCheckInsApi {
 /** App liveness from heartbeats. */
 export interface AccountStatusApi {
   heartbeatStatus(): Promise<HeartbeatStatus[]>;
+}
+
+/**
+ * Services and their activity, beside AccountApi so existing fakes still compile. Every ingested signal
+ * (heartbeats aside) is kept in a bounded per-service log (see Activity), including ones that opened
+ * or changed nothing, such as an alarm going OK with no open problem.
+ */
+export interface AccountServicesApi {
+  /** What core has seen of each service of one app. */
+  serviceFacts(projectId: string): Promise<ServiceFacts[]>;
+  /** Newest first: signals under any of `services` (a unit may arrive under several names). */
+  serviceActivity(projectId: string, services: string[], limit?: number): Promise<ServiceSignal[]>;
 }
 
 /**

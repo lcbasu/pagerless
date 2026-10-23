@@ -6,6 +6,7 @@ export * from "./cron.js";
 export * from "./hooks.js";
 export * from "./keys.js";
 export * from "./policy.js";
+export * from "./services.js";
 export * from "./views.js";
 export * from "./webhook.js";
 export * from "./wire.js";
