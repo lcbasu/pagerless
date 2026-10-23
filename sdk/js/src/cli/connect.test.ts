@@ -295,7 +295,9 @@ describe("npx pagerless connect --yes", () => {
       deps({ repo: w.repo(), files: w.fs, term: again.term, run: r.runner, fetch: srv.fetch }),
     );
     expect(code).toBe(0);
-    expect(again.text()).toContain("Already connected. Nothing to change.");
+    // One line, not the whole plan again (0.2.11 printed every service, alarm and job first).
+    expect(again.text()).toMatch(/✓ Already connected: \d+ services · \d+ alarms · \d+ jobs\. Nothing to change\./);
+    expect(again.text()).not.toContain("services in proofsource");
     expect(JSON.stringify(w.files)).toBe(before);
     expect(srv.minted()).toBe(1);
     expect(srv.projects).toHaveLength(1);

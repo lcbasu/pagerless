@@ -1,7 +1,7 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
 exports[`npx pagerless connect --dry-run (proofsource-shaped repo) > prints the short plan and an insert-only diff, sends nothing, writes nothing 1`] = `
-"pagerless connect · proofsource · v0.2.11
+"pagerless connect · proofsource · v0.2.12
 
 12 services in proofsource
   service           runs on                                  change          key
@@ -12,11 +12,11 @@ exports[`npx pagerless connect --dry-run (proofsource-shaped repo) > prints the 
   api               Go · Gin · ECS                           +11 lines       SSM SecureString → task secret
   migrate           Go · ECS                                 +12 lines       SSM SecureString → task secret
   worker            Go · Temporal · ECS                      +12 −1 lines    SSM SecureString → task secret
-  edge_probe        Python · Lambda                          no code change  — errors via its CloudWatch alarms
-  fleet_compactor   Python · Lambda                          no code change  — errors via its CloudWatch alarms
-  ops_slack         Python · Lambda                          no code change  — errors via its CloudWatch alarms
-  security_digest   Python · Lambda                          no code change  — errors via its CloudWatch alarms
-  status_page       Python · Lambda                          no code change  — errors via its CloudWatch alarms
+  edge_probe        Python · Lambda                          no code change  — via CloudWatch alarms
+  fleet_compactor   Python · Lambda                          no code change  — via CloudWatch alarms
+  ops_slack         Python · Lambda                          no code change  — via CloudWatch alarms
+  security_digest   Python · Lambda                          no code change  — via CloudWatch alarms
+  status_page       Python · Lambda                          no code change  — via CloudWatch alarms
   Skipped 4 not deployed (tools, backfills): bedrock-smoke, citations-backfill, emailpreview, gosecscan
 
 Alarms
@@ -54,7 +54,7 @@ Changes (12 files)
    "type": "module",
    "scripts": { "dev": "vite", "build": "tsc -b && vite build", "build:demo": "VITE_DEMO=1 vite build --outDir dist-demo" },
 -  "dependencies": { "react": "^19.1.0", "react-dom": "^19.1.0" },
-+  "dependencies": { "pagerless": "^0.2.11", "react": "^19.1.0", "react-dom": "^19.1.0" },
++  "dependencies": { "pagerless": "^0.2.12", "react": "^19.1.0", "react-dom": "^19.1.0" },
    "devDependencies": { "vite": "^7.0.0" }
  }
 --- a/apps/dashboard/src/main.tsx
@@ -74,7 +74,7 @@ Changes (12 files)
    "type": "module",
    "scripts": { "build": "vite build" },
 -  "dependencies": { "react": "^19.1.0" },
-+  "dependencies": { "pagerless": "^0.2.11", "react": "^19.1.0" },
++  "dependencies": { "pagerless": "^0.2.12", "react": "^19.1.0" },
    "devDependencies": { "vite": "^7.0.0", "wrangler": "^4.20.0" }
  }
 --- a/apps/marketing/functions/_middleware.ts
@@ -115,7 +115,7 @@ Changes (12 files)
      "@react-router/node": "^7.6.0",
      "@react-router/serve": "^7.6.0",
      "@shopify/shopify-app-react-router": "^1.0.0",
-+    "pagerless": "^0.2.11",
++    "pagerless": "^0.2.12",
      "react": "^19.1.0",
      "react-router": "^7.6.0"
    },
@@ -411,15 +411,15 @@ Dry run: nothing was changed and nothing was sent. Run without --dry-run to sign
 `;
 
 exports[`npx pagerless connect --dry-run > prints the plan and the diff against the fixture, sends nothing, writes nothing 1`] = `
-"pagerless connect · proofsource · v0.2.11
+"pagerless connect · proofsource · v0.2.12
 
 7 services in proofsource
   service          runs on                            change          key
   api              Go · Gin · ECS                     +11 lines       SSM SecureString → task secret
   worker           Go · Temporal · ECS                +12 −1 lines    SSM SecureString → task secret
   edge             Cloudflare · Workers               +4 −2 lines     wrangler secret · proofsource-edge
-  ingest_orders    Python · Lambda                    no code change  — errors via its CloudWatch alarms
-  nightly_report   Python · Lambda                    no code change  — errors via its CloudWatch alarms
+  ingest_orders    Python · Lambda                    no code change  — via CloudWatch alarms
+  nightly_report   Python · Lambda                    no code change  — via CloudWatch alarms
   shopify-app      Node · React Router (Shopify app)  +3 lines        shopify-app/.env.local
   proofsource-web  Cloudflare · Pages Functions       new file        Pages secret · proofsource-web
 
@@ -525,7 +525,7 @@ Changes (11 files)
    "scripts": { "deploy": "wrangler deploy" },
 -  "devDependencies": { "wrangler": "^4.20.0" }
 +  "devDependencies": { "wrangler": "^4.20.0" },
-+  "dependencies": { "pagerless": "^0.2.11" }
++  "dependencies": { "pagerless": "^0.2.12" }
  }
 --- a/edge/src/index.ts
 +++ b/edge/src/index.ts
@@ -553,7 +553,7 @@ Changes (11 files)
      "@react-router/node": "^7.6.0",
      "@react-router/serve": "^7.6.0",
      "@shopify/shopify-app-react-router": "^1.0.0",
-+    "pagerless": "^0.2.11",
++    "pagerless": "^0.2.12",
      "react": "^19.1.0",
      "react-router": "^7.6.0"
    },
@@ -578,7 +578,7 @@ Changes (11 files)
    "scripts": { "build": "vite build", "deploy": "wrangler pages deploy" },
 -  "devDependencies": { "vite": "^7.0.0", "wrangler": "^4.20.0" }
 +  "devDependencies": { "vite": "^7.0.0", "wrangler": "^4.20.0" },
-+  "dependencies": { "pagerless": "^0.2.11" }
++  "dependencies": { "pagerless": "^0.2.12" }
  }
 --- /dev/null
 +++ b/web/functions/_middleware.ts

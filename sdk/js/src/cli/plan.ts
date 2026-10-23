@@ -38,6 +38,8 @@ const DEFAULT_EVENTS = "https://events.pagerless.dev";
 export type Command = { cmd: string; args: string[]; cwd: string; why: string };
 
 export type Plan = {
+  /** Set by connect once signed in: every Cloudflare service already has undo access. */
+  cloudflareConnected?: boolean;
   detection: Detection;
   change: Change;
   keys: Array<{ unit: Unit; target: KeyTarget }>;
@@ -140,7 +142,7 @@ function keyTarget(repo: Repo, d: Detection, u: Unit, projectSlug: string, hasVe
     case "ecs":
       return { kind: "ssm", name: ssmName(projectSlug), region: d.awsRegion };
     case "lambda":
-      return { kind: "none", why: "errors via its CloudWatch alarms" };
+      return { kind: "none", why: "via CloudWatch alarms" };
     case "vercel":
       if (hasVercel) return { kind: "vercel", dir: u.dir };
       break;
@@ -510,7 +512,11 @@ export function undoHosts(p: Plan): string[] {
   const d = p.detection;
   const out: string[] = [];
   if (d.units.some((u) => u.runtime === "cloudflare")) {
-    out.push("Cloudflare: opens a token page with only Workers/Pages edit filled in; you paste the token");
+    out.push(
+      p.cloudflareConnected
+        ? "Cloudflare: connected (Pagerless can undo a bad deploy)"
+        : "Cloudflare: opens a token page with only Workers/Pages edit filled in; you paste the token",
+    );
   }
   if (d.ecs.length > 0 || d.units.some((u) => u.deploy.kind === "lambda")) {
     out.push(

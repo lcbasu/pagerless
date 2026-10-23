@@ -474,3 +474,18 @@ describe("next steps after a run", () => {
     expect(nextSteps(plan, null).join(" ")).toMatch(/After merging/);
   });
 });
+
+describe("undo access on a rerun", () => {
+  it("says Cloudflare is connected instead of describing the token page again", async () => {
+    const { undoHosts } = await import("./plan.js");
+    const repo = diskRepo(MONO);
+    const plan = buildPlan(repo, detect(repo, "proofsource"), {
+      caps: null,
+      projectName: "proofsource",
+      hasVercel: false,
+      install: true,
+    });
+    expect(undoHosts(plan).join("\n")).toMatch(/Cloudflare: opens a token page/);
+    expect(undoHosts({ ...plan, cloudflareConnected: true }).join("\n")).toMatch(/Cloudflare: connected/);
+  });
+});
