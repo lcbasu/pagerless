@@ -56,13 +56,13 @@ describe("CloudWatch alarm notifications", () => {
         id: "sns_0b9e1c6a-0000-4000-8000-000000000001",
         type: "custom",
         ts: Date.parse("2026-10-22T08:15:02.123Z"),
-        service: "app/proofsource-api/abc123",
+        service: "proofsource-api",
         env: "production",
         fingerprint: await alarmFingerprint(ARN),
         title: "AWS alarm: api-5xx",
         severity: "wake",
         error: { type: "CloudWatch alarm", message: expect.stringContaining("Threshold Crossed") },
-        tags: { source: "aws.cloudwatch", alarm: "api-5xx", namespace: "AWS/ApplicationELB" },
+        tags: { source: "aws.cloudwatch", kind: "alarm", alarm: "api-5xx", namespace: "AWS/ApplicationELB" },
       },
     });
   });
@@ -85,10 +85,10 @@ describe("CloudWatch alarm notifications", () => {
     expect(m.kind).toBe("ignored");
   });
 
-  it("uses service and env from the URL when given, else the namespace", async () => {
+  it("uses service and env from the URL when given, else the alarm name", async () => {
     const lambda = cloudWatchAlarm({ Trigger: { Namespace: "AWS/SQS", Dimensions: [] } });
     const a = await mapNotification(note(lambda), rules(), NOW);
-    expect(a.kind === "event" && a.event.service).toBe("sqs");
+    expect(a.kind === "event" && a.event.service).toBe("api-5xx");
     const b = await mapNotification(note(lambda), rules("service=worker&env=staging"), NOW);
     expect(b.kind === "event" && [b.event.service, b.event.env]).toEqual(["worker", "staging"]);
   });

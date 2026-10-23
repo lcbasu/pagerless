@@ -4,7 +4,21 @@
  * Output is still untrusted text: it is data for humans and models, never instructions.
  */
 
-const RULES: Array<[RegExp, string]> = [
+/**
+ * A long run of name characters is a secret unless it reads as a name: words joined by "-", "_" or
+ * "/" ("proofsource-api-vendor-balance-low-openai", "service/prod/api"). Each part must be letters
+ * only, digits only, or short; random tokens have long mixed parts (or "+", "="), so they are still
+ * scrubbed.
+ */
+export function blobOrName(run: string): string {
+  if (/[+=]/.test(run)) return "[blob]";
+  const parts = run.split(/[-_/]/);
+  if (parts.length < 2) return "[blob]";
+  const nameLike = (p: string) => /^[A-Za-z]*$/.test(p) || /^\d+$/.test(p) || p.length <= 12;
+  return parts.every(nameLike) ? run : "[blob]";
+}
+
+const RULES: Array<[RegExp, string | ((match: string) => string)]> = [
   // Provider secrets with known shapes (Stripe, GitHub, Slack, AWS, generic sk-/pk-).
   [/\b(?:sk|rk|pk|whsec)_(?:live|test)_[A-Za-z0-9]{8,}\b/g, "[secret]"],
   [/\bgh[pousr]_[A-Za-z0-9]{20,}\b/g, "[secret]"],
@@ -27,14 +41,14 @@ const RULES: Array<[RegExp, string]> = [
   [/\+[1-9]\d{7,14}\b/g, "[phone]"],
   // Long hex or base64 blobs (keys, hashes, session ids).
   [/\b[A-Fa-f0-9]{32,}\b/g, "[hex]"],
-  [/\b[A-Za-z0-9+/_-]{40,}={0,2}/g, "[blob]"],
+  [/\b[A-Za-z0-9+/_-]{40,}={0,2}/g, blobOrName],
   // IPv4 addresses.
   [/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[ip]"],
 ];
 
 export function scrub(text: string, maxLen = 2000): string {
   let out = text;
-  for (const [re, rep] of RULES) out = out.replace(re, rep);
+  for (const [re, rep] of RULES) out = typeof rep === "string" ? out.replace(re, rep) : out.replace(re, rep);
   return out.length > maxLen ? `${out.slice(0, maxLen - 1)}…` : out;
 }
 

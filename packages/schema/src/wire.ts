@@ -312,6 +312,11 @@ export const Problem = z.object({
    * Additive: optional so older servers' problems still parse.
    */
   firstHumanAt: z.number().int().nullable().optional(),
+  /**
+   * Additive: the service the problem came from (the first event's `service`; "job:<slug>" for a
+   * scheduled job). Optional so older servers' problems still parse; null when not known.
+   */
+  service: z.string().max(100).nullable().optional(),
 });
 export type Problem = z.infer<typeof Problem>;
 

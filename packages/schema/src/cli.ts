@@ -115,11 +115,38 @@ export type CliCapabilities = z.infer<typeof CliCapabilities>;
 export const CliRuntime = z.enum(["node", "go", "cloudflare", "python", "aws"]);
 export type CliRuntime = z.infer<typeof CliRuntime>;
 
+export const CliDeploy = z.object({
+  kind: z
+    .string()
+    .trim()
+    .min(1)
+    .max(40)
+    .regex(/^[a-z0-9-]+$/),
+  names: z
+    .array(Label.pipe(z.string().min(1)))
+    .max(20)
+    .default([]),
+});
+export type CliDeploy = z.infer<typeof CliDeploy>;
+
 /** The CLI's summary after applying a plan. The setup screen shows it. Names only, never keys. */
 export const CliReport = z.object({
   projectId: z.string().min(1).max(64),
   units: z
-    .array(z.object({ name: Label.pipe(z.string().min(1)), runtime: CliRuntime, framework: Label.nullable() }))
+    .array(
+      z.object({
+        name: Label.pipe(z.string().min(1)),
+        runtime: CliRuntime,
+        framework: Label.nullable(),
+        /**
+         * Additive: where it is deployed. `kind` is the CLI's deploy kind ("ecs", "lambda",
+         * "cloudflare-worker", "cloudflare-pages", "vercel", "railway", "local", ...); `names` are the
+         * names it has there (ECS service, Lambda functions, Worker name), so signals that arrive under
+         * those names (an ECS task stopped in "proofsource-api-api") belong to this unit.
+         */
+        deploy: CliDeploy.optional(),
+      }),
+    )
     .max(100),
   services: z.number().int().min(0).max(1000),
   alarms: z.number().int().min(0).max(100_000),

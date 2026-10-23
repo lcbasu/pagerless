@@ -2,6 +2,7 @@ import type { CliReportView } from "@pagerless/schema";
 import {
   AccountSettingsBody,
   type Action,
+  Activity,
   ALWAYS_NEVER,
   Channel,
   CheckInEdit,
@@ -236,6 +237,35 @@ export function createMockServer(opts: MockOptions = {}) {
           service: online ? "mayas-shop" : null,
           found: online ? ["checkout", "product pages", "payments (Stripe)", "emails"] : [],
         });
+      },
+    ],
+    [
+      "GET",
+      "/v1/projects/:id/services",
+      ({ params }) => {
+        if (!state.projects.some((p) => p.id === params.id))
+          return fail(404, "not_found", "We couldn't find this app.");
+        return json(state.services[params.id ?? ""] ?? { services: [], connectedAt: null });
+      },
+    ],
+    [
+      "GET",
+      "/v1/projects/:id/services/:name/activity",
+      ({ params, query }) => {
+        const id = params.id ?? "";
+        const name = (params.name ?? "").toLowerCase();
+        // A service is found by its name or by any name its signals arrive under.
+        const service = state.services[id]?.services.find(
+          (s) => s.name.toLowerCase() === name || s.keys.some((k) => k.toLowerCase() === name),
+        );
+        if (!service) return fail(404, "not_found", "We couldn't find this service.");
+        const limit = Math.min(Number(query.get("limit")) || Activity.readDefault, Activity.readMax);
+        const keys = new Set(service.keys.map((k) => k.toLowerCase()));
+        const signals = (state.signals[id] ?? [])
+          .filter((s) => keys.has(s.service.toLowerCase()))
+          .sort((a, b) => b.at - a.at)
+          .slice(0, limit);
+        return json({ service, signals });
       },
     ],
     [

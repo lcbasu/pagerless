@@ -283,7 +283,65 @@ CREATE TABLE IF NOT EXISTS checkins (
 );
 CREATE INDEX IF NOT EXISTS checkins_by_alert ON checkins(alert_at);
 `,
+  // 8: services and their activity. Every ingested signal but heartbeats goes in service_signals,
+  // bounded per service (see Activity in @pagerless/schema); `services` keeps one summary row per
+  // (app, service) so facts don't scan the log. Problems remember the service and kind that opened them.
+  `
+ALTER TABLE problems ADD COLUMN service TEXT;
+ALTER TABLE problems ADD COLUMN opened_kind TEXT;
+CREATE INDEX IF NOT EXISTS problems_open_by_service ON problems(project_id, service) WHERE state != 'resolved';
+
+CREATE TABLE IF NOT EXISTS services (
+  project_id TEXT NOT NULL,
+  service TEXT NOT NULL,
+  first_at INTEGER NOT NULL,
+  last_at INTEGER NOT NULL,
+  last_kind TEXT,
+  platform TEXT,
+  watched_by TEXT NOT NULL DEFAULT '[]',
+  kept INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (project_id, service)
+);
+
+CREATE TABLE IF NOT EXISTS service_signals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id TEXT NOT NULL,
+  service TEXT NOT NULL,
+  env TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  level TEXT,
+  count INTEGER NOT NULL,
+  tags TEXT NOT NULL,
+  problem_id TEXT
+);
+CREATE INDEX IF NOT EXISTS service_signals_by_service ON service_signals(project_id, service, at);
+CREATE INDEX IF NOT EXISTS service_signals_by_at ON service_signals(at);
+
+CREATE TABLE IF NOT EXISTS task_recoveries (
+  project_id TEXT NOT NULL,
+  service TEXT NOT NULL,
+  running_at INTEGER NOT NULL,
+  PRIMARY KEY (project_id, service)
+);
+`,
 ];
+
+const ADD_COLUMN = /^\s*ALTER\s+TABLE\s+\S+\s+ADD\s+COLUMN\s/i;
+
+/**
+ * SQLite has no ADD COLUMN IF NOT EXISTS: a column that is already there (a migration re-run after a
+ * partial restore) is not an error. Every other failure still throws and rolls the migration back.
+ */
+function execIdempotent(sql: SqlStorage, stmt: string): void {
+  try {
+    sql.exec(stmt);
+  } catch (err) {
+    if (ADD_COLUMN.test(stmt) && err instanceof Error && /duplicate column name/i.test(err.message)) return;
+    throw err;
+  }
+}
 
 /** Runs pending migrations. Must be called inside blockConcurrencyWhile. */
 export function migrate(sql: SqlStorage, storage: DurableObjectStorage): number {
@@ -294,7 +352,7 @@ export function migrate(sql: SqlStorage, storage: DurableObjectStorage): number 
     const migration = MIGRATIONS[version] as string;
     storage.transactionSync(() => {
       for (const stmt of migration.split(/;\s*\n/)) {
-        if (stmt.trim()) sql.exec(stmt);
+        if (stmt.trim()) execIdempotent(sql, stmt);
       }
       sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES ('schema_version', ?)", String(version + 1));
     });

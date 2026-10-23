@@ -1,10 +1,10 @@
 import { join } from "node:path";
-import { type CliCapabilities, type CliReport, connectedLine } from "@pagerless/schema/cli";
+import { type CliCapabilities, type CliDeploy, type CliReport, connectedLine } from "@pagerless/schema/cli";
 import { SDK_VERSION } from "../version.js";
 import { type CliApi, CliApiError, cliApi, DEFAULT_API } from "./api.js";
 import { awsTarget, pickAwsAuth } from "./awsauth.js";
 import { changes } from "./codemod.js";
-import { alarmCount, detect } from "./detect.js";
+import { alarmCount, detect, type Unit } from "./detect.js";
 import { commitAndOpenPr, dirtyPaths, headVersion, isGitRepo, type PrResult, startBranch } from "./git.js";
 import { type Files, type Runner, redacting, type Term } from "./io.js";
 import { hasKey, type KeyEnv, type Placement, placeKey, targetId } from "./keys.js";
@@ -496,30 +496,67 @@ export function awsQuickCreateUrl(role: NonNullable<CliCapabilities["awsRole"]>,
 }
 
 async function report(api: CliApi, plan: Plan, project: { id: string } | null): Promise<CliReport> {
+  const r = buildReport(plan, project?.id ?? "local");
+  if (project) await api.report(r);
+  return r;
+}
+
+/** The report's body (POST /v1/cli/report): names only, never keys. */
+export function buildReport(plan: Plan, projectId: string): CliReport {
   const d = plan.detection;
-  const r: CliReport = {
-    projectId: project?.id ?? "local",
+  return {
+    projectId,
     units: d.units.slice(0, 100).map((u) => {
       // The report's runtimes predate Bun and Deno (and servers still check them): they go as node,
       // with the runtime in the framework label.
       const rt = u.runtime;
       // Apps on people's devices too, until the report's runtimes name them: "swift (swiftui)".
       if (isDevice(rt))
-        return { name: u.name.slice(0, 100), runtime: "node", framework: `${rt} (${u.framework ?? rt})`.slice(0, 100) };
+        return {
+          name: u.name.slice(0, 100),
+          runtime: "node",
+          framework: `${rt} (${u.framework ?? rt})`.slice(0, 100),
+          deploy: reportDeploy(u),
+        };
       const js = rt === "bun" || rt === "deno";
       const framework = js ? `${rt}${u.framework && u.framework !== rt ? ` (${u.framework})` : ""}` : u.framework;
       return {
         name: u.name.slice(0, 100),
         runtime: rt === "bun" || rt === "deno" ? "node" : rt,
         framework: framework?.slice(0, 100) ?? null,
+        deploy: reportDeploy(u),
       };
     }),
     services: d.units.length,
     alarms: plan.alarms.length > 0 ? alarmCount(d).n : 0,
     jobs: d.jobs.length,
   };
-  if (project) await api.report(r);
-  return r;
+}
+
+/**
+ * Where a unit runs and the names it has there (ECS service, task family and container; Lambda
+ * functions; Worker; Pages project), so signals that arrive under those names belong to it.
+ * Only names the server accepts: literal, at most 100 characters, no control characters or <>, 20 at most.
+ */
+export function reportDeploy(u: Unit): CliDeploy {
+  const d = u.deploy;
+  const raw =
+    d.kind === "ecs"
+      ? d.names
+      : d.kind === "lambda"
+        ? d.functions
+        : d.kind === "cloudflare-worker"
+          ? [d.name]
+          : d.kind === "cloudflare-pages"
+            ? [d.project]
+            : [];
+  const names: string[] = [];
+  for (const r of raw) {
+    const n = r.trim();
+    if (!n || n.length > 100 || n.includes("${") || !/^[^\p{Cc}<>]*$/u.test(n) || names.includes(n)) continue;
+    names.push(n);
+  }
+  return { kind: d.kind, names: names.slice(0, 20) };
 }
 
 /** What the person does next: their usual deploys. */
