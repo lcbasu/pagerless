@@ -7,6 +7,7 @@ import type {
   PolicyMode,
   PolicyPreset,
   Problem,
+  ServiceView,
 } from "@pagerless/schema";
 import type { PlanInfo, Project } from "../api";
 import type { Tone } from "../components/Lcd";
@@ -347,4 +348,54 @@ export const LOADING_PAGER: PagerView = { lines: ["LOADING", "ONE MOMENT"], tone
 export function sourcesPager(hasKey: boolean, tools: number): PagerView {
   if (!hasKey) return view("ALERTS FROM TOOLS", pick("MAKE A KEY TO START", "MAKE A KEY"), "off");
   return view(pick(`${tools} TOOLS READY`, "TOOLS READY"), pick("PASTE A URL IN ONE", "PASTE A URL"), "amber");
+}
+
+// ------------------------------------------------------------------ One app: its services
+
+/**
+ * The app's services: the first failing one by name ("API FAILING"), then how many are fine
+ * ("14 OF 15 OK"). A service that went quiet is amber; no services yet is off.
+ */
+export function appPager(services: ServiceView[]): PagerView {
+  const total = services.length;
+  if (total === 0) return view("NO SERVICES YET", pick("RUN PAGERLESS CONNECT", "CONNECT TO START"), "off");
+  const ok = services.filter((s) => s.status === "ok").length;
+  const tally = pick(`${ok} OF ${total} OK`, `${ok} OK`);
+  const failing = services.filter((s) => s.status === "failing");
+  const first = failing[0];
+  if (first)
+    return view(
+      failing.length > 1 ? `${failing.length} SERVICES FAILING` : pick(`${first.name} FAILING`, "1 SERVICE FAILING"),
+      tally,
+      "red",
+    );
+  const silent = services.filter((s) => s.status === "silent");
+  const quiet = silent[0];
+  if (quiet)
+    return view(
+      silent.length > 1 ? `${silent.length} WENT QUIET` : pick(`${quiet.name} WENT QUIET`, "1 WENT QUIET"),
+      tally,
+      "amber",
+    );
+  if (ok === 0) return view(plural(total, "SERVICE"), "NO SIGNAL YET", "off");
+  return view(ok === total ? "ALL SERVICES OK" : `${plural(ok, "SERVICE")} OK`, tally, "green");
+}
+
+/** One service: its state by name, then the open problems or when it last sent anything. */
+export function servicePager(s: ServiceView, nowMs: number): PagerView {
+  const since = s.lastSignalAt === null ? "" : `LAST SIGNAL ${shortDuration(nowMs - s.lastSignalAt)} AGO`;
+  switch (s.status) {
+    case "failing":
+      return view(
+        pick(`${s.name} FAILING`, "SERVICE FAILING"),
+        s.openProblems > 0 ? `${plural(s.openProblems, "PROBLEM")} OPEN` : "NEEDS A LOOK",
+        "red",
+      );
+    case "silent":
+      return view(pick(`${s.name} WENT QUIET`, "SERVICE WENT QUIET"), pick(since, "NO SIGNAL"), "amber");
+    case "ok":
+      return view(pick(`${s.name}: OK`, "SERVICE OK"), pick(since, "NO OPEN PROBLEMS"), "green");
+    case "none":
+      return view(pick(s.name, "THIS SERVICE"), "NO SIGNAL YET", "off");
+  }
 }

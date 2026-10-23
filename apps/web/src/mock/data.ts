@@ -8,6 +8,9 @@ import {
   type PolicyRule,
   PRESETS,
   type Problem,
+  type ServiceSignal,
+  type ServicesView,
+  type ServiceView,
 } from "@pagerless/schema";
 import type { AlertSettings, FeedItem, Home, Me, PlanInfo, Project, TimelineItem, Weekly } from "../api";
 
@@ -65,6 +68,10 @@ export type MockState = {
   plan: PlanInfo;
   ingestKey: string;
   settings: AccountSettings;
+  /** Each app's services catalog. */
+  services: Record<string, ServicesView>;
+  /** Each app's received signals, any order (the server sorts). */
+  signals: Record<string, ServiceSignal[]>;
 };
 
 const maya: Person = {
@@ -111,6 +118,7 @@ const payments: Problem = {
   ackedBy: null,
   resolvedAt: null,
   summary: null,
+  service: "checkout",
 };
 
 const undo: Action = {
@@ -151,7 +159,14 @@ function helperFix(id: string, problemId: string, kind: Action["kind"], title: s
   };
 }
 
-function resolvedProblem(id: string, title: string, openedAt: number, minutes: number, summary: string): Problem {
+function resolvedProblem(
+  id: string,
+  title: string,
+  openedAt: number,
+  minutes: number,
+  summary: string,
+  service: string | null = null,
+): Problem {
   return {
     id,
     projectId: "prj_shop",
@@ -167,6 +182,7 @@ function resolvedProblem(id: string, title: string, openedAt: number, minutes: n
     ackedBy: null,
     resolvedAt: openedAt + minutes * 60_000,
     summary,
+    service,
   };
 }
 
@@ -225,6 +241,7 @@ export function seed(): MockState {
         at(21, 19, 40),
         120,
         "Helper added capacity for 2 hours, then removed it.",
+        "checkout",
       ),
       resolvedProblem(
         "prb_email",
@@ -232,6 +249,7 @@ export function seed(): MockState {
         at(20, 11, 2),
         3,
         "Helper restarted the email sender. 31 emails went out.",
+        "email-sender",
       ),
     ],
     actions: [
@@ -288,5 +306,161 @@ export function seed(): MockState {
     plan: { plan: "free", people: { used: 2, limit: 2 }, apps: 3, limits: { people: 2, apps: 3 } },
     ingestKey: "pl_live_8f2c4e7d1b9a0c3e5f6a7b8c9d0e1a91",
     settings: { timeZone: null },
+    services: {
+      prj_shop: { services: shopServices(), connectedAt: at(15, 2, 50) },
+      prj_gift: {
+        services: [
+          svc("gift-api", "railway", "Node · Express · Railway", "ok", { lastSignalAt: at(22, 3, 2), signals24h: 340 }),
+          svc("gift-web", "browser", "JavaScript · Vite", "ok", { lastSignalAt: at(22, 2, 41), signals24h: 12 }),
+        ],
+        connectedAt: at(1, 10, 0),
+      },
+      prj_blog: { services: [], connectedAt: null },
+    },
+    signals: { prj_shop: shopSignals() },
   };
+}
+
+/** One row of a services catalog. */
+function svc(
+  name: string,
+  runsOn: ServiceView["runsOn"],
+  runtime: string | null,
+  status: ServiceView["status"],
+  over: Partial<ServiceView> = {},
+): ServiceView {
+  return {
+    name,
+    keys: [name],
+    runsOn,
+    runtime,
+    status,
+    lastSignalAt: null,
+    openProblems: 0,
+    signals24h: 0,
+    watchedBy: [],
+    fromConnect: true,
+    ...over,
+  };
+}
+
+const alarm = (name: string) => ({ kind: "alarm" as const, name });
+
+/** Maya's Shop: failing first, then by name (as the api sends them). */
+function shopServices(): ServiceView[] {
+  return [
+    svc("checkout", "vercel", "Node · Next · Vercel", "failing", {
+      keys: ["checkout", "mayas-shop"],
+      lastSignalAt: at(22, 3, 10, 18),
+      openProblems: 1,
+      signals24h: 1930,
+      watchedBy: [alarm("checkout-5xx-rate")],
+    }),
+    svc("search-indexer", "server", "Python · Servers", "silent", { lastSignalAt: at(21, 22, 14), signals24h: 96 }),
+    svc("api", "ecs", "Go · Gin · ECS", "ok", {
+      keys: ["api", "shop-api"],
+      lastSignalAt: at(22, 3, 6),
+      signals24h: 412,
+      watchedBy: [alarm("api-5xx-high"), alarm("api-cpu-high"), alarm("checkout-5xx-rate")],
+    }),
+    svc("email-sender", "ecs", "Node · ECS", "ok", {
+      lastSignalAt: at(22, 2, 55),
+      signals24h: 88,
+      watchedBy: [alarm("email-queue-depth")],
+    }),
+    svc("image-resizer", "lambda", "Node · Lambda", "ok", {
+      keys: ["image-resizer", "shop-image-resizer-prod"],
+      lastSignalAt: at(22, 1, 12),
+      signals24h: 31,
+      watchedBy: [alarm("resizer-errors"), alarm("resizer-throttles")],
+    }),
+    svc("Nightly backup", "jobs", "Scheduled job", "ok", {
+      keys: ["job:nightly-backup"],
+      lastSignalAt: at(21, 3, 31),
+      signals24h: 1,
+      fromConnect: false,
+    }),
+    svc("shop-db", "aws", null, "ok", {
+      lastSignalAt: at(21, 23, 40),
+      signals24h: 2,
+      watchedBy: [alarm("shop-db-connections"), { kind: "aws_rule", name: "rds-events" }],
+      fromConnect: false,
+    }),
+    svc("storefront", "browser", "JavaScript · Vite", "ok", { lastSignalAt: at(22, 3, 9), signals24h: 54 }),
+    svc("Weekly report", "jobs", "Scheduled job", "ok", {
+      keys: ["job:weekly-report"],
+      lastSignalAt: at(19, 9, 0),
+      fromConnect: false,
+    }),
+    svc("recommendations", "cloudflare", "JavaScript · Cloudflare Workers", "none"),
+  ];
+}
+
+function shopSignals(): ServiceSignal[] {
+  let id = 0;
+  const sig = (over: Partial<ServiceSignal> & Pick<ServiceSignal, "at" | "service" | "kind" | "title">) => ({
+    id: ++id,
+    env: "production",
+    level: null,
+    count: 1,
+    tags: {},
+    problemId: null,
+    ...over,
+  });
+  return [
+    sig({
+      at: at(22, 3, 10, 18),
+      service: "checkout",
+      kind: "http_errors",
+      title: "POST /api/pay failed with 502",
+      level: "wake",
+      count: 1912,
+      tags: {
+        route: "/api/pay",
+        status: "502",
+        release: "dpl_308",
+        region: "iad1",
+        "stripe.error":
+          "card_error: Your card was declined because the request was sent with an unknown payment method type for this account",
+      },
+      problemId: "prb_payments",
+    }),
+    sig({
+      at: at(22, 3, 8),
+      service: "mayas-shop",
+      kind: "deploy",
+      title: "Update dpl_308 went live",
+      tags: { release: "dpl_308", commit: "4f1c2ab", by: "Maya (via her AI)" },
+    }),
+    sig({
+      at: at(21, 21, 40),
+      service: "checkout",
+      kind: "resolved",
+      title: "Shop is fast again",
+      problemId: "prb_slow",
+    }),
+    sig({
+      at: at(21, 19, 40),
+      service: "checkout",
+      kind: "alarm",
+      title: "checkout-5xx-rate went to ALARM",
+      level: "tell",
+      tags: { alarm: "checkout-5xx-rate", metric: "5XXError", threshold: "> 2% for 5 min" },
+      problemId: "prb_slow",
+    }),
+    sig({
+      at: at(22, 3, 6),
+      service: "shop-api",
+      kind: "task_running",
+      title: "Task started",
+      tags: { cluster: "shop-prod", task: "a1b2c3d4", image: "shop-api:v142" },
+    }),
+    sig({
+      at: at(22, 1, 2),
+      service: "api",
+      kind: "alarm_ok",
+      title: "api-cpu-high is OK",
+      tags: { alarm: "api-cpu-high" },
+    }),
+  ];
 }

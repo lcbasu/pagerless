@@ -95,3 +95,22 @@ export function problemPhase(
   if (problem.state === "acked") return "on_it";
   return waitingForYes || needsPerson ? "needs_you" : "watching";
 }
+
+/** "just now", "5 min ago", "2 hr ago", "3 days ago" */
+export function ago(ms: number, nowMs: number): string {
+  const s = Math.max(0, Math.round((nowMs - ms) / 1000));
+  if (s < 60) return "just now";
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h} hr ago`;
+  const d = Math.floor(h / 24);
+  return `${d} day${d === 1 ? "" : "s"} ago`;
+}
+
+/** Local time: "3:09 am" today, "Wed 7:40 pm" this week, else "12 Oct, 3:09 am". */
+export function localTime(ms: number, nowMs: number): string {
+  if (new Date(ms).toDateString() === new Date(nowMs).toDateString()) return clock(ms);
+  if (Math.abs(nowMs - ms) < 6 * 86_400_000) return dayClock(ms);
+  return `${new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, ${clock(ms)}`;
+}
