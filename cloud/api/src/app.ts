@@ -12,6 +12,7 @@ import { assertCliScope, cli } from "./routes/cli.js";
 import { alerts, connections, home, hostHooks, secrets, settings, setup } from "./routes/dashboard.js";
 import { actions, problems, questions } from "./routes/problems.js";
 import { audit, me, plan, projects, report, signOut, tokens } from "./routes/projects.js";
+import { services } from "./routes/services.js";
 import { channels, people, rules, webhooks } from "./routes/settings.js";
 import { twilio } from "./routes/twilio.js";
 
@@ -102,6 +103,7 @@ export function createApp(opts: AppOptions = {}) {
   app.route("/v1/channels", channels);
   app.route("/v1/webhooks", webhooks);
   app.route("/v1/projects", projects);
+  app.route("/v1/projects", services);
   app.route("/v1/tokens", tokens);
   app.route("/v1/plan", plan);
   app.route("/v1/report", report);

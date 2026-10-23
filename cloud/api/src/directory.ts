@@ -792,6 +792,15 @@ export class DirectoryDO extends DurableObject {
     if (!r) return null;
     return { report: str(r, "report"), repo: typeof r.repo === "string" ? r.repo : null, at: num(r, "at") };
   }
+  /** The last `connect` report for one app (reports are kept per app). */
+  async cliReportFor(
+    accountId: string,
+    projectId: string,
+  ): Promise<{ report: string; repo: string | null; at: number } | null> {
+    const r = this.first("SELECT * FROM cli_reports WHERE account_id = ? AND project_id = ?", accountId, projectId);
+    if (!r) return null;
+    return { report: str(r, "report"), repo: typeof r.repo === "string" ? r.repo : null, at: num(r, "at") };
+  }
 
   /** The account's AWS ExternalId: made once, then stable (it is baked into the customer's IAM role). */
   async externalId(accountId: string, fresh: string, at: number): Promise<string> {

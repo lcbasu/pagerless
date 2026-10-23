@@ -21,6 +21,8 @@ import {
   PRESETS,
   type Problem,
   type QueueMessage,
+  type ServiceFacts,
+  type ServiceSignal,
   type WeekStats,
 } from "@pagerless/schema";
 import { verifyAuthenticationResponse } from "@simplewebauthn/server";
@@ -48,6 +50,23 @@ export class ApiFakeAccount extends FakeAccount {
   rpId = "localhost";
   timeZone: string | null = null;
   checkIns: CheckInView[] = [];
+
+  facts: ServiceFacts[] = [];
+  activity: Array<ServiceSignal & { projectId: string }> = [];
+  activityCalls: Array<{ projectId: string; services: string[]; limit: number | undefined }> = [];
+
+  async serviceFacts(projectId: string): Promise<ServiceFacts[]> {
+    return this.facts.filter((f) => f.projectId === projectId);
+  }
+  async serviceActivity(projectId: string, services: string[], limit?: number): Promise<ServiceSignal[]> {
+    this.activityCalls.push({ projectId, services, limit });
+    const names = new Set(services);
+    return this.activity
+      .filter((s) => s.projectId === projectId && names.has(s.service))
+      .sort((a, b) => b.at - a.at)
+      .slice(0, limit)
+      .map(({ projectId: _, ...s }) => s);
+  }
 
   async listCheckIns(projectId?: string): Promise<CheckInView[]> {
     return this.checkIns.filter((v) => projectId === undefined || v.projectId === projectId);

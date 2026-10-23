@@ -6,6 +6,7 @@ import type {
   AccountPasskeysApi,
   AccountProblemsApi,
   AccountSecretsApi,
+  AccountServicesApi,
   AccountSettingsApi,
   AccountStatusApi,
   AgentLoopApi,
@@ -54,7 +55,8 @@ export type AccountStub = AccountApi &
   AccountAlertsApi &
   AccountSettingsApi &
   AccountStatusApi &
-  AccountCheckInsApi;
+  AccountCheckInsApi &
+  AccountServicesApi;
 
 export type Config = {
   rpId: string;
