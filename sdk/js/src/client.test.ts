@@ -295,6 +295,9 @@ describe("global API", () => {
       fetch: ingest.fetch,
       now: c.now,
       envSource: {},
+      // envSource falls back to process.env, where CI sets GITHUB_SHA (a release) and so a deploy
+      // marker; this test is about the singleton, so the marker stays off.
+      deployMarker: false,
     });
     expect(getClient()).toBe(client);
     expect(capture(boom(), { route: "/x" })).toMatch(/^[0-9a-f]{32}$/);
