@@ -434,7 +434,7 @@ table.trk th{font-size:12px;white-space:normal;vertical-align:bottom}table.trk t
 </style>
 <div class="wrap">
 <header>
-  <div class="kicker">Pagerless · version 2 · 1 December 2026</div>
+  <div class="kicker">Pagerless · version 3 · 1 December 2026</div>
   <h1>Make Pagerless <mark>fully open source</mark></h1>
   <p class="lede">Publish the whole monorepo on GitHub under AGPL-3.0 (SDKs stay MIT) with no secret in code or history.</p>
   <nav class="toc2">
@@ -646,7 +646,7 @@ flowchart LR
 <script>
 (function () {
   // Task tracker data. Statuses: To do, In progress, Needs your decision, Blocked, Done, Moved.
-  var UPDATED = "1 December 2026, 08:30 local";
+  var UPDATED = "1 December 2026, 13:15 local";
   var STAGES = [
     { k: "now", label: "Now (this branch)" },
     { k: "next", label: "Next" },
@@ -667,17 +667,25 @@ flowchart LR
     { id: 6, s: "now", st: "Done", size: "M", t: "Self-host guide",
       what: "Deploy Pagerless to your own Cloudflare account.", why: "AGPL invites self-hosting; infra/prod.json is ours.", how: "Template env file, infra/README.html steps, no owner-specific values.", done: "Guide written: docs/artifacts/self-host.html. Not yet run on a fresh account.", ref: "self-host.html" },
     { id: 7, s: "now", st: "Done", size: "S", t: "Issue templates and labels",
-      what: "Bug, feature, question templates; good-first-issue label.", why: "Shapes incoming reports.", how: ".github/ISSUE_TEMPLATE: bug, idea, security link; blank issues off.", done: "Files in repo; labels bug and idea need to exist.", ref: "" },
+      what: "Bug, feature, question templates; good-first-issue label.", why: "Shapes incoming reports.", how: ".github/ISSUE_TEMPLATE: bug, idea, security link; blank issues off.", done: "Templates live; labels bug and idea exist on GitHub.", ref: "" },
     { id: 8, s: "now", st: "Done", size: "S", t: "Public CI",
-      what: "Run make ci on PRs from forks without secrets.", why: "Contributors need a green check; forks get no secrets. P-5 chose local CI to stay at $0, and Actions is free for public repos.", how: ".github/workflows/ci.yml: gitleaks over every commit, DCO sign-off check, lint, typecheck, test. pull_request only.", done: "Workflow in repo; first green run on GitHub still to see.", ref: "P-5, D-8" },
+      what: "Run make ci on PRs from forks without secrets.", why: "Contributors need a green check; forks get no secrets. P-5 chose local CI to stay at $0, and Actions is free for public repos.", how: ".github/workflows/ci.yml: gitleaks over every commit, DCO sign-off check, lint, typecheck, test. pull_request only.", done: "Green on PRs 17–20; the first run found an env-dependent SDK test, fixed in PR 17.", ref: "P-5, D-8" },
     { id: 12, s: "next", st: "To do", size: "M", t: "Self-host limits",
       what: "Deploy from Linux (no Keychain), skip the marketing site, iOS build for your own Apple team.", why: "Today only the owner's setup is smooth.", how: "Backup secrets to a file path the operator picks; SITE=0 flag; documented Xcode team/bundle change.", done: "A fresh Linux box deploys with the guide.", ref: "self-host.html#limits" },
-    { id: 9, s: "owner", st: "To do", size: "S", t: "Turn on secret scanning, push protection, private vulnerability reporting",
-      what: "GitHub repo security settings.", why: "Second line behind task 2.", how: "Settings › Code security.", done: "All three show enabled.", ref: "" },
-    { id: 10, s: "owner", st: "To do", size: "S", t: "Branch protection on main",
-      what: "Required reviews and checks; no force-push.", why: "Outside PRs start arriving.", how: "Settings › Branches.", done: "Rule active.", ref: "" },
-    { id: 11, s: "owner", st: "Blocked", size: "S", t: "Flip the repo to public",
-      what: "Change visibility on GitHub.", why: "The goal.", how: "Settings › Danger zone, after the open-source PR merges and task 9 is done.", done: "Repo visible signed out.", ref: "blocked on merge + 9" }
+    { id: 9, s: "owner", st: "Done", size: "S", t: "Turn on secret scanning, push protection, private vulnerability reporting",
+      what: "GitHub repo security settings.", why: "Second line behind task 2.", how: "Settings › Code security.", done: "Secret scanning, push protection and private vulnerability reporting all enabled (GitHub API, after going public: GitHub offers them only on public repos here).", ref: "" },
+    { id: 10, s: "owner", st: "Done", size: "S", t: "Branch protection on main",
+      what: "Required checks and pull requests; no force-push or deletion.", why: "Outside PRs start arriving.", how: "GitHub API: ci required, PR with 0 approvals, admins can bypass in an emergency.", done: "Rule active on main.", ref: "" },
+    { id: 11, s: "owner", st: "Done", size: "S", t: "Flip the repo to public",
+      what: "Change visibility on GitHub.", why: "The goal.", how: "Settings › Danger zone, after the open-source PR merges and task 9 is done.", done: "Public since 1 Dec 2026; signed-out request returns 200; GitHub shows AGPL-3.0 and a 100% community profile.", ref: "github.com/lcbasu/pagerless" },
+    { id: 13, s: "now", st: "Done", size: "S", t: "Security headers on the dashboard",
+      what: "Strict CSP, frame blocking, HSTS and more on every app.pagerless.dev page.", why: "Found while checking the domain: the dashboard sent no headers, so approval screens could be framed (clickjacking).", how: "apps/web/src/edge/headers.ts via the edge Worker; Cloudflare Web Analytics allowed by name.", done: "PRs 18 and 20 merged and deployed; no CSP errors on the live app.", ref: "PR 18, PR 20" },
+    { id: 14, s: "now", st: "Done", size: "S", t: "Linear-time scrubbing in the SDKs",
+      what: "Three scrub patterns were quadratic on long words; 600k hostile chars took 49.5 s in JS.", why: "Scrubbing runs inside customer apps; one long message could freeze them. Found from a CI timeout.", how: "Lookbehind start anchors in JS, Python, Swift, Kotlin, Dart; regression tests in each.", done: "PR 19 merged; pagerless 0.2.13 on npm runs the same input in 4 ms. Dart test not yet run.", ref: "PR 19" },
+    { id: 15, s: "owner", st: "To do", size: "S", t: "Harden DNS and email for pagerless.dev",
+      what: "DNSSEC (DS at Namecheap), CAA records, null MX + SPF -all + DMARC reject on pagerless.dev, DMARC reject on updates.kovoslabs.com.", why: "Today anyone can send mail as @pagerless.dev, any CA may issue certs, and DNS answers are unsigned.", how: "Cloudflare DNS, Namecheap, kovoslabs.com DNS.", done: "dig shows DS, CAA, MX 0 ., SPF and DMARC records.", ref: "" },
+    { id: 16, s: "next", st: "To do", size: "S", t: "Release the scrub fix in the other SDKs",
+      what: "Python, Swift, Kotlin and Dart carry the fix on main but are still at 0.1.0.", why: "Apps on those SDKs keep the slow patterns until a release.", how: "Bump and publish each; run the Dart tests first (no toolchain here).", done: "Each registry shows the new version.", ref: "PR 19" }
   ];
   var stageLabel = {}; STAGES.forEach(function (s) { stageLabel[s.k] = s.label; });
   var fStage = null, fStatus = null, open = {};
