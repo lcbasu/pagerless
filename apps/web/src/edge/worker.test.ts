@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { APP_HEADERS } from "./headers";
 import worker, { isApiPath, redirectTo } from "./worker";
 
 describe("web Worker", () => {
@@ -42,5 +43,35 @@ describe("web Worker", () => {
     expect(r.headers.get("location")).toBe("https://app.pagerless.dev/v1/me");
     expect(api.fetch).not.toHaveBeenCalled();
     expect(await (await worker.fetch(new Request("https://app.pagerless.dev/"), env)).text()).toBe("page");
+  });
+
+  it("app responses carry the security headers: no framing, strict CSP; api responses are untouched", async () => {
+    const api = { fetch: vi.fn(async () => new Response("api", { headers: { "content-type": "application/json" } })) };
+    const assets = {
+      fetch: vi.fn(async () => new Response("<!doctype html>", { headers: { "content-type": "text/html" } })),
+    };
+    const env = { API: api, ASSETS: assets };
+    const page = await worker.fetch(new Request("https://app.pagerless.dev/problems/prb_1"), env);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toBe("<!doctype html>");
+    expect(page.headers.get("content-type")).toBe("text/html");
+    for (const [k, v] of Object.entries(APP_HEADERS)) expect(page.headers.get(k), k).toBe(v);
+    const csp = page.headers.get("content-security-policy") ?? "";
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).toContain("script-src 'self'");
+    expect(csp).not.toContain("unsafe-inline");
+    expect(csp).not.toContain("unsafe-eval");
+    expect(page.headers.get("x-frame-options")).toBe("DENY");
+
+    const fromApi = await worker.fetch(new Request("https://app.pagerless.dev/v1/me"), env);
+    expect(fromApi.headers.get("content-security-policy")).toBeNull();
+    expect(fromApi.headers.get("content-type")).toBe("application/json");
+
+    // Responses with immutable headers (as Workers Static Assets returns) still get them.
+    assets.fetch.mockImplementationOnce(async () => Response.redirect("https://app.pagerless.dev/home", 307));
+    const moved = await worker.fetch(new Request("https://app.pagerless.dev/old"), env);
+    expect(moved.status).toBe(307);
+    expect(moved.headers.get("location")).toBe("https://app.pagerless.dev/home");
+    expect(moved.headers.get("x-frame-options")).toBe("DENY");
   });
 });

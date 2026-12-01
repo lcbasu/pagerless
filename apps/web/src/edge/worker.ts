@@ -6,6 +6,8 @@
  * a web Worker and an api Worker on two workers.dev hosts are two different sites).
  */
 
+import { withAppHeaders } from "./headers";
+
 type Fetcher = { fetch(request: Request): Promise<Response> };
 /** APP_ORIGIN: the one app address (https://app.pagerless.dev). Unset on workers.dev-only deploys. */
 export type WebEnv = { API: Fetcher; ASSETS: Fetcher; APP_ORIGIN?: string };
@@ -29,10 +31,11 @@ export function redirectTo(url: URL, appOrigin: string | undefined): string | nu
 }
 
 export default {
-  fetch(request: Request, env: WebEnv): Promise<Response> {
+  async fetch(request: Request, env: WebEnv): Promise<Response> {
     const url = new URL(request.url);
     const to = redirectTo(url, env.APP_ORIGIN);
-    if (to) return Promise.resolve(Response.redirect(to, 301));
-    return isApiPath(url.pathname) ? env.API.fetch(request) : env.ASSETS.fetch(request);
+    if (to) return Response.redirect(to, 301);
+    if (isApiPath(url.pathname)) return env.API.fetch(request);
+    return withAppHeaders(await env.ASSETS.fetch(request));
   },
 };
