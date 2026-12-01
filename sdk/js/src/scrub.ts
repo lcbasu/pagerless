@@ -2,6 +2,11 @@
  * Scrubbing runs inside the customer's app, before anything is queued or sent.
  * Rules are ordered: the most specific shapes (URL credentials, JWTs, known key formats) run first so
  * later, broader rules never see half a secret.
+ *
+ * Every rule must run in linear time: it runs synchronously in the app, often on text an attacker can
+ * shape (error messages that echo input). A pattern that opens with a repeated class (`[a-z]+`) must
+ * only start where a run of that class starts (a lookbehind), never at every position inside it,
+ * or one long word makes it quadratic (40k chars took 9 s).
  */
 
 export type AllowRule = string | RegExp;
@@ -66,7 +71,7 @@ export function luhnValid(digits: string): boolean {
 const RULES: readonly Rule[] = [
   // scheme://user:pass@host and scheme://token@host (DB URLs, git remotes, webhook URLs).
   {
-    re: /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@?#]+@/gi,
+    re: /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/)[^\s/@?#]+@/gi,
     replace: (_m, g) => `${g[0] ?? ""}[redacted]@`,
   },
   { re: /\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g, replace: () => "[jwt]" },
@@ -76,14 +81,17 @@ const RULES: readonly Rule[] = [
   },
   { re: KNOWN_KEYS, replace: () => "[key]" },
   {
-    re: new RegExp(String.raw`\b(${SECRET_NAME})\b(["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s"'&,;)}\]]+)`, "gi"),
+    re: new RegExp(
+      String.raw`(?<![A-Za-z0-9_.-])(${SECRET_NAME})\b(["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s"'&,;)}\]]+)`,
+      "gi",
+    ),
     replace: (_m, g) => {
       const value = g[2] ?? "";
       const q = value.startsWith('"') ? '"' : value.startsWith("'") ? "'" : "";
       return `${g[0] ?? ""}${g[1] ?? ""}${q}[redacted]${q}`;
     },
   },
-  { re: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, replace: () => "[email]" },
+  { re: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, replace: () => "[email]" },
   {
     re: /(?<![\w.])(?:\d[ -]?){12,18}\d(?![\w.])/g,
     replace: (m) => {

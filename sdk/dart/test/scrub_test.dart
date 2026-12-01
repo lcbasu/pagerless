@@ -104,6 +104,24 @@ void main() {
     );
   });
 
+  // Scrubbing runs inside the app. Patterns that rescanned a run of letters from every position took
+  // seconds on one long word and blocked the app; each must only start where a run starts.
+  test('scrubString is linear on long runs', () {
+    final shapes = <String>['s' * 100000, 's.' * 50000, 'a-' * 50000, '1' * 100000, 'x_' * 50000, 'a+' * 50000];
+    final watch = Stopwatch()..start();
+    for (final s in shapes) {
+      expect(scrubString(s), s);
+    }
+    expect(watch.elapsedMilliseconds, lessThan(5000));
+  }, timeout: const Timeout(Duration(minutes: 1)));
+
+  test('secrets after a long run are still redacted', () {
+    final run = 's' * 20000;
+    expect(scrubString('$run maya@example.com'), '$run [email]');
+    expect(scrubString('$run.password=hunter2'), '$run.password=[redacted]');
+    expect(scrubString('$run postgres://app:pw@db.internal/x'), '$run postgres://[redacted]@db.internal/x');
+  });
+
   test('luhnValid checks the Luhn sum', () {
     expect(luhnValid('4242424242424242'), isTrue);
     expect(luhnValid('4242424242424241'), isFalse);

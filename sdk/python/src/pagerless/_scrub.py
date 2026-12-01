@@ -73,7 +73,7 @@ def _secret_pair(m: "re.Match[str]") -> Optional[str]:
 
 _RULES: List[Tuple["re.Pattern[str]", Callable[["re.Match[str]"], Optional[str]]]] = [
     # scheme://user:pass@host and scheme://token@host (DB URLs, git remotes, webhook URLs).
-    (re.compile(r"\b([a-z][a-z0-9+.-]*://)[^\s/@?#]+@", re.I | _A), lambda m: f"{m.group(1)}{REDACTED}@"),
+    (re.compile(r"(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*://)[^\s/@?#]+@", re.I | _A), lambda m: f"{m.group(1)}{REDACTED}@"),
     (re.compile(r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*", _A), lambda m: "[jwt]"),
     (
         re.compile(r"\b(Bearer|Basic|Token|Bot|Digest)\s+[A-Za-z0-9._~+/=-]{8,}", re.I | _A),
@@ -81,10 +81,10 @@ _RULES: List[Tuple["re.Pattern[str]", Callable[["re.Match[str]"], Optional[str]]
     ),
     (re.compile(_KNOWN_KEYS, _A), lambda m: "[key]"),
     (
-        re.compile(r"\b(" + _SECRET_NAME + r")\b([\"']?\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s\"'&,;)}\]]+)", re.I | _A),
+        re.compile(r"(?<![A-Za-z0-9_.-])(" + _SECRET_NAME + r")\b([\"']?\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s\"'&,;)}\]]+)", re.I | _A),
         _secret_pair,
     ),
-    (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", _A), lambda m: "[email]"),
+    (re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", _A), lambda m: "[email]"),
     (re.compile(r"(?<![\w.])(?:\d[ -]?){12,18}\d(?![\w.])", _A), _card),
     # Phones: an international "+" number, or a separated 3-3-4 number. Plain digit runs are left
     # alone so IDs, ports, timestamps and line numbers survive.

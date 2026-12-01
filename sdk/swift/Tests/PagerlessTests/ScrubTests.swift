@@ -102,6 +102,29 @@ final class ScrubTests: XCTestCase {
         )
     }
 
+    // Scrubbing runs inside the app. Patterns that rescanned a run of letters from every position took
+    // seconds on one long word and blocked the app; each must only start where a run starts.
+    func testLinearOnLongRuns() {
+        let shapes = [
+            String(repeating: "s", count: 100_000),
+            String(repeating: "s.", count: 50_000),
+            String(repeating: "a-", count: 50_000),
+            String(repeating: "1", count: 100_000),
+            String(repeating: "x_", count: 50_000),
+            String(repeating: "a+", count: 50_000),
+        ]
+        let started = Date()
+        for s in shapes { XCTAssertEqual(scrubber.scrub(s), s) }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+    }
+
+    func testSecretsAfterALongRunAreStillRedacted() {
+        let run = String(repeating: "s", count: 20_000)
+        XCTAssertEqual(scrubber.scrub("\(run) maya@example.com"), "\(run) [email]")
+        XCTAssertEqual(scrubber.scrub("\(run).password=hunter2"), "\(run).password=[redacted]")
+        XCTAssertEqual(scrubber.scrub("\(run) postgres://app:pw@db.internal/x"), "\(run) postgres://[redacted]@db.internal/x")
+    }
+
     func testLuhn() {
         XCTAssertTrue(luhnValid("4242424242424242"))
         XCTAssertFalse(luhnValid("4242424242424241"))
