@@ -68,7 +68,7 @@ bool luhnValid(String digits) {
 final List<_Rule> _rules = <_Rule>[
   // scheme://user:pass@host and scheme://token@host (DB URLs, git remotes, webhook URLs).
   _Rule(
-    RegExp(r'\b([a-z][a-z0-9+.-]*://)[^\s/@?#]+@', caseSensitive: false),
+    RegExp(r'(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*://)[^\s/@?#]+@', caseSensitive: false),
     (m) => '${m.group(1) ?? ''}[redacted]@',
   ),
   _Rule(RegExp(r'\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*'), (_) => '[jwt]'),
@@ -78,14 +78,14 @@ final List<_Rule> _rules = <_Rule>[
   ),
   _Rule(_knownKeys, (_) => '[key]'),
   _Rule(
-    RegExp(r'\b(' + _secretName + r''')\b(["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s"'&,;)}\]]+)''', caseSensitive: false),
+    RegExp(r'(?<![A-Za-z0-9_.-])(' + _secretName + r''')\b(["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s"'&,;)}\]]+)''', caseSensitive: false),
     (m) {
       final value = m.group(3) ?? '';
       final q = value.startsWith('"') ? '"' : (value.startsWith("'") ? "'" : '');
       return '${m.group(1) ?? ''}${m.group(2) ?? ''}$q[redacted]$q';
     },
   ),
-  _Rule(RegExp(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b'), (_) => '[email]'),
+  _Rule(RegExp(r'(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b'), (_) => '[email]'),
   _Rule(
     RegExp(r'(?<![\w.])(?:\d[ -]?){12,18}\d(?![\w.])'),
     (m) {

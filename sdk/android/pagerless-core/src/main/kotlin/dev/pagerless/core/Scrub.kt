@@ -51,14 +51,14 @@ object Scrub {
 
     private val RULES: List<Rule> = listOf(
         // scheme://user:pass@host and scheme://token@host (DB URLs, git remotes, webhook URLs).
-        Rule(Pattern.compile("""\b([a-z][a-z0-9+.-]*://)[^\s/@?#]+@""", Pattern.CASE_INSENSITIVE)) { _, g -> "${g[0] ?: ""}[redacted]@" },
+        Rule(Pattern.compile("""(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*://)[^\s/@?#]+@""", Pattern.CASE_INSENSITIVE)) { _, g -> "${g[0] ?: ""}[redacted]@" },
         Rule(Pattern.compile("""\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*""")) { _, _ -> "[jwt]" },
         Rule(Pattern.compile("""\b(Bearer|Basic|Token|Bot|Digest)\s+[A-Za-z0-9._~+/=-]{8,}""", Pattern.CASE_INSENSITIVE)) { _, g ->
             "${g[0] ?: ""} [redacted]"
         },
         Rule(Pattern.compile(KNOWN_KEYS)) { _, _ -> "[key]" },
         Rule(
-            Pattern.compile("""\b($SECRET_NAME)\b(["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s"'&,;)}\]]+)""", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("""(?<![A-Za-z0-9_.-])($SECRET_NAME)\b(["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s"'&,;)}\]]+)""", Pattern.CASE_INSENSITIVE),
         ) { _, g ->
             val value = g[2] ?: ""
             val q = when {
@@ -68,7 +68,7 @@ object Scrub {
             }
             "${g[0] ?: ""}${g[1] ?: ""}$q[redacted]$q"
         },
-        Rule(Pattern.compile("""[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b""")) { _, _ -> "[email]" },
+        Rule(Pattern.compile("""(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b""")) { _, _ -> "[email]" },
         Rule(Pattern.compile("""(?<![\w.])(?:\d[ -]?){12,18}\d(?![\w.])""")) { m, _ ->
             val digits = m.replace(" ", "").replace("-", "")
             if (digits.length in 13..19 && IIN.containsMatchIn(digits) && luhnValid(digits)) "[card]" else null

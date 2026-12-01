@@ -105,3 +105,29 @@ describe("luhnValid", () => {
     expect(luhnValid("4242424242424241")).toBe(false);
   });
 });
+
+describe("scrubbing stays fast on hostile input", () => {
+  // Scrubbing runs synchronously in the customer's app. Patterns that rescanned a run of letters from
+  // every position took seconds on one long word (40k chars: 9 s) and froze the app's event loop.
+  it("scrubs 100k-character runs in linear time", () => {
+    const shapes = [
+      "s".repeat(100_000),
+      "s.".repeat(50_000),
+      "a-".repeat(50_000),
+      "1".repeat(100_000),
+      "x_".repeat(50_000),
+      "a+".repeat(50_000),
+    ];
+    const started = performance.now();
+    for (const s of shapes) expect(scrubString(s)).toBe(s);
+    // Linear: well under a second for 600k characters. Before the fix this took minutes.
+    expect(performance.now() - started).toBeLessThan(2000);
+  }, 120_000);
+
+  it("still redacts secrets that sit after a long run", () => {
+    const run = "s".repeat(20_000);
+    expect(scrubString(`${run} maya@example.com`)).toBe(`${run} [email]`);
+    expect(scrubString(`${run}.password=hunter2`)).toBe(`${run}.password=[redacted]`);
+    expect(scrubString(`${run} postgres://app:pw@db.internal/x`)).toBe(`${run} postgres://[redacted]@db.internal/x`);
+  });
+});

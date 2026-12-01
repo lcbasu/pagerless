@@ -98,6 +98,23 @@ class ScrubTest {
         assertEquals(mapOf("api_key" to "[redacted]", "Authorization" to "[redacted]", "plan" to "pro", "user" to "[email]"), out)
     }
 
+    /** Scrubbing runs inside the app: each pattern must start only where a run starts, never rescan it. */
+    @Test(timeout = 60_000)
+    fun linearOnLongRuns() {
+        val shapes = listOf("s".repeat(100_000), "s.".repeat(50_000), "a-".repeat(50_000), "1".repeat(100_000), "x_".repeat(50_000), "a+".repeat(50_000))
+        val started = System.nanoTime()
+        for (s in shapes) assertEquals(s, Scrub.scrubString(s))
+        assertTrue((System.nanoTime() - started) / 1_000_000 < 5_000)
+    }
+
+    @Test
+    fun secretsAfterALongRunAreStillRedacted() {
+        val run = "s".repeat(20_000)
+        assertEquals("$run [email]", Scrub.scrubString("$run maya@example.com"))
+        assertEquals("$run.password=[redacted]", Scrub.scrubString("$run.password=hunter2"))
+        assertEquals("$run postgres://[redacted]@db.internal/x", Scrub.scrubString("$run postgres://app:pw@db.internal/x"))
+    }
+
     @Test
     fun luhn() {
         assertTrue(Scrub.luhnValid("4242424242424242"))

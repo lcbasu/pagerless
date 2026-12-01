@@ -119,7 +119,7 @@ struct Scrubber {
 
     static let rules: [Rule] = [
         // scheme://user:pass@host and scheme://token@host (DB URLs, git remotes, webhook URLs).
-        Rule(re: regex(#"\b([a-z][a-z0-9+.-]*://)[^\s/@?#]+@"#, .caseInsensitive)) { _, g in
+        Rule(re: regex(#"(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*://)[^\s/@?#]+@"#, .caseInsensitive)) { _, g in
             "\(g.first.flatMap { $0 } ?? "")[redacted]@"
         },
         Rule(re: regex(#"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*"#)) { _, _ in "[jwt]" },
@@ -128,7 +128,7 @@ struct Scrubber {
         },
         Rule(re: regex(knownKeys)) { _, _ in "[key]" },
         Rule(
-            re: regex(#"\b("# + secretName + #")\b(["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s"'&,;)}\]]+)"#, .caseInsensitive)
+            re: regex(#"(?<![A-Za-z0-9_.-])("# + secretName + #")\b(["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s"'&,;)}\]]+)"#, .caseInsensitive)
         ) { _, g in
             let name = g.count > 0 ? g[0] ?? "" : ""
             let sep = g.count > 1 ? g[1] ?? "" : ""
@@ -136,7 +136,7 @@ struct Scrubber {
             let q = value.hasPrefix("\"") ? "\"" : value.hasPrefix("'") ? "'" : ""
             return "\(name)\(sep)\(q)[redacted]\(q)"
         },
-        Rule(re: regex(#"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"#)) { _, _ in "[email]" },
+        Rule(re: regex(#"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"#)) { _, _ in "[email]" },
         Rule(re: regex(#"(?<![\w.])(?:\d[ -]?){12,18}\d(?![\w.])"#)) { m, _ in
             let digits = m.filter { $0 != " " && $0 != "-" }
             let ok = (13...19).contains(digits.count) && matches(iin, digits) && luhnValid(digits)

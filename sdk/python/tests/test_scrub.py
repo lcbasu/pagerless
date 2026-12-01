@@ -113,3 +113,31 @@ def test_luhn() -> None:
     assert not luhn_valid("4242424242424241")
     assert luhn_valid("378282246310005")
     assert not luhn_valid("12a4")
+
+
+HOSTILE = [
+    "s" * 100_000,
+    "s." * 50_000,
+    "a-" * 50_000,
+    "1" * 100_000,
+    "x_" * 50_000,
+    "a+" * 50_000,
+]
+
+
+def test_scrub_is_linear_on_long_runs() -> None:
+    # Scrubbing runs inside the app. Patterns that rescanned a run of letters from every position took
+    # seconds on one long word and blocked the app; each must only start where a run starts.
+    import time
+
+    started = time.perf_counter()
+    for s in HOSTILE:
+        assert scrub(s) == s
+    assert time.perf_counter() - started < 2.0
+
+
+def test_secrets_after_a_long_run_are_still_redacted() -> None:
+    run = "s" * 20_000
+    assert scrub(f"{run} maya@example.com") == f"{run} [email]"
+    assert scrub(f"{run}.password=hunter2") == f"{run}.password=[redacted]"
+    assert scrub(f"{run} postgres://app:pw@db.internal/x") == f"{run} postgres://[redacted]@db.internal/x"
