@@ -1,6 +1,7 @@
 {
   "name": "@pagerless/fake-host",
   "version": "0.0.0",
+  "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
   "description": "Vercel-like host API for local end to end: deployments, rollback, promote, redeploy, scale, signed deploy webhooks.",

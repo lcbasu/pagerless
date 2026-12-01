@@ -1,6 +1,7 @@
 {
   "name": "@pagerless/seed",
   "version": "0.0.0",
+  "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
   "description": "Seeds Maya, Sam, Maya's Shop, Balanced rules, channels, the fake-host connection and the watchdog canary account through the local api.",
