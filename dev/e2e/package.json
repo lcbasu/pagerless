@@ -1,6 +1,7 @@
 {
   "name": "@pagerless/e2e",
   "version": "0.0.0",
+  "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
   "description": "make e2e (Maya's night, asserted step by step) and make drill (AI down, core down, channel revoked) against the local stack.",

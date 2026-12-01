@@ -1,4 +1,4 @@
-.PHONY: install dev test typecheck lint fmt e2e drill ci hooks deploy-prod prod-secrets publish-sdk-js publish-sdk-go publish-sdk-python publish-sdk-swift
+.PHONY: install dev test typecheck lint fmt e2e drill ci secrets hooks deploy-prod prod-secrets publish-sdk-js publish-sdk-go publish-sdk-python publish-sdk-swift
 
 install:
 	pnpm install
@@ -29,8 +29,14 @@ e2e:
 drill:
 	pnpm --filter @pagerless/e2e drill
 
+## Every commit in history, scanned for secrets (the repo is going public).
+## Known non-secrets (test fixtures) are listed with a reason in .gitleaksignore.
+secrets:
+	@command -v gitleaks >/dev/null || { echo "gitleaks is not installed: brew install gitleaks"; exit 1; }
+	gitleaks git --no-banner --redact .
+
 ## P-5: CI is local. The pre-push hook runs this.
-ci: lint typecheck test
+ci: secrets lint typecheck test
 
 hooks:
 	git config core.hooksPath scripts/git-hooks

@@ -1,0 +1,30 @@
+name: Something is broken
+description: An alert that did not arrive, arrived wrong, or a part that fails.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: And what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen again
+      placeholder: "1. ...\n2. ..."
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where
+      description: Hosted (pagerless.dev) or self-hosted; SDK and version; framework and host.
+      placeholder: "hosted · pagerless 0.2.12 · Next.js on Vercel"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or error text
+      description: Remove keys, tokens and personal data first.
+      render: text

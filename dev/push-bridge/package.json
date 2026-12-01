@@ -1,6 +1,7 @@
 {
   "name": "@pagerless/push-bridge",
   "version": "0.0.0",
+  "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
   "description": "Forwards dev pushes to the iOS Simulator (xcrun simctl push) and keeps the last 100 for e2e.",
