@@ -61,6 +61,10 @@ describe("web Worker", () => {
     expect(csp).toContain("script-src 'self'");
     expect(csp).not.toContain("unsafe-inline");
     expect(csp).not.toContain("unsafe-eval");
+    // Cloudflare Web Analytics, inserted at the edge: its script and report address, nothing wider.
+    expect(csp).toContain("script-src 'self' https://static.cloudflareinsights.com;");
+    expect(csp).toContain("connect-src 'self' https://cloudflareinsights.com;");
+    expect(csp).not.toMatch(/\*|https:(?:;| )/);
     expect(page.headers.get("x-frame-options")).toBe("DENY");
 
     const fromApi = await worker.fetch(new Request("https://app.pagerless.dev/v1/me"), env);

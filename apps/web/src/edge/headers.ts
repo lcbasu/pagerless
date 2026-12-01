@@ -7,14 +7,19 @@
  * Content Security Policy for the app. The built app loads only its own scripts, styles and fonts and
  * talks only to its own origin; `data:` images are the status favicon (components/Shell.tsx).
  * frame-ancestors 'none' keeps approval screens out of other sites' frames (clickjacking).
+ * The one outside script is Cloudflare Web Analytics, which Cloudflare's edge inserts into the page
+ * (not our build): its beacon script and the address it reports to.
  */
+const CF_ANALYTICS_SCRIPT = "https://static.cloudflareinsights.com";
+const CF_ANALYTICS_REPORT = "https://cloudflareinsights.com";
+
 export const APP_CSP = [
   "default-src 'self'",
-  "script-src 'self'",
+  `script-src 'self' ${CF_ANALYTICS_SCRIPT}`,
   "style-src 'self'",
   "img-src 'self' data:",
   "font-src 'self'",
-  "connect-src 'self'",
+  `connect-src 'self' ${CF_ANALYTICS_REPORT}`,
   "manifest-src 'self'",
   "worker-src 'none'",
   "frame-src 'none'",
