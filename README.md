@@ -2,29 +2,54 @@
 
 Add one package, get alerted when it matters. Nothing else.
 
-Codename. Final brand decided before public launch.
+Pagerless groups your app's errors into problems, decides which ones need a
+human, and wakes the right person (app push, Slack, a call on your own
+Twilio). Agents can watch and fix through MCP; risky fixes wait for a
+passkey approval.
 
-The product doc: [docs/artifacts/pagerless.html](docs/artifacts/pagerless.html).
-Decisions so far: [docs/DECISIONS.md](docs/DECISIONS.md).
+Hosted at [pagerless.dev](https://pagerless.dev), or run it yourself on
+Cloudflare: see [Self-hosting](docs/artifacts/self-host.html).
+
+## Use it in your app
+
+```bash
+npx pagerless connect
+```
+
+It finds your services, shows the change and wires each one. Or by hand:
+`npm i pagerless`, then `import "pagerless/auto"` first in your entry file.
+Details: [sdk/js](sdk/js/README.md). Go, Python, Dart, Swift and Android SDKs
+are under [sdk/](sdk/).
+
+## Work on it
+
+```bash
+pnpm install
+make dev     # the whole stack locally, no cloud account needed
+make ci      # secret scan, lint, typecheck, tests
+```
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) first. The product and build plan:
+[docs/artifacts/pagerless.html](docs/artifacts/pagerless.html). Decisions:
+[docs/DECISIONS.md](docs/DECISIONS.md).
 
 ## Layout
 
 ```
-cloud/          Cloudflare Workers: ingest, decide, escalate, deliver (TypeScript)
-sdk/
-  js/           pagerless/auto: thin OpenTelemetry wrapper for JS/TS (edge-ready)
-  go/           Go wrapper
-apps/
-  ios/          Native iOS app (Swift): Critical Alerts, ack
-  android/      Native Android app (Kotlin): DND-override channel, ack
-infra/          Terraform: Cloudflare resources
-docs/           DECISIONS, ADRs, artifacts/ (rich HTML docs)
+packages/schema  Wire schemas, service interfaces, the policy engine
+cloud/           Cloudflare Workers: ingest, core, flows, decide, deliver, api, mcp, watchdog
+apps/web         Dashboard (React)
+apps/site        pagerless.dev marketing site
+apps/ios         iOS app (Swift): Critical Alerts, approve from the phone
+sdk/             js, go, python, dart, swift, android
+dev/             Local fakes (host, Twilio, push), sample shop, seed, end-to-end tests
+infra/           Deploy scripts and Terraform for Cloudflare
 ```
 
-## Status
+## License
 
-Planning. No code yet: work starts with step 1 of the roadmap (ingest and
-heartbeat on Cloudflare) once its build plan is approved.
+[AGPL-3.0](LICENSE). The SDKs under `sdk/` are MIT, so using them in your
+app puts no obligation on your code. Security reports: [SECURITY.md](SECURITY.md).
 
 ## AWS CloudWatch alarms (SNS)
 

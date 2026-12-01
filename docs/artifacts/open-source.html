@@ -434,7 +434,7 @@ table.trk th{font-size:12px;white-space:normal;vertical-align:bottom}table.trk t
 </style>
 <div class="wrap">
 <header>
-  <div class="kicker">Pagerless · version 1 · 1 December 2026</div>
+  <div class="kicker">Pagerless · version 2 · 1 December 2026</div>
   <h1>Make Pagerless <mark>fully open source</mark></h1>
   <p class="lede">Publish the whole monorepo on GitHub under AGPL-3.0 (SDKs stay MIT) with no secret in code or history.</p>
   <nav class="toc2">
@@ -547,16 +547,17 @@ flowchart LR
 
 <section id="decisions">
   <h2>Decisions</h2>
+  <p class="small">All decided 1 Dec 2026; recorded as O-1…O-6 in docs/DECISIONS.md.</p>
   <div class="tbl"><table>
     <tr><th>#</th><th>Question</th><th>Options</th><th>Recommended</th></tr>
     <tr><td class="w-id">D-1</td><td>License</td><td>AGPL-3.0 server + MIT SDKs · Apache-2.0 · MIT</td><td><span class="pill st-done">Decided: AGPL + MIT</span></td></tr>
     <tr><td class="w-id">D-2</td><td>Git history</td><td>Keep full history · fresh single commit</td><td><span class="pill st-done">Decided: keep, no secrets</span></td></tr>
-    <tr><td class="w-id">D-3</td><td>Contributor terms</td><td>DCO sign-off · CLA (keeps the right to sell a non-AGPL license later)</td><td><span class="pill p-good">DCO, unless you plan dual licensing</span></td></tr>
-    <tr><td class="w-id">D-4</td><td>Community files format (your rule says HTML; GitHub only shows CONTRIBUTING / SECURITY / CODE_OF_CONDUCT as .md)</td><td>Markdown exception for these 3 · HTML linked from README</td><td><span class="pill p-good">Markdown exception</span></td></tr>
-    <tr><td class="w-id">D-5</td><td>Internal plan docs (docs/artifacts/pagerless.html, sdk-release.html, DECISIONS.md: dogfood names, launch timing)</td><td>Publish as is · reword names · move to a private repo</td><td><span class="pill p-good">Publish, reword names</span></td></tr>
-    <tr><td class="w-id">D-6</td><td>Brand: README says "Codename. Final brand decided before public launch."</td><td>Go public as Pagerless · rename first</td><td><span class="pill p-good">Pagerless (domain and npm already live)</span></td></tr>
-    <tr><td class="w-id">D-7</td><td>Your personal email is the author of every commit</td><td>Accept · rewrite history (breaks D-2)</td><td><span class="pill p-good">Accept</span></td></tr>
-    <tr><td class="w-id">D-8</td><td>Where CI runs once public (P-5 said local only, to stay at $0)</td><td>Keep local · GitHub Actions (free for public repos)</td><td><span class="pill p-good">GitHub Actions for fork PRs</span></td></tr>
+    <tr><td class="w-id">D-3</td><td>Contributor terms</td><td>DCO sign-off · CLA (keeps the right to sell a non-AGPL license later)</td><td><span class="pill st-done">Decided: DCO (O-3)</span></td></tr>
+    <tr><td class="w-id">D-4</td><td>Community files format (your rule says HTML; GitHub only shows CONTRIBUTING / SECURITY / CODE_OF_CONDUCT as .md)</td><td>Markdown exception for these 3 · HTML linked from README</td><td><span class="pill st-done">Decided: Markdown (O-4)</span></td></tr>
+    <tr><td class="w-id">D-5</td><td>Internal plan docs (docs/artifacts/pagerless.html, sdk-release.html, DECISIONS.md: dogfood names, launch timing)</td><td>Publish as is · reword names · move to a private repo</td><td><span class="pill st-done">Decided: reword names</span></td></tr>
+    <tr><td class="w-id">D-6</td><td>Brand: README says "Codename. Final brand decided before public launch."</td><td>Go public as Pagerless · rename first</td><td><span class="pill st-done">Decided: Pagerless (O-5)</span></td></tr>
+    <tr><td class="w-id">D-7</td><td>Your personal email is the author of every commit</td><td>Accept · rewrite history (breaks D-2)</td><td><span class="pill st-done">Decided: accept</span></td></tr>
+    <tr><td class="w-id">D-8</td><td>Where CI runs once public (P-5 said local only, to stay at $0)</td><td>Keep local · GitHub Actions (free for public repos)</td><td><span class="pill st-done">Decided: Actions (O-6)</span></td></tr>
   </table></div>
 </section>
 
@@ -645,7 +646,7 @@ flowchart LR
 <script>
 (function () {
   // Task tracker data. Statuses: To do, In progress, Needs your decision, Blocked, Done, Moved.
-  var UPDATED = "1 December 2026, 07:45 local";
+  var UPDATED = "1 December 2026, 08:30 local";
   var STAGES = [
     { k: "now", label: "Now (this branch)" },
     { k: "next", label: "Next" },
@@ -657,24 +658,26 @@ flowchart LR
       what: "LICENSE at repo root with the AGPL-3.0 text; \"license\" field in every package.json (AGPL-3.0-only, sdk/* MIT).", why: "Without a license nobody may legally use the code.", how: "Official text from gnu.org; SDK folders keep their MIT LICENSE.", done: "LICENSE is the gnu.org text (sha256 0d96a4ff…abcb0); 20 package.json files say AGPL-3.0-only. GitHub shows it once pushed.", ref: "D-1" },
     { id: 2, s: "now", st: "Done", size: "S", t: "Secret scan in make ci",
       what: "make secrets runs gitleaks over every commit; make ci (and so the pre-push hook) runs it first.", why: "Once public, a leaked key is scraped in minutes.", how: "Makefile target; the 52 reviewed fixture findings are listed in .gitleaksignore with the reason.", done: "make secrets: no leaks found; a planted ghp_ token is caught.", ref: "Makefile, .gitleaksignore" },
-    { id: 3, s: "next", st: "Needs your decision", size: "S", t: "Reword private names",
-      what: "Dogfood names, launch timing, sender domain, workers subdomain.", why: "Customer and partner names are not ours to publish.", how: "Edit docs/DECISIONS.md, docs/artifacts/*, infra/prod.json, render.test.mjs.", done: "grep for the names returns only the leak-check lists.", ref: "D-5" },
-    { id: 4, s: "next", st: "Needs your decision", size: "S", t: "CONTRIBUTING, SECURITY, CODE_OF_CONDUCT",
-      what: "How to build, test and send a PR; how to report a vulnerability privately; conduct rules.", why: "GitHub's community checklist; a security inbox before the first report arrives.", how: "Contributor Covenant 2.1; SECURITY points at GitHub private vulnerability reporting.", done: "Community profile 100% on GitHub.", ref: "D-3, D-4" },
-    { id: 5, s: "next", st: "To do", size: "S", t: "Rewrite README",
+    { id: 3, s: "now", st: "Done", size: "S", t: "Reword private names",
+      what: "Dogfood names, launch timing, sender domain, workers subdomain.", why: "Customer and partner names are not ours to publish.", how: "Dogfood names and launch timing reworded in docs/DECISIONS.md and pagerless.html. Kept: proofsource, kovoslabs, Grovio Labs and the lokesh workers subdomain, which are the owner's own and public anyway.", done: "No customer or partner name left in docs.", ref: "D-5" },
+    { id: 4, s: "now", st: "Done", size: "S", t: "CONTRIBUTING, SECURITY, CODE_OF_CONDUCT",
+      what: "How to build, test and send a PR; how to report a vulnerability privately; conduct rules.", why: "GitHub's community checklist; a security inbox before the first report arrives.", how: "CONTRIBUTING.md, SECURITY.md (GitHub private reporting), CODE_OF_CONDUCT.md (Contributor Covenant 2.1 by reference).", done: "Files in repo; community profile checks once public.", ref: "D-3, D-4" },
+    { id: 5, s: "now", st: "Done", size: "S", t: "Rewrite README",
       what: "What it is, 60-second quick start, license line, links.", why: "Status section still says \"Planning. No code yet\".", how: "Replace stale sections; keep the CloudWatch snippet.", done: "A stranger can run make dev from the README alone.", ref: "README.md" },
-    { id: 6, s: "next", st: "To do", size: "M", t: "Self-host guide",
-      what: "Deploy Pagerless to your own Cloudflare account.", why: "AGPL invites self-hosting; infra/prod.json is ours.", how: "Template env file, infra/README.html steps, no owner-specific values.", done: "Fresh account deploys from the guide.", ref: "infra/" },
-    { id: 7, s: "next", st: "To do", size: "S", t: "Issue templates and labels",
-      what: "Bug, feature, question templates; good-first-issue label.", why: "Shapes incoming reports.", how: ".github/ISSUE_TEMPLATE/*.yml", done: "New-issue page shows the choices.", ref: "" },
-    { id: 8, s: "next", st: "To do", size: "S", t: "Public CI",
-      what: "Run make ci on PRs from forks without secrets.", why: "Contributors need a green check; forks get no secrets. P-5 chose local CI to stay at $0, and Actions is free for public repos.", how: "Revisit P-5; GitHub Actions on pull_request (not pull_request_target).", done: "A fork PR gets a green run.", ref: "P-5, D-8" },
+    { id: 6, s: "now", st: "Done", size: "M", t: "Self-host guide",
+      what: "Deploy Pagerless to your own Cloudflare account.", why: "AGPL invites self-hosting; infra/prod.json is ours.", how: "Template env file, infra/README.html steps, no owner-specific values.", done: "Guide written: docs/artifacts/self-host.html. Not yet run on a fresh account.", ref: "self-host.html" },
+    { id: 7, s: "now", st: "Done", size: "S", t: "Issue templates and labels",
+      what: "Bug, feature, question templates; good-first-issue label.", why: "Shapes incoming reports.", how: ".github/ISSUE_TEMPLATE: bug, idea, security link; blank issues off.", done: "Files in repo; labels bug and idea need to exist.", ref: "" },
+    { id: 8, s: "now", st: "Done", size: "S", t: "Public CI",
+      what: "Run make ci on PRs from forks without secrets.", why: "Contributors need a green check; forks get no secrets. P-5 chose local CI to stay at $0, and Actions is free for public repos.", how: ".github/workflows/ci.yml: gitleaks over every commit, DCO sign-off check, lint, typecheck, test. pull_request only.", done: "Workflow in repo; first green run on GitHub still to see.", ref: "P-5, D-8" },
+    { id: 12, s: "next", st: "To do", size: "M", t: "Self-host limits",
+      what: "Deploy from Linux (no Keychain), skip the marketing site, iOS build for your own Apple team.", why: "Today only the owner's setup is smooth.", how: "Backup secrets to a file path the operator picks; SITE=0 flag; documented Xcode team/bundle change.", done: "A fresh Linux box deploys with the guide.", ref: "self-host.html#limits" },
     { id: 9, s: "owner", st: "To do", size: "S", t: "Turn on secret scanning, push protection, private vulnerability reporting",
       what: "GitHub repo security settings.", why: "Second line behind task 2.", how: "Settings › Code security.", done: "All three show enabled.", ref: "" },
     { id: 10, s: "owner", st: "To do", size: "S", t: "Branch protection on main",
       what: "Required reviews and checks; no force-push.", why: "Outside PRs start arriving.", how: "Settings › Branches.", done: "Rule active.", ref: "" },
     { id: 11, s: "owner", st: "Blocked", size: "S", t: "Flip the repo to public",
-      what: "Change visibility on GitHub.", why: "The goal.", how: "Settings › Danger zone, after tasks 1–5 and 9 are done.", done: "Repo visible signed out.", ref: "blocked on 1–5, 9" }
+      what: "Change visibility on GitHub.", why: "The goal.", how: "Settings › Danger zone, after the open-source PR merges and task 9 is done.", done: "Repo visible signed out.", ref: "blocked on merge + 9" }
   ];
   var stageLabel = {}; STAGES.forEach(function (s) { stageLabel[s.k] = s.label; });
   var fStage = null, fStatus = null, open = {};

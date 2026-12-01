@@ -319,7 +319,7 @@ details.appendix>summary .small{display:block;font-family:var(--sans);font-size:
 <div class="wrap">
 
 <header>
-  <div class="kicker">Pagerless (codename) · version 10 · 22 October 2026</div>
+  <div class="kicker">Pagerless · version 11 · 1 December 2026</div>
   <h1>The human loop for <mark>software that agents run</mark></h1>
   <p class="lede">Add one package. Agents watch and fix your app; Pagerless pulls in a human only when it truly needs one, and makes that moment take seconds. Version 9 is execution-ready: build, local end to end, milestones, prod.</p>
   <nav class="toc2">
@@ -1016,10 +1016,16 @@ flowchart LR
     <tr class="new"><td class="w-id">P-2</td><td>Cloudflare account layout</td><td>Separate dev/staging/prod accounts</td><td><span class="pill p-warn">Existing shared account</span><span class="src">Mitigation: pl- prefix, separate scoped tokens per environment, Terraform only.</span></td></tr>
     <tr class="new"><td class="w-id">P-3</td><td>Where customer data lives</td><td>Global + EU option</td><td><span class="pill p-good">Global + EU jurisdiction option</span></td></tr>
     <tr class="new"><td class="w-id">P-4</td><td>Durable work engine</td><td>Workflows + outbox</td><td><span class="pill p-good">Cloudflare Workflows + outbox in AccountDO</span><span class="src">Recorded exception to the "async on Temporal" rule: same model, same platform.</span></td></tr>
-    <tr class="new"><td class="w-id">P-5</td><td>Where does CI run?</td><td>GitHub-hosted, $0 limit</td><td><span class="pill p-warn">Local only: make ci before every merge</span><span class="src">Risk: nothing enforces it; laptop load returns with parallel agents. See Risks.</span></td></tr>
+    <tr class="new"><td class="w-id">P-5</td><td>Where does CI run?</td><td>GitHub-hosted, $0 limit</td><td><span class="pill p-warn">Local only: make ci before every merge</span> <span class="small">amended by O-6</span><span class="src">Risk: nothing enforces it; laptop load returns with parallel agents. See Risks.</span></td></tr>
     <tr class="new"><td class="w-id">P-6</td><td>Email provider</td><td>SES</td><td><span class="pill p-good">Resend</span> <span class="small">Mailpit locally</span></td></tr>
     <tr class="new"><td class="w-id">P-1b</td><td>Company Apple account before iOS ships?</td><td>Yes, Grovio Labs Inc.</td><td><span class="pill p-warn">No: personal, transfer later</span><span class="src">Critical Alerts carry-over on transfer: unverified.</span></td></tr>
     <tr class="new"><td class="w-id">D-10</td><td>How we build</td><td>Parallel agents per milestone</td><td><span class="pill p-good">Parallel agents per milestone, one PR each, review at milestone end</span></td></tr>
+    <tr class="new"><td class="w-id">O-1</td><td>License (1 Dec 2026)</td><td>AGPL-3.0 + MIT SDKs · Apache-2.0 · MIT</td><td><span class="pill p-good">AGPL-3.0-only; sdk/* MIT</span><span class="src">Plan: docs/artifacts/open-source.html</span></td></tr>
+    <tr class="new"><td class="w-id">O-2</td><td>Git history</td><td>Full history · fresh commit</td><td><span class="pill p-good">Full history, no secrets</span><span class="src">make secrets (gitleaks) first in make ci</span></td></tr>
+    <tr class="new"><td class="w-id">O-3</td><td>Contributor terms</td><td>DCO · CLA</td><td><span class="pill p-good">DCO sign-off</span></td></tr>
+    <tr class="new"><td class="w-id">O-4</td><td>Community files</td><td>Markdown · HTML</td><td><span class="pill p-good">Markdown (GitHub needs .md)</span></td></tr>
+    <tr class="new"><td class="w-id">O-5</td><td>Name</td><td>Pagerless · rename first</td><td><span class="pill p-good">Pagerless</span> <span class="small">trademark search before launch</span></td></tr>
+    <tr class="new"><td class="w-id">O-6</td><td>CI once public</td><td>Local · GitHub Actions</td><td><span class="pill p-good">Actions on every PR, hook stays</span><span class="src">Amends P-5.</span></td></tr>
   </table></div>
 </section>
 
@@ -1158,7 +1164,7 @@ sequenceDiagram
     <tr><td class="w-id">M4</td><td>iOS, Android, MCP, REST, webhooks, Go package</td><td>Approve from a real phone; an agent fixes via MCP</td></tr>
     <tr><td class="w-id">M5</td><td>Host connectors (all 25 at their day-1 level)</td><td>Contract tests per host against sandbox accounts</td></tr>
     <tr><td class="w-id">M6</td><td>Hardening: security review, load test, chaos drills, status page</td><td>Drills pass; load test meets p99 &lt; 30 s</td></tr>
-    <tr><td class="w-id">M7</td><td>Prod + dogfood (Rivane, driffle, 2500), then launch after Neo</td><td>4 weeks with no missed problem</td></tr>
+    <tr><td class="w-id">M7</td><td>Prod + dogfood on our own apps, then launch</td><td>4 weeks with no missed problem</td></tr>
   </table></div>
 </section>
 
@@ -1189,7 +1195,7 @@ flowchart LR
     <tr><td>Cloudflare</td><td>Existing account; every resource prefixed <code>pl-</code>; separate API tokens scoped to <code>pl-*</code> for staging and prod; all by Terraform</td><td>Workers Paid $5/month minimum + usage<span class="src">developers.cloudflare.com/workers/platform/pricing · high</span></td></tr>
     <tr><td>Apple Developer</td><td>Personal account for now (P-1); Critical Alerts requested by the account holder</td><td>$99/year<span class="src">developer.apple.com/programs/enroll · high</span></td></tr>
     <tr><td>Google Play</td><td>Personal account for now</td><td>one-time fee · moderate (not re-checked)</td></tr>
-    <tr><td>Domain</td><td>Codename domain until the final name (task 12)</td><td>—</td></tr>
+    <tr><td>Domain</td><td>pagerless.dev (O-5)</td><td>—</td></tr>
     <tr><td>Data</td><td>Durable Objects created near the customer; EU customers pinned with <code>jurisdiction("eu")</code></td><td><span class="src">durable-objects/reference/data-location · high</span></td></tr>
     <tr><td>SLA reality</td><td>Cloudflare's Workers SLA is 99.99% for Workers only; Durable Objects aren't named. Our 99.99% target rests on our own design, not their contract.</td><td><span class="src">cloudflare.com/workers-service-level-agreement · high</span></td></tr>
   </table></div>
@@ -1229,7 +1235,7 @@ flowchart LR
     <li><b>25 hosts on day one (D-9).</b> Each connector is its own integration to build, test and keep working as host APIs change. Launch slips if any host lags; mitigated by shipping alerts for all 25 and fixes where verified.</li>
     <li><b>Durable Object home region outage.</b> Watchdog in another region pages directly; incident state rebuilt from the audit log.</li>
     <li><b>Sentry, PostHog or Better Stack ship the same loop.</b> They own SDKs already; our edge is the agent-plus-human loop and staying small. Speed matters.</li>
-    <li><b>Focus away from Rivane.</b> Dogfood-first timing (Decision 8) holds.</li>
+    <li><b>Focus split with other work.</b> Dogfood-first timing (Decision 8) holds.</li>
   </ul>
 </section>
 
@@ -1249,7 +1255,7 @@ flowchart LR
     <li><b>Durable Object per tenant holds at our scale</b>: unknown · needs a load test (task 3)</li>
   </ul>
   <div class="foot">
-    Pagerless (codename) · the product and build plan for the agent-plus-human loop
+    Pagerless · the product and build plan for the agent-plus-human loop
     <span class="src">Source: pagerless/docs/artifacts/pagerless.html</span>
   </div>
 </section>
@@ -1335,11 +1341,11 @@ flowchart LR
       what: "Sign in, pair, alerts (Time-Sensitive now, Critical when granted), passkey approve, timeline.", why: "Approve in seconds from bed.", how: "APNs; ASAuthorization passkeys bound to the action challenge.", done: "Approve from a locked, silenced device; Simulator for everything but Critical and passkeys.", ref: "Local" },
     { id: 10, s: "m4", st: "Moved", size: "L", t: "Android app (Kotlin): deferred, web + iOS first (22 Oct)",
       what: "Same as iOS; DND-bypass channel after the user grants access.", why: "Parity.", how: "FCM; setBypassDnd with notification policy access.", done: "Same drill passes on emulator + device.", ref: "" },
-    { id: 11, s: "m7", st: "To do", size: "M", t: "Dogfood on Rivane, driffle, 2500",
+    { id: 11, s: "m7", st: "To do", size: "M", t: "Dogfood on our own apps",
       what: "Install the package in each; real problems through the loop.", why: "Grow the hard floor; measure Jev and cost per diagnosis.", how: "Prod environment, our own accounts.", done: "Four weeks with no missed problem.", ref: "" },
-    { id: 12, s: "m7", st: "To do", size: "S", t: "Final name and domain",
-      what: "Name with .com free and a clean trademark search.", why: "pagerless.com/.ai are taken.", how: "Shortlist, check, decide.", done: "Domain registered; npm name reserved.", ref: "" },
-    { id: 13, s: "m7", st: "To do", size: "M", t: "Public launch after Neo is live",
+    { id: 12, s: "m7", st: "To do", size: "S", t: "Trademark search for Pagerless",
+      what: "Pagerless is the public name (O-5); check the mark before launch.", why: "Going public fixes the name in repo, npm and pagerless.dev.", how: "Trademark search in launch markets.", done: "Search clean, or a rename planned.", ref: "O-5" },
+    { id: 13, s: "m7", st: "To do", size: "M", t: "Public launch after dogfood",
       what: "Marketing page, status page, docs, free tier.", why: "Decision 8.", how: "Solo devs and AI-built apps first.", done: "First 50 external projects connected.", ref: "" },
     { id: 14, s: "m0", st: "Done", size: "M", t: "Rank and verify the 25 launch hosts",
       what: "API check for undo, restart, capacity, connect, events.", why: "D-9.", how: "Official API docs per host.", done: "Launch hosts table filled with sources, 22 Oct 2026.", ref: "Launch hosts" },
@@ -1360,7 +1366,7 @@ flowchart LR
     { id: 22, s: "decide", st: "Done", size: "S", t: "P-5: where CI runs (local only)",
       what: "GitHub-hosted Actions with $0 spending limit, or rebuild devtools CodeBuild.", why: "Remote CI was torn down 15 Oct.", how: "Pick in Decisions.", done: "Decided: local only; pre-push hook runs make ci.", ref: "Decisions" },
     { id: 23, s: "decide", st: "Done", size: "S", t: "P-6: email provider (Resend)",
-      what: "SES, Resend or Cloudflare email for sign-in links and digests.", why: "Sign-in needs email.", how: "Pick in Decisions.", done: "Decided: Resend in prod, Mailpit locally; DKIM on the codename domain.", ref: "Decisions" },
+      what: "SES, Resend or Cloudflare email for sign-in links and digests.", why: "Sign-in needs email.", how: "Pick in Decisions.", done: "Decided: Resend in prod, Mailpit locally; DKIM on the sending domain.", ref: "Decisions" },
     { id: 24, s: "m2", st: "To do", size: "M", t: "Accounts and sign-in",
       what: "Email link, Google, GitHub; passkey enrolment; sessions; Maya/Sam roles.", why: "Screens 2 and 4 of the mock.", how: "cloud/api; Mailpit locally.", done: "Sign up, log in with passkey, invite Sam, locally.", ref: "Mock" },
     { id: 25, s: "m2", st: "To do", size: "L", t: "apps/web: marketing + dashboard",

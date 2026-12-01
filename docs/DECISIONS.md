@@ -12,8 +12,8 @@ Locked on 7 October 2026. A change to any of these updates this file and
 | 5 | Phone | Native app plus Slack at launch. Apply for Apple Critical Alerts on day one; until granted, Time-Sensitive push with a call fallback. |
 | 6 | Jev | Live from day one, inside the hard floor. Unsure or slow means Tell, never Log. Every demotion is auditable; calibration tracked live, drift drops Jev to Tell-only. |
 | 7 | Calls / SMS | Only on the customer's own Twilio (or Vonage, Plivo, Exotel). Free channels: app, Slack, Telegram, webhook. |
-| 8 | Timing | Dogfood on Rivane, driffle and 2500 first; public launch after Neo is live. |
-| 9 | Name | "Pagerless" is a codename. Final name before launch, with the .com free and a clean trademark search. |
+| 8 | Timing | Dogfood on our own apps first; public launch after that. |
+| 9 | Name | "Pagerless" is the public name from open-sourcing on (O-5): repo, npm, pagerless.dev. A trademark search is still due before launch. |
 | 10 | Data | Scrub in the SDK. Keep fingerprints plus at most 5 scrubbed samples per pattern for 30 days. Jev and Claude: no training, zero retention where offered. |
 | 11 | SLO | 99.99%, p99 under 30 s, measured from event in to first delivery attempt. Per-channel delivery success on the public status page. |
 | 12 | Mobile | Swift and Kotlin, fully native. |
@@ -46,9 +46,22 @@ D-9 correction (22 Oct 2026, after API checks): alerts on all 25 hosts on day on
 | P-2b | Cloudflare (22 Oct 2026) | Supersedes "Terraform only" for now: prod is created and deployed by `make deploy-prod` (infra/scripts/deploy.mjs) with the operator's own `wrangler login`, so no long-lived API token, Terraform state credential or secrets file exists. Third-party keys are typed into `wrangler secret put` prompts (`make prod-secrets`); generated platform secrets are backed up in the macOS Keychain. The Terraform roots in infra/ stay for when a custom domain and scoped CI tokens are wanted. |
 | P-3 | Data | Global by default; EU customers can be pinned with Durable Object jurisdiction "eu". |
 | P-4 | Durable work | Cloudflare Workflows plus an outbox in each AccountDO. Recorded exception to the "async on Temporal" rule. |
-| P-5 | CI | Local only: `make ci` before every merge, enforced by a pre-push hook. |
+| P-5 | CI | Local only: `make ci` before every merge, enforced by a pre-push hook. Amended by O-6. |
 | P-6 | Email | Resend in prod; shared Mailpit locally. |
 | P-1b | Apple | Personal account; transfer to a company later (Critical Alerts carry-over unverified). |
 | D-12 | Free plan | You + one backup (2 people); calls on your own Twilio (22 Oct 2026). |
 | D-11 | Platforms | Web and iOS for now; Android deferred (22 Oct 2026). |
 | D-10 | Build | Parallel agents per milestone, one PR each, review at milestone end. |
+
+## Open source (answered 1 December 2026)
+
+Plan: `docs/artifacts/open-source.html`.
+
+| # | Area | Decision |
+|---|------|----------|
+| O-1 | License | AGPL-3.0-only for the repo; the SDKs (`sdk/*`) stay MIT so apps using them carry no copyleft duty. |
+| O-2 | History | Publish the full git history. No secret may be in it: `make secrets` (gitleaks) runs first in `make ci`; reviewed non-secrets are listed in `.gitleaksignore`. |
+| O-3 | Contributions | Developer Certificate of Origin: every commit signed off (`git commit -s`). No CLA. |
+| O-4 | Community files | CONTRIBUTING, SECURITY and CODE_OF_CONDUCT are Markdown, the one exception to "docs are HTML", because GitHub only recognises them as .md. |
+| O-5 | Name | Go public as Pagerless; no rename first. |
+| O-6 | CI | Amends P-5: GitHub Actions runs `make ci` on every pull request (free for public repos, no secrets needed). The local pre-push hook stays. |
