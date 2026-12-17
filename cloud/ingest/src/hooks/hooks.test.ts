@@ -334,9 +334,19 @@ describe("Azure Monitor", () => {
 
 describe("Sentry", () => {
   const resource = (r: string) => ({ "sentry-hook-resource": r });
+  // Sentry signs every delivery, so every delivery here carries the signature
+  // the key's saved client secret produces (an unsigned one is refused).
+  const signed = async (body: unknown, headers: Record<string, string> = {}) => {
+    const raw = JSON.stringify(body);
+    return hook("sentry", null, {
+      raw,
+      key: SIGNED_KEY,
+      headers: { ...headers, "sentry-hook-signature": await sign(SECRETS.sentry, raw) },
+    });
+  };
 
   it("issue alert fires (fatal wakes); the issue resolved in Sentry closes it", async () => {
-    await call(hook("sentry", fx.sentryEventAlert(), { headers: resource("event_alert") }));
+    await call(await signed(fx.sentryEventAlert(), resource("event_alert")));
     const open = last();
     expect(open).toMatchObject({
       type: "custom",
@@ -344,27 +354,27 @@ describe("Sentry", () => {
       severity: "wake",
       env: "production",
     });
-    await call(hook("sentry", fx.sentryIssueResolved(), { headers: resource("issue") }));
+    await call(await signed(fx.sentryIssueResolved(), resource("issue")));
     expect(last()).toMatchObject({ type: "resolve", fingerprint: "sentry:issue:1170820242" });
   });
 
   it("metric alert: critical wakes, resolved closes, keyed by the alert rule", async () => {
-    const h = { headers: resource("metric_alert") };
-    const { fired } = await firesAndResolves(
-      "sentry",
-      fx.sentryMetricAlert("critical"),
-      fx.sentryMetricAlert("resolved"),
-      h,
-    );
+    const h = resource("metric_alert");
+    const firing = await call(await signed(fx.sentryMetricAlert("critical"), h));
+    expect(firing.status, JSON.stringify(firing.body)).toBe(200);
+    const fired = last();
     expect(fired).toMatchObject({
       fingerprint: "sentry:metric:42",
       severity: "wake",
       title: "Sentry: Checkout failure rate",
     });
+    const closing = await call(await signed(fx.sentryMetricAlert("resolved"), h));
+    expect(closing.status, JSON.stringify(closing.body)).toBe(200);
+    expect(last()).toMatchObject({ type: "resolve", fingerprint: "sentry:metric:42" });
   });
 
   it("the older Webhooks plugin (no resource header) fires an issue alert", async () => {
-    await call(hook("sentry", fx.sentryLegacy()));
+    await call(await signed(fx.sentryLegacy()));
     expect(last()).toMatchObject({ fingerprint: "sentry:issue:1170820242", severity: "tell", service: "shop" });
   });
 
@@ -392,12 +402,19 @@ describe("Sentry", () => {
   });
 
   it("installation and other issue actions are acknowledged and ignored; malformed is 400", async () => {
-    expect(
-      (await call(hook("sentry", { action: "created" }, { headers: resource("installation") }))).body,
-    ).toMatchObject({ accepted: 0 });
+    expect((await call(await signed({ action: "created" }, resource("installation")))).body).toMatchObject({
+      accepted: 0,
+    });
     const assigned = { ...fx.sentryIssueResolved(), action: "assigned" };
-    expect((await call(hook("sentry", assigned, { headers: resource("issue") }))).body).toMatchObject({ accepted: 0 });
-    expect((await call(hook("sentry", { data: {} }, { headers: resource("event_alert") }))).status).toBe(400);
+    expect((await call(await signed(assigned, resource("issue")))).body).toMatchObject({ accepted: 0 });
+    expect((await call(await signed({ data: {} }, resource("event_alert")))).status).toBe(400);
+  });
+
+  it("with no client secret saved: refused as a configuration fault, not accepted on the key", async () => {
+    const r = await call(hook("sentry", fx.sentryEventAlert(), { headers: resource("event_alert") }));
+    expect(r.status).toBe(403);
+    expect(String(r.body.error)).toContain("signing secret");
+    expect(queue.messages).toHaveLength(0);
   });
 });
 
@@ -449,8 +466,21 @@ describe("uptime monitors", () => {
 });
 
 describe("Stripe", () => {
+  // Stripe signs every delivery: t=<unix seconds>,v1=<hex HMAC of "t.raw">.
+  // Every delivery here carries the signature the key's saved secret produces.
+  const signed = async (body: unknown, o: { query?: string } = {}) => {
+    const raw = JSON.stringify(body);
+    const t = Math.floor(clock / 1000);
+    return hook("stripe", null, {
+      raw,
+      key: SIGNED_KEY,
+      ...(o.query ? { query: o.query } : {}),
+      headers: { "stripe-signature": `t=${t},v1=${await sign(SECRETS.stripe, `${t}.${raw}`)}` },
+    });
+  };
+
   it("a failed payment is a payments error (the floor counts it), not a page on its own", async () => {
-    const r = await call(hook("stripe", fx.stripePaymentFailed()));
+    const r = await call(await signed(fx.stripePaymentFailed()));
     expect(r.body).toMatchObject({ accepted: 1 });
     expect(last()).toMatchObject({
       type: "error",
@@ -464,19 +494,19 @@ describe("Stripe", () => {
   });
 
   it("payment_intent.payment_failed and charge.failed for the same attempt count once", async () => {
-    await call(hook("stripe", fx.stripePaymentFailed()));
-    const again = await call(hook("stripe", fx.stripePaymentFailed({ type: "charge.failed", id: "evt_charge" })));
+    await call(await signed(fx.stripePaymentFailed()));
+    const again = await call(await signed(fx.stripePaymentFailed({ type: "charge.failed", id: "evt_charge" })));
     expect(again.body).toMatchObject({ accepted: 0, duplicates: 1 });
   });
 
   it("succeeded payments count as payment traffic; test mode is ignored unless ?test=1", async () => {
-    await call(hook("stripe", fx.stripePaymentSucceeded()));
+    await call(await signed(fx.stripePaymentSucceeded()));
     expect(last()).toMatchObject({ type: "metric", status: 200, route: "/stripe/payments" });
-    const test = await call(hook("stripe", fx.stripePaymentFailed({ livemode: false })));
+    const test = await call(await signed(fx.stripePaymentFailed({ livemode: false })));
     expect(test.body).toMatchObject({ accepted: 0 });
-    await call(hook("stripe", fx.stripePaymentFailed({ livemode: false }), { query: "?test=1" }));
+    await call(await signed(fx.stripePaymentFailed({ livemode: false }), { query: "?test=1" }));
     expect(last().env).toBe("test");
-    expect((await call(hook("stripe", { ...fx.stripePaymentFailed(), type: "customer.created" }))).body).toMatchObject({
+    expect((await call(await signed({ ...fx.stripePaymentFailed(), type: "customer.created" }))).body).toMatchObject({
       accepted: 0,
     });
   });
@@ -500,7 +530,14 @@ describe("Stripe", () => {
   });
 
   it("malformed: 400", async () => {
-    expect((await call(hook("stripe", { type: "charge.failed" }))).status).toBe(400);
+    expect((await call(await signed({ type: "charge.failed" }))).status).toBe(400);
+  });
+
+  it("with no signing secret saved: refused as a configuration fault, not accepted on the key", async () => {
+    const r = await call(hook("stripe", fx.stripePaymentFailed()));
+    expect(r.status).toBe(403);
+    expect(String(r.body.error)).toContain("signing secret");
+    expect(queue.messages).toHaveLength(0);
   });
 });
 

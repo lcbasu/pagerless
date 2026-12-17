@@ -212,10 +212,13 @@ export async function mapSentry(input: HookInput): Promise<HookResult> {
 
 /**
  * Sentry-Hook-Signature = hex HMAC-SHA256 of the body with the integration's client secret. Sentry
- * makes that secret, so it is checked once saved for the key; until then the key in the URL is the proof.
+ * makes that secret, so it is checked against the one saved for the key; with none saved there is
+ * nothing to check it against and the delivery is refused.
  */
 export async function verifySentry(headers: Headers, raw: string, secrets: Secrets): Promise<Verdict> {
-  if (!secrets.saved) return { ok: true };
+  // Sentry signs every hook delivery. No saved client secret means nothing can
+  // check this one, so it is refused rather than accepted on the key alone.
+  if (!secrets.saved) return { ok: false, configFault: true, reason: "no Sentry client secret saved for this key" };
   const sig = headers.get("sentry-hook-signature");
   if (!sig) return { ok: false, reason: "missing Sentry-Hook-Signature" };
   return (await hexHmacMatches(secrets.saved, raw, sig))

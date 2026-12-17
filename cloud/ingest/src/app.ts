@@ -450,7 +450,7 @@ export function createIngest(deps: Deps) {
     const adapter = HOOKS[source];
     if (adapter.verify) {
       const verdict = await adapter.verify({ headers: req.headers, raw, now }, secrets);
-      if (!verdict.ok) return unsigned(source, verdict.reason, key);
+      if (!verdict.ok) return unsigned(source, verdict.reason, key, verdict.configFault === true);
     }
 
     const result = await adapter.map({ body: value, headers: req.headers, url, now, rules: rules.data });
@@ -471,9 +471,24 @@ export function createIngest(deps: Deps) {
     return json(200, await enqueue(events, key, env));
   }
 
-  function unsigned(source: HookSource, reason: string, key: IngestKeyRecord): Response {
-    console.error(JSON.stringify({ msg: "ingest.hook_unverified", source, reason, projectId: key.projectId }));
-    return fail(403, "This message is not signed with the secret saved for this tool, so it was not accepted.");
+  function unsigned(source: HookSource, reason: string, key: IngestKeyRecord, configFault = false): Response {
+    // A key with no signing secret saved is a setup that never finished, not an
+    // attack: log it under its own name so it is visible in the logs instead of
+    // looking like a stream of forged deliveries.
+    console.error(
+      JSON.stringify({
+        msg: configFault ? "ingest.hook_misconfigured" : "ingest.hook_unverified",
+        source,
+        reason,
+        projectId: key.projectId,
+      }),
+    );
+    return fail(
+      403,
+      configFault
+        ? `Pagerless has no signing secret saved for ${source} on this key, so it cannot check this delivery. Save ${source}'s signing secret in Settings, Ingest keys, and let it retry.`
+        : "This message is not signed with the secret saved for this tool, so it was not accepted.",
+    );
   }
 
   async function mapOtlp(
