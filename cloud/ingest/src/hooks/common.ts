@@ -22,7 +22,14 @@ export type HookResult =
   | { kind: "ignored"; reason: string }
   | { kind: "invalid"; error: string; issues?: Array<{ path: string; message: string }> };
 
-export type Verdict = { ok: true } | { ok: false; reason: string };
+/**
+ * A verifier's answer. configFault marks a refusal that is the KEY's fault, not
+ * the sender's: a tool that always signs has no signing secret saved for this
+ * key, so its deliveries cannot be checked at all. app.ts logs that under its
+ * own name (ingest.hook_misconfigured) so a half-finished setup is visible
+ * instead of reading like a stream of forged deliveries.
+ */
+export type Verdict = { ok: true } | { ok: false; reason: string; configFault?: boolean };
 
 /** What a tool told us about one alert. */
 export type AlertFacts = {
