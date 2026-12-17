@@ -132,10 +132,15 @@ const TOLERANCE_S = 300;
 
 /**
  * Stripe-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<body>"> with the endpoint's whsec_ secret.
- * Stripe makes the secret, so it is checked once saved for the key.
+ * Stripe makes the secret, so it is checked against the one saved for the key; with none saved
+ * there is nothing to check it against and the delivery is refused.
  */
 export async function verifyStripe(headers: Headers, raw: string, secrets: Secrets, now: number): Promise<Verdict> {
-  if (!secrets.saved) return { ok: true };
+  // Stripe always signs. With no signing secret saved for this key there is
+  // nothing to check the delivery against, so it is refused rather than
+  // accepted on the ingest key alone - a forged payment alert must not be able
+  // to reach the customer just because the setup was never finished.
+  if (!secrets.saved) return { ok: false, configFault: true, reason: "no Stripe signing secret saved for this key" };
   const header = headers.get("stripe-signature");
   if (!header) return { ok: false, reason: "missing Stripe-Signature" };
   let t: string | undefined;
